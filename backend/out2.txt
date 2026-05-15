@@ -1,0 +1,2 @@
+Opening DB at: D:\NewInventory\backend\newdb.sqlite
+Table purchase_request_suppliers created (or already exists)

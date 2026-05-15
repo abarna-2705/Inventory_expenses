@@ -1,0 +1,29 @@
+(node:1876) Warning: Accessing non-existent property 'PurchaseOrder' of module exports inside circular dependency
+(Use `node --trace-warnings ...` to show where the warning was created)
+[2026-04-09T17:04:05.842Z] [ERROR] Failed to seed inventory reference data
+[2026-04-09T17:28:50.544Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.556Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.559Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.574Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.608Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.611Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.620Z] [ERROR] Error occurred
+[2026-04-09T17:28:50.622Z] [ERROR] Error occurred
+Γ¥î No CEO emails found ΓÇö mail skipped
+[2026-04-09T19:19:16.493Z] [ERROR] Email delivery failed
+[2026-04-10T07:42:34.421Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.451Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.453Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.489Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.560Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.568Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.583Z] [ERROR] Error occurred
+[2026-04-10T07:42:34.587Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.080Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.101Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.105Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.143Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.195Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.206Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.213Z] [ERROR] Error occurred
+[2026-04-10T09:35:25.218Z] [ERROR] Error occurred

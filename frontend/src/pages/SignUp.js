@@ -1,0 +1,429 @@
+import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate, Link as RouterLink } from 'react-router-dom';
+import {
+  Box,
+  TextField,
+  Button,
+  Typography,
+  Alert,
+  CircularProgress,
+  InputAdornment,
+  IconButton,
+  Link,
+  MenuItem,
+  Snackbar,
+  Grid
+} from '@mui/material';
+import { Visibility, VisibilityOff } from '@mui/icons-material';
+import { clearError, register } from '../store/slices/authSlice';
+import api from '../services/api';
+import AuthLayout from '../components/Auth/AuthLayout';
+
+const SignUp = () => {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const { loading, error, isAuthenticated } = useSelector((state) => state.auth);
+  const [formData, setFormData] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    role: '',
+    department: '',
+    location: '',
+    username: '',
+    password: '',
+    confirm_password: '',
+    managerType: '',
+    managerId: ''
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [managerOptions, setManagerOptions] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [showSuccess, setShowSuccess] = useState(false);
+  const [showError, setShowError] = useState(false);
+
+  const ROLE_OPTIONS = [
+    { value: 'CEO', label: 'CEO' },
+    { value: 'ADMIN', label: 'Administrator' },
+    { value: 'MANAGER', label: 'Manager' },
+    { value: 'STAFF', label: 'Staff' }
+  ];
+
+  const MANAGER_TYPE_OPTIONS = [
+    { value: 'REPORTING_MANAGER', label: 'Reporting Manager' },
+    { value: 'MANAGER', label: 'Manager' }
+  ];
+
+  // Navigate to dashboard when authenticated
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
+
+  // Clear error when component unmounts
+  useEffect(() => {
+    return () => {
+      dispatch(clearError());
+    };
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (formData.role === 'STAFF' && formData.managerType) {
+      fetchManagers(formData.managerType);
+    }
+  }, [formData.managerType, formData.role]);
+
+  const fetchManagers = async (type) => {
+    try {
+      const res = await api.get(`/auth/managers?type=${type}`);
+      setManagerOptions(res.data);
+    } catch (error) {
+      setManagerOptions([]);
+    }
+  };
+
+  useEffect(() => {
+    const fetchDepartments = async () => {
+      try {
+        const res = await api.get('/auth/departments');
+        setDepartments(res.data.data);
+      } catch (error) {
+        console.error('Error fetching departments:', error);
+        setDepartments([]);
+      }
+    };
+    fetchDepartments();
+  }, []);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const cleanedData = {
+      ...formData,
+      department: formData.role === 'CEO' ? null : formData.department,
+      managerType: formData.managerType || null,
+      managerId: formData.managerId || null
+    };
+
+    try {
+      await dispatch(register(cleanedData)).unwrap();
+      setShowSuccess(true);
+      navigate('/login');
+    } catch (err) {
+      setShowError(true);
+    }
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    if (error) {
+      dispatch(clearError());
+    }
+
+    if (name === "role" && value === "ADMIN") {
+      setFormData({
+        ...formData,
+        role: value,
+        department: "Administration"
+      });
+      return;
+    }
+
+    setFormData({
+      ...formData,
+      [name]: value,
+    });
+  };
+
+  const handleTogglePasswordVisibility = () => {
+    setShowPassword(!showPassword);
+  };
+
+  return (
+    <AuthLayout
+      title="Join Ninja Media"
+      subtitle="Ninja Media Inventory and Expense Management"
+    >
+
+      <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
+        <Grid container spacing={3}>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>First Name</Typography>
+            <TextField
+              fullWidth
+              name="firstName"
+              value={formData.firstName}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Last Name</Typography>
+            <TextField
+              fullWidth
+              name="lastName"
+              value={formData.lastName}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Email Address</Typography>
+            <TextField
+              fullWidth
+              name="email"
+              type="email"
+              value={formData.email}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Phone Number</Typography>
+            <TextField
+              fullWidth
+              name="phone"
+              value={formData.phone}
+              onChange={handleChange}
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Role</Typography>
+            <TextField
+              select
+              fullWidth
+              name="role"
+              value={formData.role}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            >
+              {ROLE_OPTIONS.map((role) => (
+                <MenuItem key={role.value} value={role.value}>
+                  {role.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Grid>
+          {formData.role !== 'CEO' && (
+            <Grid item xs={12} sm={6}>
+              <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Department</Typography>
+              <TextField
+                select
+                fullWidth
+                name="department"
+                value={formData.department}
+                onChange={handleChange}
+                required
+                disabled={formData.role === "ADMIN"}
+                variant="outlined"
+                size="small"
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+              >
+                {departments.map((dept) => (
+                  <MenuItem key={dept.id} value={dept.name}>
+                    {dept.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+          )}
+
+          {(formData.role === 'MANAGER' || formData.role === 'STAFF') && (
+            <Grid item xs={12} sm={6}>
+              <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Manager Type</Typography>
+              <TextField
+                select
+                fullWidth
+                name="managerType"
+                value={formData.managerType}
+                onChange={handleChange}
+                required
+                variant="outlined"
+                size="small"
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+              >
+                {MANAGER_TYPE_OPTIONS.map((type) => (
+                  <MenuItem key={type.value} value={type.value}>
+                    {type.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+          )}
+
+          {formData.role === 'STAFF' && formData.managerType && (
+            <Grid item xs={12} sm={6}>
+              <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Select Manager</Typography>
+              <TextField
+                select
+                fullWidth
+                name="managerId"
+                value={formData.managerId}
+                onChange={handleChange}
+                required
+                variant="outlined"
+                size="small"
+                sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+              >
+                {managerOptions.map((m) => (
+                  <MenuItem key={m.id} value={m.id}>
+                    {m.firstName} {m.lastName}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+          )}
+
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Location</Typography>
+            <TextField
+              fullWidth
+              name="location"
+              value={formData.location}
+              onChange={handleChange}
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Username</Typography>
+            <TextField
+              fullWidth
+              name="username"
+              value={formData.username}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Password</Typography>
+            <TextField
+              fullWidth
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              value={formData.password}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              InputProps={{
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton onClick={handleTogglePasswordVisibility} edge="end">
+                      {showPassword ? <VisibilityOff /> : <Visibility />}
+                    </IconButton>
+                  </InputAdornment>
+                )
+              }}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1B2559', mb: 1 }}>Confirm Password</Typography>
+            <TextField
+              fullWidth
+              name="confirm_password"
+              type={showPassword ? 'text' : 'password'}
+              value={formData.confirm_password}
+              onChange={handleChange}
+              required
+              variant="outlined"
+              size="small"
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+            />
+          </Grid>
+        </Grid>
+
+        <Button
+          type="submit"
+          fullWidth
+          variant="contained"
+          disabled={loading}
+          sx={{
+            py: 1.5,
+            mt: 6,
+            borderRadius: '10px',
+            backgroundColor: '#0085db',
+            color: '#fff',
+            fontSize: '1rem',
+            fontWeight: 700,
+            textTransform: 'none',
+            '&:hover': { backgroundColor: '#006bbd' },
+            mb: 4,
+            boxShadow: 'none'
+          }}
+        >
+          {loading ? <CircularProgress size={24} sx={{ color: '#fff' }} /> : 'Sign Up'}
+        </Button>
+
+        <Box sx={{ textAlign: 'center' }}>
+          <Typography
+            sx={{
+              fontSize: '0.875rem',
+              color: '#667085',
+              fontWeight: 500,
+            }}
+          >
+            Already have an account?{' '}
+            <Link
+              component={RouterLink}
+              to="/login"
+              sx={{
+                fontWeight: 600,
+                color: '#0085db',
+                textDecoration: 'none',
+                '&:hover': { textDecoration: 'underline' },
+              }}
+            >
+              Sign in now
+            </Link>
+          </Typography>
+        </Box>
+      </Box>
+      <Snackbar
+        open={showSuccess}
+        autoHideDuration={6000}
+        onClose={() => setShowSuccess(false)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert onClose={() => setShowSuccess(false)} severity="success" sx={{ width: '100%' }}>
+          User registered successfully!
+        </Alert>
+      </Snackbar>
+
+      <Snackbar
+        open={showError}
+        autoHideDuration={6000}
+        onClose={() => setShowError(false)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      >
+        <Alert onClose={() => setShowError(false)} severity="error" sx={{ width: '100%' }}>
+          Registration failed. Please try again.
+        </Alert>
+      </Snackbar>
+    </AuthLayout>
+  );
+};
+
+export default SignUp;

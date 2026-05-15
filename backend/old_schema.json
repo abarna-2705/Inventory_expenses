@@ -1,0 +1,846 @@
+{
+  "Asset": {
+    "tableName": "assets",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "assets_type": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "assets_type"
+      },
+      "category": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "category"
+      },
+      "assets_code": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "assets_code"
+      },
+      "assets_name": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "assets_name"
+      },
+      "model": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "model"
+      },
+      "assets_document": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "assets_document"
+      },
+      "brand": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "brand"
+      },
+      "status": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "status"
+      },
+      "assigned_by": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "assigned_by"
+      },
+      "assigned_to": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "assigned_to"
+      },
+      "state": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "state"
+      },
+      "division": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "division"
+      },
+      "station_name": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "station_name"
+      },
+      "station_code": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "station_code"
+      },
+      "purchase_date": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "purchase_date"
+      },
+      "purchase_cost": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "purchase_cost"
+      },
+      "vendor_supplier": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "vendor_supplier"
+      },
+      "warranty_details": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "warranty_details"
+      },
+      "warranty_end_date": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "warranty_end_date"
+      },
+      "warranty_start_date": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "warranty_start_date"
+      },
+      "daysDifference": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "daysDifference"
+      },
+      "createdBy": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "created_by"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "AssetsType": {
+    "tableName": "assetsType",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "assets_type": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "assets_type"
+      },
+      "createdBy": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "created_by"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      },
+      "created_by": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "created_by"
+      }
+    }
+  },
+  "Department": {
+    "tableName": "departments",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "name": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "name"
+      },
+      "code": {
+        "type": "VARCHAR(20)",
+        "allowNull": false,
+        "field": "code"
+      },
+      "description": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "description"
+      },
+      "isActive": {
+        "type": "TINYINT(1)",
+        "field": "is_active"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "Invoice": {
+    "tableName": "Invoice",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "invoiceNumber": {
+        "type": "VARCHAR(255)",
+        "allowNull": false,
+        "field": "invoice_number"
+      },
+      "fileName": {
+        "type": "VARCHAR(255)",
+        "allowNull": false,
+        "field": "file_name"
+      },
+      "fileType": {
+        "type": "VARCHAR(255)",
+        "allowNull": false,
+        "field": "file_type"
+      },
+      "fileSize": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "file_size"
+      },
+      "filePath": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "file_path"
+      },
+      "approvedBy": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "approved_by"
+      },
+      "approvedAt": {
+        "type": "DATETIME",
+        "field": "approved_at"
+      },
+      "description": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "description"
+      },
+      "relatedPurchaseRequest": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "related_purchase_request"
+      },
+      "relatedPurchaseOrder": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "related_purchase_order"
+      },
+      "status": {
+        "type": "TEXT",
+        "field": "status"
+      },
+      "createdAt": {
+        "type": "DATETIME",
+        "field": "created_at"
+      },
+      "updatedAt": {
+        "type": "DATETIME",
+        "field": "updated_at"
+      }
+    }
+  },
+  "InvoiceApproval": {
+    "tableName": "invoice_approvals",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "invoiceID": {
+        "type": "INTEGER",
+        "allowNull": false,
+        "field": "invoice_id"
+      },
+      "approverId": {
+        "type": "INTEGER",
+        "allowNull": false,
+        "field": "approver_id"
+      },
+      "status": {
+        "type": "TEXT",
+        "field": "status"
+      },
+      "remark": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "remark"
+      },
+      "decidedAt": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "decided_at"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      },
+      "invoice_id": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "invoice_id"
+      },
+      "approver_id": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "approver_id"
+      }
+    }
+  },
+  "Location": {
+    "tableName": "locations",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "state": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "state"
+      },
+      "division": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "division"
+      },
+      "stationName": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "station_name"
+      },
+      "stationCode": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "station_code"
+      },
+      "isActive": {
+        "type": "TINYINT(1)",
+        "field": "is_active"
+      },
+      "createdBy": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "created_by"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "Notification": {
+    "tableName": "notifications",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "recipientId": {
+        "type": "INTEGER",
+        "allowNull": false,
+        "field": "recipient_id"
+      },
+      "actorId": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "actor_id"
+      },
+      "type": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "type"
+      },
+      "title": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "title"
+      },
+      "message": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "message"
+      },
+      "entityType": {
+        "type": "VARCHAR(100)",
+        "allowNull": true,
+        "field": "entity_type"
+      },
+      "entityId": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "entity_id"
+      },
+      "metadata": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "metadata"
+      },
+      "isRead": {
+        "type": "TINYINT(1)",
+        "field": "is_read"
+      },
+      "readAt": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "read_at"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "NotificationContact": {
+    "tableName": "notification_contacts",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "name": {
+        "type": "VARCHAR(150)",
+        "allowNull": false,
+        "field": "name"
+      },
+      "contactType": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "contact_type"
+      },
+      "email": {
+        "type": "VARCHAR(200)",
+        "allowNull": true,
+        "field": "email"
+      },
+      "phone": {
+        "type": "VARCHAR(25)",
+        "allowNull": true,
+        "field": "phone"
+      },
+      "domain": {
+        "type": "VARCHAR(120)",
+        "allowNull": true,
+        "field": "domain"
+      },
+      "allowEmail": {
+        "type": "TINYINT(1)",
+        "field": "allow_email"
+      },
+      "allowWhatsApp": {
+        "type": "TINYINT(1)",
+        "field": "allow_whatsapp"
+      },
+      "allowSms": {
+        "type": "TINYINT(1)",
+        "field": "allow_sms"
+      },
+      "allowCall": {
+        "type": "TINYINT(1)",
+        "field": "allow_call"
+      },
+      "notes": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "notes"
+      },
+      "isActive": {
+        "type": "TINYINT(1)",
+        "field": "is_active"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "Payment": {
+    "tableName": "payments",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "invoiceID": {
+        "type": "INTEGER",
+        "allowNull": false,
+        "field": "invoice_id"
+      },
+      "supplierId": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "supplier_id"
+      },
+      "paymentGateway": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "payment_gateway"
+      },
+      "amount": {
+        "type": "DECIMAL(15,2)",
+        "allowNull": false,
+        "field": "amount"
+      },
+      "currency": {
+        "type": "VARCHAR(3)",
+        "allowNull": false,
+        "field": "currency"
+      },
+      "paymentStatus": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "payment_status"
+      },
+      "transactionId": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "transaction_id"
+      },
+      "gatewayOrderId": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "gateway_order_id"
+      },
+      "gatewayPaymentId": {
+        "type": "VARCHAR(255)",
+        "allowNull": true,
+        "field": "gateway_payment_id"
+      },
+      "gatewaySignature": {
+        "type": "VARCHAR(512)",
+        "allowNull": true,
+        "field": "gateway_signature"
+      },
+      "paymentMethod": {
+        "type": "VARCHAR(50)",
+        "allowNull": true,
+        "field": "payment_method"
+      },
+      "paymentDetails": {
+        "type": "JSON",
+        "allowNull": true,
+        "field": "payment_details"
+      },
+      "paidBy": {
+        "type": "INTEGER",
+        "allowNull": false,
+        "field": "paid_by"
+      },
+      "paidAt": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "paid_at"
+      },
+      "description": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "description"
+      },
+      "dueDate": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "due_date"
+      },
+      "notes": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "notes"
+      },
+      "refundAmount": {
+        "type": "DECIMAL(15,2)",
+        "allowNull": true,
+        "field": "refund_amount"
+      },
+      "refundedAt": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "refunded_at"
+      },
+      "errorMessage": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "error_message"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      },
+      "invoice_id": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "invoice_id"
+      }
+    }
+  },
+  "Supplier": {
+    "tableName": "suppliers",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "name": {
+        "type": "VARCHAR(200)",
+        "allowNull": false,
+        "field": "name"
+      },
+      "category": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "category"
+      },
+      "department": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "department"
+      },
+      "contactPerson": {
+        "type": "VARCHAR(100)",
+        "field": "contact_person"
+      },
+      "email": {
+        "type": "VARCHAR(100)",
+        "field": "email"
+      },
+      "phone": {
+        "type": "VARCHAR(20)",
+        "allowNull": false,
+        "field": "phone"
+      },
+      "location": {
+        "type": "VARCHAR(150)",
+        "allowNull": false,
+        "field": "location"
+      },
+      "address": {
+        "type": "TEXT",
+        "field": "address"
+      },
+      "city": {
+        "type": "VARCHAR(100)",
+        "field": "city"
+      },
+      "state": {
+        "type": "VARCHAR(100)",
+        "field": "state"
+      },
+      "pincode": {
+        "type": "VARCHAR(10)",
+        "field": "pincode"
+      },
+      "country": {
+        "type": "VARCHAR(100)",
+        "field": "country"
+      },
+      "gstNumber": {
+        "type": "VARCHAR(20)",
+        "field": "gst_number"
+      },
+      "panNumber": {
+        "type": "VARCHAR(15)",
+        "field": "pan_number"
+      },
+      "paymentTerms": {
+        "type": "VARCHAR(100)",
+        "field": "payment_terms"
+      },
+      "creditLimit": {
+        "type": "DECIMAL(15,2)",
+        "field": "credit_limit"
+      },
+      "rating": {
+        "type": "DECIMAL(3,2)",
+        "field": "rating"
+      },
+      "isActive": {
+        "type": "TINYINT(1)",
+        "field": "is_active"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  },
+  "User": {
+    "tableName": "users",
+    "attributes": {
+      "id": {
+        "type": "INTEGER",
+        "field": "id",
+        "autoIncrement": true,
+        "primaryKey": true
+      },
+      "username": {
+        "type": "VARCHAR(50)",
+        "allowNull": false,
+        "field": "username"
+      },
+      "email": {
+        "type": "VARCHAR(100)",
+        "allowNull": false,
+        "field": "email"
+      },
+      "passwordHash": {
+        "type": "VARCHAR(255)",
+        "allowNull": false,
+        "field": "password_hash"
+      },
+      "firstName": {
+        "type": "VARCHAR(50)",
+        "allowNull": false,
+        "field": "first_name"
+      },
+      "lastName": {
+        "type": "VARCHAR(50)",
+        "allowNull": false,
+        "field": "last_name"
+      },
+      "role": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "role"
+      },
+      "department": {
+        "type": "VARCHAR(100)",
+        "allowNull": true,
+        "field": "department"
+      },
+      "phone": {
+        "type": "VARCHAR(20)",
+        "allowNull": true,
+        "field": "phone"
+      },
+      "profileImage": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "profile_image"
+      },
+      "isActive": {
+        "type": "TINYINT(1)",
+        "field": "is_active"
+      },
+      "approvalStatus": {
+        "type": "TEXT",
+        "allowNull": false,
+        "field": "approval_status"
+      },
+      "approvedBy": {
+        "type": "INTEGER",
+        "allowNull": true,
+        "field": "approved_by"
+      },
+      "approvedAt": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "approved_at"
+      },
+      "rejectionReason": {
+        "type": "TEXT",
+        "allowNull": true,
+        "field": "rejection_reason"
+      },
+      "lastLogin": {
+        "type": "DATETIME",
+        "allowNull": true,
+        "field": "last_login"
+      },
+      "created_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "created_at"
+      },
+      "updated_at": {
+        "type": "DATETIME",
+        "allowNull": false,
+        "field": "updated_at"
+      }
+    }
+  }
+}

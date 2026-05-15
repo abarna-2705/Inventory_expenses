@@ -1,0 +1,760 @@
+import { Router } from 'express';
+import { sign } from 'jsonwebtoken';
+import { Op } from 'sequelize';
+import { findOne, create, findByEmail, findPendingUsers, findByPk, destroy } from '../models/User';
+import { asyncHandler } from '../middleware/errorHandler';
+import { userValidations, checkValidationResult } from '../middleware/validation';
+import { auth } from '../middleware/auth';
+
+const router = Router();
+
+/**
+ * @swagger
+ * components:
+ *   schemas:
+ *     User:
+ *       type: object
+ *       required:
+ *         - username
+ *         - email
+ *         - password
+ *         - firstName
+ *         - lastName
+ *       properties:
+ *         id:
+ *           type: integer
+ *           description: Auto-generated user ID
+ *         username:
+ *           type: string
+ *           description: Unique username
+ *         email:
+ *           type: string
+ *           description: User email address
+ *         firstName:
+ *           type: string
+ *           description: User first name
+ *         lastName:
+ *           type: string
+ *           description: User last name
+ *         role:
+ *           type: string
+ *           enum: [admin, manager, staff, viewer]
+ *           description: User role
+ *         department:
+ *           type: string
+ *           description: User department
+ *         phone:
+ *           type: string
+ *           description: User phone number
+ *         isActive:
+ *           type: boolean
+ *           description: User status
+ */
+
+/**
+ * @swagger
+ * /api/auth/register:
+ *   post:
+ *     summary: Register a new user
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - username
+ *               - email
+ *               - password
+ *               - firstName
+ *               - lastName
+ *             properties:
+ *               username:
+ *                 type: string
+ *               email:
+ *                 type: string
+ *               password:
+ *                 type: string
+ *               firstName:
+ *                 type: string
+ *               lastName:
+ *                 type: string
+ *               role:
+ *                 type: string
+ *                 enum: [admin, manager, staff, viewer]
+ *               department:
+ *                 type: string
+ *               phone:
+ *                 type: string
+ *     responses:
+ *       201:
+ *         description: User registered successfully
+ *       400:
+ *         description: Validation error
+ *       409:
+ *         description: User already exists
+ */
+router.post('/register', 
+  userValidations.register, 
+  checkValidationResult, 
+  asyncHandler(async (req, res) => {
+    const { username, email, password, firstName, lastName, department, phone } = req.body;
+
+    // Check if user already exists
+    const existingUser = await findOne({
+      where: {
+        [Op.or]: [{ email }, { username }]
+      }
+    });
+
+    if (existingUser) {
+      return res.status(409).json({
+        success: false,
+        message: 'User with this email or username already exists'
+      });
+    }
+
+    // Create new user with pending approval status
+    const user = await create({
+      username,
+      email,
+      passwordHash: password, // Will be hashed by the model hook
+      firstName,
+      lastName,
+      role: 'staff', // Default role, can be changed during approval
+      department,
+      phone,
+      isActive: false, // Inactive until approved
+      approvalStatus: 'pending'
+    });
+
+    // Remove sensitive data from response
+    const userResponse = user.toJSON();
+    
+    res.status(201).json({
+      success: true,
+      message: 'Registration successful. Please wait for admin approval.',
+      data: {
+        user: userResponse
+      }
+    });
+  })
+);
+
+/**
+ * @swagger
+ * /api/auth/login:
+ *   post:
+ *     summary: Login user
+ *     tags: [Authentication]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - email
+ *               - password
+ *             properties:
+ *               email:
+ *                 type: string
+ *               password:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Login successful
+ *       401:
+ *         description: Invalid credentials
+ */
+router.post('/login', 
+  userValidations.login, 
+  checkValidationResult, 
+  asyncHandler(async (req, res) => {
+    const { email, password } = req.body;
+
+    // Find user by email (including pending users)
+    const user = await findByEmail(email);
+    
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid email or password'
+      });
+    }
+
+    // Check password
+    const isPasswordValid = await user.checkPassword(password);
+    
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid email or password'
+      });
+    }
+
+    // Check approval status
+    if (user.approvalStatus === 'pending') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account is pending approval. Please wait for admin approval.',
+        status: 'pending_approval'
+      });
+    }
+
+    if (user.approvalStatus === 'rejected') {
+      return res.status(403).json({
+        success: false,
+        message: user.rejectionReason || 'Your account has been rejected. Please contact administrator.',
+        status: 'rejected'
+      });
+    }
+
+    // Check if user is active
+    if (!user.isActive) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account is deactivated. Please contact administrator.',
+        status: 'inactive'
+      });
+    }
+
+    // Update last login
+    user.lastLogin = new Date();
+    await user.save();
+
+    // Generate JWT token
+    console.log('JWT_SECRET exists:', !!process.env.JWT_SECRET);
+    console.log('JWT_SECRET length:', process.env.JWT_SECRET?.length);
+    
+    const token = sign(
+      { id: user.id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'fallback_secret_key_for_development',
+      { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+    );
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      data: {
+        user: user.toJSON(),
+        token
+      }
+    });
+  })
+);
+
+/**
+ * @swagger
+ * /api/auth/profile:
+ *   get:
+ *     summary: Get current user profile
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Profile retrieved successfully
+ *       401:
+ *         description: Unauthorized
+ */
+router.get('/profile', auth, asyncHandler(async (req, res) => {
+  res.json({
+    success: true,
+    message: 'Profile retrieved successfully',
+    data: {
+      user: req.user.toJSON()
+    }
+  });
+}));
+
+/**
+ * @swagger
+ * /api/auth/update-profile:
+ *   put:
+ *     summary: Update user profile
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               firstName:
+ *                 type: string
+ *               lastName:
+ *                 type: string
+ *               department:
+ *                 type: string
+ *               phone:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Profile updated successfully
+ *       400:
+ *         description: Validation error
+ *       401:
+ *         description: Unauthorized
+ */
+router.put('/update-profile', 
+  auth,
+  userValidations.updateProfile, 
+  checkValidationResult, 
+  asyncHandler(async (req, res) => {
+    const { firstName, lastName, department, phone } = req.body;
+
+    // Update user profile
+    await req.user.update({
+      firstName: firstName || req.user.firstName,
+      lastName: lastName || req.user.lastName,
+      department: department || req.user.department,
+      phone: phone || req.user.phone
+    });
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      data: {
+        user: req.user.toJSON()
+      }
+    });
+  })
+);
+
+/**
+ * @swagger
+ * /api/auth/change-password:
+ *   put:
+ *     summary: Change user password
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - currentPassword
+ *               - newPassword
+ *             properties:
+ *               currentPassword:
+ *                 type: string
+ *               newPassword:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Password changed successfully
+ *       400:
+ *         description: Invalid current password
+ *       401:
+ *         description: Unauthorized
+ */
+router.put('/change-password', 
+  auth,
+  userValidations.changePassword, 
+  checkValidationResult, 
+  asyncHandler(async (req, res) => {
+    const { currentPassword, newPassword } = req.body;
+
+    // Verify current password
+    const isCurrentPasswordValid = await req.user.checkPassword(currentPassword);
+    
+    if (!isCurrentPasswordValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is incorrect'
+      });
+    }
+
+    // Update password
+    req.user.passwordHash = newPassword; // Will be hashed by model hook
+    await req.user.save();
+
+    res.json({
+      success: true,
+      message: 'Password changed successfully'
+    });
+  })
+);
+
+/**
+ * @swagger
+ * /api/auth/verify-token:
+ *   get:
+ *     summary: Verify JWT token
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Token is valid
+ *       401:
+ *         description: Invalid or expired token
+ */
+router.get('/verify-token', auth, asyncHandler(async (req, res) => {
+  res.json({
+    success: true,
+    message: 'Token is valid',
+    data: {
+      user: req.user.toJSON()
+    }
+  });
+}));
+
+/**
+ * @swagger
+ * /api/auth/logout:
+ *   post:
+ *     summary: Logout user (client-side token removal)
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Logout successful
+ */
+router.post('/logout', auth, asyncHandler(async (req, res) => {
+  // For JWT, logout is handled client-side by removing the token
+  // This endpoint is for consistency and can be used for logging purposes
+  res.json({
+    success: true,
+    message: 'Logout successful'
+  });
+}));
+
+/**
+ * @swagger
+ * /api/auth/pending-users:
+ *   get:
+ *     summary: Get all pending user registrations (Admin only)
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Pending users retrieved successfully
+ *       401:
+ *         description: Unauthorized
+ *       403:
+ *         description: Forbidden - Admin access required
+ */
+router.get('/pending-users', auth, asyncHandler(async (req, res) => {
+  // Check if user is admin
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. Admin privileges required.'
+    });
+  }
+
+  const pendingUsers = await findPendingUsers();
+  
+  res.json({
+    success: true,
+    message: 'Pending users retrieved successfully',
+    data: {
+      users: pendingUsers.map(user => user.toJSON())
+    }
+  });
+}));
+
+/**
+ * @swagger
+ * /api/auth/approve-user/{id}:
+ *   post:
+ *     summary: Approve a pending user registration (Admin only)
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *         description: User ID to approve
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               role:
+ *                 type: string
+ *                 enum: [admin, manager, staff, viewer]
+ *                 description: Role to assign to the user
+ *     responses:
+ *       200:
+ *         description: User approved successfully
+ *       401:
+ *         description: Unauthorized
+ *       403:
+ *         description: Forbidden - Admin access required
+ *       404:
+ *         description: User not found
+ */
+router.post('/approve-user/:id', auth, asyncHandler(async (req, res) => {
+  // Check if user is admin
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. Admin privileges required.'
+    });
+  }
+
+  const userId = req.params.id;
+  const { role } = req.body;
+
+  const userToApprove = await findByPk(userId);
+  
+  if (!userToApprove) {
+    return res.status(404).json({
+      success: false,
+      message: 'User not found'
+    });
+  }
+
+  if (userToApprove.approvalStatus !== 'pending') {
+    return res.status(400).json({
+      success: false,
+      message: 'User is not in pending status'
+    });
+  }
+
+  // Set role if provided
+  if (role && ['admin', 'manager', 'staff', 'viewer'].includes(role)) {
+    userToApprove.role = role;
+  }
+
+  // Approve the user
+  await userToApprove.approve(req.user.id);
+  
+  res.json({
+    success: true,
+    message: 'User approved successfully',
+    data: {
+      user: userToApprove.toJSON()
+    }
+  });
+}));
+
+/**
+ * @swagger
+ * /api/auth/reject-user/{id}:
+ *   post:
+ *     summary: Reject a pending user registration (Admin only)
+ *     tags: [Authentication]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *         description: User ID to reject
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - reason
+ *             properties:
+ *               reason:
+ *                 type: string
+ *                 description: Reason for rejection
+ *     responses:
+ *       200:
+ *         description: User rejected successfully
+ *       401:
+ *         description: Unauthorized
+ *       403:
+ *         description: Forbidden - Admin access required
+ *       404:
+ *         description: User not found
+ */
+router.post('/reject-user/:id', auth, asyncHandler(async (req, res) => {
+  // Check if user is admin
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({
+      success: false,
+      message: 'Access denied. Admin privileges required.'
+    });
+  }
+
+  const userId = req.params.id;
+  const { reason } = req.body;
+
+  if (!reason || reason.trim() === '') {
+    return res.status(400).json({
+      success: false,
+      message: 'Rejection reason is required'
+    });
+  }
+
+  const userToReject = await findByPk(userId);
+  
+  if (!userToReject) {
+    return res.status(404).json({
+      success: false,
+      message: 'User not found'
+    });
+  }
+
+  if (userToReject.approvalStatus !== 'pending') {
+    return res.status(400).json({
+      success: false,
+      message: 'User is not in pending status'
+    });
+  }
+
+  // Reject the user
+  await userToReject.reject(req.user.id, reason.trim());
+  
+  res.json({
+    success: true,
+    message: 'User rejected successfully',
+    data: {
+      user: userToReject.toJSON()
+    }
+  });
+}));
+
+// Create initial admin user if no admin exists
+router.post('/create-initial-admin', asyncHandler(async (req, res) => {
+  // Check if any admin user already exists
+  const existingAdmin = await findOne({
+    where: {
+      role: 'admin'
+    }
+  });
+
+  if (existingAdmin) {
+    return res.status(400).json({
+      success: false,
+      message: 'Admin user already exists',
+      data: {
+        email: existingAdmin.email,
+        username: existingAdmin.username
+      }
+    });
+  }
+
+  // Create the initial admin user
+  const adminUser = await create({
+    username: 'superadmin',
+    email: 'admin@company.com',
+    password: 'admin123', // Will be hashed by the model
+    firstName: 'Super',
+    lastName: 'Administrator',
+    role: 'admin',
+    department: 'Administration',
+    approvalStatus: 'approved',
+    isActive: true,
+    approvedAt: new Date(),
+    approvedBy: null // Self-approved
+  });
+
+  res.json({
+    success: true,
+    message: 'Initial admin user created successfully',
+    data: {
+      user: {
+        id: adminUser.id,
+        username: adminUser.username,
+        email: adminUser.email,
+        firstName: adminUser.firstName,
+        lastName: adminUser.lastName,
+        role: adminUser.role
+      }
+    }
+  });
+}));
+
+// Reset admin user (for debugging)
+router.post('/reset-admin', asyncHandler(async (req, res) => {
+  // Delete all admin users
+  await destroy({
+    where: {
+      role: 'admin'
+    }
+  });
+
+  // Create a fresh admin user
+  const adminUser = await create({
+    username: 'admin',
+    email: 'admin@company.com',
+    password: 'admin123', // Will be hashed by the model
+    firstName: 'System',
+    lastName: 'Administrator',
+    role: 'admin',
+    department: 'Administration',
+    approvalStatus: 'approved',
+    isActive: true,
+    approvedAt: new Date(),
+    approvedBy: null
+  });
+
+  res.json({
+    success: true,
+    message: 'Admin user reset successfully',
+    data: {
+      credentials: {
+        email: 'admin@company.com',
+        password: 'admin123'
+      },
+      user: {
+        id: adminUser.id,
+        username: adminUser.username,
+        email: adminUser.email,
+        firstName: adminUser.firstName,
+        lastName: adminUser.lastName,
+        role: adminUser.role
+      }
+    }
+  });
+}));
+
+// Temporary bootstrap endpoint for initial admin setup
+router.post('/bootstrap-admin', asyncHandler(async (req, res) => {
+  // Find the first admin user that needs approval
+  const adminUser = await findOne({
+    where: {
+      email: 'superadmin@company.com',
+      approvalStatus: 'pending'
+    }
+  });
+
+  if (!adminUser) {
+    return res.status(404).json({
+      success: false,
+      message: 'No pending admin user found'
+    });
+  }
+
+  // Approve the admin user
+  adminUser.approvalStatus = 'approved';
+  adminUser.isActive = true;
+  adminUser.role = 'admin';
+  adminUser.approvedAt = new Date();
+  await adminUser.save();
+
+  res.json({
+    success: true,
+    message: 'Initial admin user approved',
+    data: {
+      user: adminUser.toJSON()
+    }
+  });
+}));
+
+export default router;

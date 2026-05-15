@@ -1,0 +1,2557 @@
+const express = require('express');
+const { Op, Sequelize } = require('sequelize');
+const fs = require('fs');
+const path = require('path');
+const router = express.Router();
+const { createExpenseValidation } = require('../middleware/validation');
+const Expense = require('../models/Expense');
+const ExtractedExpense = require('../models/ExtractedExpense');
+const { auth } = require('../middleware/auth');
+const { asyncHandler } = require('../middleware/errorHandler');
+const NewUser = require('../models/NewUser');
+const Notification = require('../models/Notification');
+const upload = require('../utils/expensesUpload');
+const { sendEmail } = require('../utils/emailService');
+const AdvanceRequest = require('../models/AdvanceRequest');
+const TravelRequest = require('../models/TravelRequest');
+const AccommodationRequest = require('../models/AccommodationRequest');
+const { sequelize } = require('../config/database');
+
+/**
+ * Utility to notify key stakeholders (CEO, Accounts Manager, Accounts Staff) 
+ * and optionally the creator's manager for any major expense action.
+ */
+const notifyStakeholders = async (expense, actionTitle, actionMessage, creator) => {
+    try {
+        // CEO and ADMINs
+        const ceos = await NewUser.findAll({ where: { role: { [Op.in]: ['CEO', 'ADMIN'] } } });
+
+        // Accounts Manager (Finance Head)
+        const accountsManagers = await NewUser.findAll({ where: { department: 'Accounts', role: 'MANAGER' } });
+
+        // Accounts Staff (Finance Staff)
+        const accountsStaff = await NewUser.findAll({ where: { department: 'Accounts', role: 'STAFF' } });
+
+        let allRecipients = [...ceos, ...accountsManagers, ...accountsStaff];
+
+        // If creator is STAFF, also notify their department manager
+        if (creator && creator.role === 'STAFF' && creator.managerId) {
+            const deptManager = await NewUser.findByPk(creator.managerId);
+            if (deptManager) allRecipients.push(deptManager);
+        }
+
+        // Deduplicate recipients by ID
+        const uniqueRecipients = [];
+        const seenIds = new Set();
+        allRecipients.forEach(r => {
+            if (r && r.id && !seenIds.has(r.id) && r.id !== expense.createdBy) {
+                uniqueRecipients.push(r);
+                seenIds.add(r.id);
+            }
+        });
+
+        if (uniqueRecipients.length > 0) {
+            const bulkNotifs = uniqueRecipients.map(r => ({
+                recipientId: r.id,
+                type: "expense_broadcast",
+                title: actionTitle,
+                message: actionMessage,
+                expenseId: expense.id,
+                metadata: { status: expense.status, amount: expense.totalClaim }
+            }));
+            await Notification.bulkCreate(bulkNotifs);
+        }
+    } catch (err) {
+        console.error('Error in notifyStakeholders:', err);
+    }
+};
+router.post(
+    "/batch-save-extracted",
+    auth,
+    upload.any(),
+    asyncHandler(async (req, res) => {
+        // ✅ Debug: Check if user is authenticated
+        if (!req.user || !req.user.id) {
+            console.error('❌ Authentication failed: req.user not set or missing id', {
+                user: req.user,
+                userId: req.user?.id
+            });
+            return res.status(401).json({ success: false, message: "Not authenticated. User ID missing." });
+        }
+
+        const { batchData, totalClaim, advancePaid, netAmount, importedSettlement, status, tripPurpose, cityLocation, startDate, endDate, batchId: existingBatchId } = req.body;
+        let parsedBatchData = [];
+
+        const timestamp = new Date().getTime();
+        const batchId = existingBatchId || `BATCH_${timestamp}_${Math.floor(Math.random() * 1000)}`;
+
+        try {
+            parsedBatchData = JSON.parse(batchData);
+        } catch (err) {
+            console.error('❌ JSON Parse Error:', err.message);
+            return res.status(400).json({ success: false, message: "Invalid batch data format" });
+        }
+
+        // ✅ Debug: Check if batch data is empty
+        if (!Array.isArray(parsedBatchData) || parsedBatchData.length === 0) {
+            console.warn('⚠️ Warning: Empty batch data received');
+            return res.status(400).json({ success: false, message: "Batch data is empty" });
+        }
+
+        const files = req.files || [];
+        const savedRecords = [];
+        const errors = [];
+
+        // ── Determine initial status based on creator's dept + role ──
+        let normalizedStatus = status;
+
+        if (status === 'pending' || status === 'pending_manager') {
+            const role = req.user.role;
+            const dept = req.user.department;
+
+            if (role === 'CEO' || role === 'ADMIN') {
+                normalizedStatus = 'pending_payment';
+            } else if (role === 'MANAGER') {
+                if (dept === 'Accounts' || dept === 'Sales') {
+                    // Accounts and Sales managers start at CEO stage
+                    normalizedStatus = 'pending_ceo';
+                } else {
+                    // Other department managers go to Finance Team
+                    normalizedStatus = 'pending_finance';
+                }
+            } else {
+                normalizedStatus = 'pending_manager';
+            }
+        }
+
+        if (existingBatchId && normalizedStatus === 'pending_manager') {
+            await ExtractedExpense.update(
+                {
+                    status: 'pending_manager',
+                    tripPurpose: tripPurpose || "Personal Expense",
+                    cityLocation: cityLocation || "",
+                    startDate: startDate || "",
+                    endDate: endDate || "",
+                    advancePaid: parseFloat(advancePaid) || 0,
+                    totalClaim: parseFloat(totalClaim) || 0,
+                    netAmount: parseFloat(netAmount) || 0,
+                    importedSettlement: parseFloat(importedSettlement) || 0
+                },
+                {
+                    where: {
+                        batchId: existingBatchId,
+                        status: 'draft'
+                    }
+                }
+            );
+        }
+
+        for (let i = 0; i < parsedBatchData.length; i++) {
+            const data = parsedBatchData[i];
+            const file = files.find(f => f.fieldname === `file_${i}`);
+
+            // Smart Search for core fields in case labels were renamed by user
+            const findValue = (keywords) => {
+                const key = Object.keys(data).find(k =>
+                    keywords.some(kw => k.toLowerCase().includes(kw))
+                );
+                return key ? data[key] : null;
+            };
+
+            const merchant = data.Merchant || findValue(["store", "shop", "vendor", "supplier", "hotel", "corporation"]);
+            const date = data.Date || findValue(["day", "time", "date"]);
+            const totalAmt = data["Total Amount"] || findValue(["amount", "fare", "total", "price", "bill", "cost"]);
+
+            // Remove raw_text / frontend-only transient keys before saving to database
+            // eslint-disable-next-line no-unused-vars
+            const { raw_text, _rawText, _allText, _gst, _queueIndex, _manualIndex, ...cleanExtractedData } = data;
+
+            try {
+                const record = await ExtractedExpense.create({
+                    createdBy: req.user.id,
+                    category: data.Category || findValue(["type", "category"]),
+                    merchant: merchant || "Unknown",
+                    date: date || "N/A",
+                    totalAmount: parseFloat(totalAmt) || 0,
+                    batchId: batchId,
+                    totalClaim: parseFloat(totalClaim) || 0,
+                    advancePaid: parseFloat(advancePaid) || 0,
+                    netAmount: parseFloat(netAmount) || 0,
+                    importedSettlement: parseFloat(importedSettlement) || 0,
+                    tripPurpose: tripPurpose || "Personal Expense",
+                    cityLocation: cityLocation || "",
+                    startDate: startDate || "",
+                    endDate: endDate || "",
+                    extractedData: { ...cleanExtractedData },
+                    imagePath: file ? `/uploads/expensesFile/${file.filename}` : null,
+                    status: normalizedStatus
+                });
+                savedRecords.push(record);
+                console.log(`✅ Record ${i} saved successfully:`, record.id);
+            } catch (recordErr) {
+                const errorMsg = `Record ${i} failed: ${recordErr.message || recordErr}`;
+                console.error(`❌ ${errorMsg}`, {
+                    fullError: recordErr,
+                    data: data
+                });
+                errors.push({ index: i, error: recordErr.message });
+            }
+        }
+
+        // Broad notification for submission
+        if (savedRecords.length > 0 && normalizedStatus !== 'draft') {
+            try {
+                const owner = await NewUser.findByPk(req.user.id);
+                await notifyStakeholders(
+                    savedRecords[0],
+                    "New Expense Submitted",
+                    `${req.user.firstName} ${req.user.lastName} has submitted a new expense report: "${tripPurpose || 'Expense Batch'}" for ₹${(totalClaim || 0).toLocaleString('en-IN')}.`,
+                    owner
+                );
+            } catch (err) {
+                console.error('Error in submission broadcast:', err);
+            }
+        }
+
+        // ✅ Debug: Response with details
+        const responseData = {
+            success: savedRecords.length > 0,
+            message: savedRecords.length > 0
+                ? `${savedRecords.length} expenses saved successfully`
+                : (errors.length > 0 ? `Failed to save expenses. Errors: ${errors.map(e => e.error).join(', ')}` : "No records to save"),
+            count: savedRecords.length,
+            batchId: batchId
+        };
+
+        // Include error details if there were any failures
+        if (errors.length > 0) {
+            responseData.errors = errors;
+            console.warn(`⚠️ Batch Save Completed with ${errors.length} errors and ${savedRecords.length} successes`);
+        }
+
+        res.status(savedRecords.length > 0 ? 201 : 400).json(responseData);
+    })
+);
+
+// Get Grouped Extracted Drafts
+router.get(
+    "/extracted-drafts",
+    auth,
+    asyncHandler(async (req, res) => {
+        const drafts = await ExtractedExpense.findAll({
+            where: {
+                createdBy: req.user.id,
+                status: 'draft'
+            },
+            order: [['created_at', 'DESC']]
+        });
+
+        // Group by 1-second window of created_at (as batch proxy) or batchId
+        const groups = {};
+        drafts.forEach(exp => {
+            // If batchId exists, use it. Otherwise, use timestamp truncated to second.
+            const groupId = exp.batchId || new Date(exp.created_at).setMilliseconds(0).toString();
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    createdAt: exp.created_at,
+                    updatedAt: exp.updated_at,
+                    status: exp.status,
+                    totalClaim: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    tripPurpose: exp.tripPurpose,
+                    cityLocation: exp.cityLocation,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    items: [],
+                    fromCity: null,
+                    toCity: null
+                };
+            }
+            groups[groupId].items.push(exp);
+
+            // Collect cities for "From - To"
+            const from = exp.extractedData?.From;
+            const to = exp.extractedData?.To;
+            if (from && !groups[groupId].fromCity) groups[groupId].fromCity = from;
+            if (to) groups[groupId].toCity = to;
+        });
+
+        res.json({
+            success: true,
+            drafts: Object.values(groups)
+        });
+    })
+);
+
+router.get(
+    "/matching-requests",
+    auth,
+    asyncHandler(async (req, res) => {
+        const { purpose, city, startDate, endDate, userId: queryUserId } = req.query;
+        const targetUserId = queryUserId || req.user.id;
+
+        if (!purpose && !city && !startDate && !endDate) {
+            return res.json({
+                success: true,
+                advanceRequests: [],
+                travelRequests: [],
+                accommodationRequests: []
+            });
+        }
+
+        // Search patterns
+        const purposePattern = purpose ? `%${purpose}%` : null;
+        const cityPattern = city ? `%${city}%` : null;
+
+        // Fetch Approved Advance Requests
+        const advanceRequests = await AdvanceRequest.findAll({
+            where: {
+                userId: targetUserId,
+                status: 'approved',
+                [Op.and]: [
+                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
+                    cityPattern ? { location: { [Op.like]: cityPattern } } : null,
+                    (startDate && endDate) ? {
+                        [Op.or]: [
+                            { startDate: { [Op.between]: [startDate, endDate] } },
+                            { endDate: { [Op.between]: [startDate, endDate] } }
+                        ]
+                    } : null
+                ].filter(Boolean)
+            }
+        });
+
+
+        // Fetch Approved Travel Requests
+        const travelRequests = await TravelRequest.findAll({
+            where: {
+                userId: targetUserId,
+                status: 'approved',
+                [Op.and]: [
+                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
+                    cityPattern ? Sequelize.where(
+                        Sequelize.literal(`JSON_SEARCH(line_items, 'one', ${sequelize.escape(city)}, NULL, '$[*].to')`),
+                        { [Op.ne]: null }
+                    ) : null,
+                    (startDate && endDate) ? {
+                        [Op.or]: [
+                            { startDate: { [Op.between]: [startDate, endDate] } },
+                            { endDate: { [Op.between]: [startDate, endDate] } }
+                        ]
+                    } : null
+                ].filter(Boolean)
+            }
+        });
+
+        // Fetch Approved Accommodation Requests
+        const accommodationRequests = await AccommodationRequest.findAll({
+            where: {
+                userId: targetUserId,
+                status: 'approved',
+                [Op.and]: [
+                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
+                    cityPattern ? { to: { [Op.like]: cityPattern } } : null,
+                    (startDate && endDate) ? {
+                        [Op.or]: [
+                            { startDate: { [Op.between]: [startDate, endDate] } },
+                            { endDate: { [Op.between]: [startDate, endDate] } }
+                        ]
+                    } : null
+                ].filter(Boolean)
+            }
+        });
+
+        res.json({
+            success: true,
+            advanceRequests,
+            travelRequests,
+            accommodationRequests
+        });
+    })
+);
+
+router.post(
+    "/create-expense",
+    auth,
+    upload.any(),
+    asyncHandler(async (req, res) => {
+
+        const { title, city, visaNumber, startDate, endDate, status, advancePaid, notes } = req.body;
+
+        let dailyExpenses = req.body.dailyExpenses;
+
+        if (typeof dailyExpenses === "string") {
+            dailyExpenses = JSON.parse(dailyExpenses);
+        }
+
+        if (!Array.isArray(dailyExpenses)) {
+            dailyExpenses = [];
+        }
+
+        const files = req.files || [];
+
+        // Map files to attachments with fieldname for sorting
+        const allAttachments = files.map(file => ({
+            path: `/uploads/expensesFile/${file.filename}`,
+            originalName: file.originalname,
+            fieldname: file.fieldname
+        }));
+
+        // Flatten expenses and calculate daily totals while distributing files
+        dailyExpenses = dailyExpenses.map((day, index) => {
+            const flat = {};
+            let dayTotal = 0;
+
+            for (const [key, value] of Object.entries(day.expenses || {})) {
+                if (Array.isArray(value)) {
+                    const amt = value.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+                    flat[key] = amt;
+                    dayTotal += amt;
+
+                    const details = value
+                        .map(e => e.details)
+                        .filter(Boolean)
+                        .join("; ");
+
+                    if (details) {
+                        flat[`${key}Details`] = details;
+                    }
+
+                } else {
+                    const amt = Number(value) || 0;
+                    flat[key] = amt;
+                    dayTotal += amt;
+                }
+            }
+
+            // Get files for this specific day
+            const dayFiles = allAttachments
+                .filter(a => a.fieldname === `expenseBills_${index}`)
+                .map(a => ({ path: a.path, originalName: a.originalName }));
+
+            return {
+                ...day,
+                expenses: flat,
+                dailyTotal: dayTotal,
+                billAttachments: dayFiles
+            };
+        });
+
+
+        // Calculate totals
+        let totalAmount = 0;
+
+        dailyExpenses.forEach(day => {
+            totalAmount += (day.dailyTotal || 0);
+        });
+
+        const balance = totalAmount - Number(advancePaid || 0);
+
+        // ── Determine initial status based on creator's dept + role ──
+        let finalStatus = status;
+
+        if (status === 'pending' || status === 'pending_manager') {
+            const role = req.user.role;
+            const dept = req.user.department;
+
+            if (role === 'CEO' || role === 'ADMIN') {
+                finalStatus = 'pending_payment';
+            } else if (role === 'MANAGER') {
+                if (dept === 'Accounts' || dept === 'Sales') {
+                    // Accounts and Sales managers start at CEO stage
+                    finalStatus = 'pending_ceo';
+                } else {
+                    // Other department managers go to Finance Team
+                    finalStatus = 'pending_finance';
+                }
+            } else {
+                finalStatus = 'pending_manager';
+            }
+        }
+
+        const expense = await Expense.create({
+            title,
+            city,
+            visaNumber,
+            userId: req.user.id,
+            startDate,
+            endDate,
+            dailyExpenses,
+            totalAmount,
+            advancePaid,
+            balance,
+            attachments: allAttachments.map(a => ({ path: a.path, originalName: a.originalName })),
+            notes,
+            status: finalStatus
+        });
+
+        // ── Notifications ──
+        try {
+            const user = await NewUser.findByPk(req.user.id);
+            const manager = await NewUser.findByPk(user.managerId);
+
+            if (manager) {
+                // In-App
+                await Notification.create({
+                    recipientId: manager.id,
+                    type: "expense_created",
+                    title: "New Expense Report Submitted",
+                    message: `${user.firstName} ${user.lastName} has submitted a new expense report: "${title}"`,
+                    expenseId: expense.id,
+                    metadata: {
+                        employeeName: `${user.firstName} ${user.lastName}`,
+                        amount: totalAmount,
+                        status: finalStatus
+                    }
+                });
+
+                // Email
+                await sendEmail({
+                    to: manager.email,
+                    subject: `New Expense Report: ${title}`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #0f172a; margin-bottom: 20px;">New Expense Submitted</h2>
+                            <p style="color: #475569; font-size: 16px;">Hello ${manager.firstName},</p>
+                            <p style="color: #475569; font-size: 16px;"><strong>${user.firstName} ${user.lastName}</strong> has submitted a new expense report for your review.</p>
+                            
+                            <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
+                                <p style="margin: 5px 0;"><strong>Title:</strong> ${title}</p>
+                                <p style="margin: 5px 0;"><strong>City:</strong> ${city || 'N/A'}</p>
+                                <p style="margin: 5px 0;"><strong>Total Amount:</strong> ₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</p>
+                                <p style="margin: 5px 0;"><strong>Status:</strong> ${finalStatus.replace(/_/g, ' ').toUpperCase()}</p>
+                            </div>
+
+                            <p style="color: #475569; font-size: 14px; margin-top: 20px;">Please login to the system to review and approve/return this expense.</p>
+                            <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 30px 0;" />
+                            <p style="color: #94a3b8; font-size: 12px; text-align: center;">This is an automated notification. Please do not reply directly to this email.</p>
+                        </div>
+                    `
+                });
+            }
+        } catch (notifErr) {
+            console.error('Error sending creation notifications:', notifErr);
+        }
+
+        res.status(201).json({
+            success: true,
+            message: 'Expense created successfully',
+            data: expense
+        });
+
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// APPROVE   POST /expenses/:id/approve
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/approve',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { comments, transactionRef } = req.body;
+        const { role, department } = req.user;
+
+        const expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'role', 'department'] }]
+        });
+
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        const creatorDept = expense.creator?.department;
+        const isFinanceOrSalesCreator =
+            creatorDept === 'Accounts' || creatorDept === 'Sales';
+
+        const now = new Date();
+        let nextStatus = null;
+        let updateData = {
+            approvedBy: req.user.id,
+            approvalDate: now,
+            approvalComments: comments || null
+        };
+
+        // ── State machine ──
+        switch (expense.status) {
+            case 'pending_manager':
+                // Dept manager must approve — verify approver is in same dept or is ADMIN
+                if (
+                    (role === 'MANAGER' && department === creatorDept) ||
+                    role === 'ADMIN' || role === 'CEO'
+                ) {
+                    nextStatus = isFinanceOrSalesCreator ? 'pending_ceo' : 'pending_finance';
+                    updateData.managerApproval = {
+                        approvedBy: req.user.id,
+                        approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                        approvedAt: now,
+                        comments: comments || null
+                    };
+                } else {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Only the department manager can approve at this stage'
+                    });
+                }
+                break;
+
+            case 'pending_finance':
+                // Accounts STAFF (Finance) approves
+                if (
+                    (role === 'STAFF' && department === 'Accounts') ||
+                    role === 'ADMIN'
+                ) {
+                    nextStatus = 'pending_ceo';
+                    updateData.financeApproval = {
+                        approvedBy: req.user.id,
+                        approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                        approvedAt: now,
+                        comments: comments || null
+                    };
+                } else {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Only Accounts staff (Finance) can approve at this stage'
+                    });
+                }
+                break;
+
+            case 'pending_ceo':
+                // CEO approves
+                if (role === 'CEO' || role === 'ADMIN') {
+                    nextStatus = 'pending_payment';
+                    updateData.ceoApproval = {
+                        approvedBy: req.user.id,
+                        approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                        approvedAt: now,
+                        comments: comments || null
+                    };
+                } else {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Only CEO can approve at this stage'
+                    });
+                }
+                break;
+
+            case 'pending_payment':
+                // Accounts MANAGER (Finance Head) clears payment
+                if (
+                    (role === 'MANAGER' && department === 'Accounts') ||
+                    role === 'ADMIN'
+                ) {
+                    nextStatus = 'approved';
+                    updateData.paymentCleared = {
+                        clearedBy: req.user.id,
+                        clearedByName: `${req.user.firstName} ${req.user.lastName}`,
+                        clearedAt: now,
+                        transactionRef: transactionRef || null,
+                        comments: comments || null
+                    };
+                } else {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Only Accounts Manager (Finance Head) can clear payment'
+                    });
+                }
+                break;
+
+            default:
+                return res.status(400).json({
+                    success: false,
+                    message: `Cannot approve an expense with status: ${expense.status}`
+                });
+        }
+
+        // Update all expenses in the batch
+        await ExtractedExpense.update(
+            { ...updateData, status: nextStatus },
+            { where: { batchId: expense.batchId } }
+        );
+
+        // ── Notifications ──
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy);
+            const approver = await NewUser.findByPk(req.user.id);
+
+            // 1. Notify Next Stage Approvers
+            let nextRecipients = [];
+            if (nextStatus === 'pending_finance') {
+                nextRecipients = await NewUser.findAll({ where: { department: 'Accounts', role: 'STAFF' } });
+            } else if (nextStatus === 'pending_ceo') {
+                nextRecipients = await NewUser.findAll({ where: { role: { [Op.in]: ['CEO', 'ADMIN'] } } });
+            } else if (nextStatus === 'pending_payment') {
+                nextRecipients = await NewUser.findAll({ where: { department: 'Accounts', role: 'MANAGER' } });
+            }
+
+            if (nextRecipients.length > 0) {
+                const bulkNotifs = nextRecipients.map(r => ({
+                    recipientId: r.id,
+                    type: "expense_approval_needed",
+                    title: "Expense Approval Needed",
+                    message: `${approver.firstName} ${approver.lastName} has approved "${expense.tripPurpose || 'Expense Batch'}" and it now requires your review.`,
+                    expenseId: expense.id,
+                    metadata: { stage: nextStatus, amount: expense.totalClaim }
+                }));
+                await Notification.bulkCreate(bulkNotifs);
+
+                // Email next recipients (only first one or all? Let's do all for now but cautiously)
+                for (const recipient of nextRecipients) {
+                    await sendEmail({
+                        to: recipient.email,
+                        subject: `Action Required: Expense Approval (${expense.tripPurpose || 'Expense Batch'})`,
+                        html: `
+                            <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                                <h2 style="color: #0f172a; margin-bottom: 20px;">Approval Needed</h2>
+                                <p style="color: #475569; font-size: 16px;">Hello ${recipient.firstName},</p>
+                                <p style="color: #475569; font-size: 16px;">A new expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been approved by <strong>${approver.firstName} ${approver.lastName}</strong> and is now pending your review.</p>
+                                
+                                <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
+                                    <p style="margin: 5px 0;"><strong>Employee:</strong> ${owner.firstName} ${owner.lastName}</p>
+                                    <p style="margin: 5px 0;"><strong>Total Amount:</strong> ₹${(expense.totalClaim || 0).toLocaleString('en-IN')}</p>
+                                    <p style="margin: 5px 0;"><strong>Comments:</strong> ${comments || 'None'}</p>
+                                </div>
+
+                                <p style="color: #475569; font-size: 14px; margin-top: 20px;">Please login to take action.</p>
+                            </div>
+                        `
+                    });
+                }
+            }
+
+            // 2. Notify Owner
+            await Notification.create({
+                recipientId: owner.id,
+                type: "expense_status_update",
+                title: nextStatus === 'approved' ? "Expense Fully Approved" : "Expense Status Updated",
+                message: nextStatus === 'approved'
+                    ? `Good news! Your expense "${expense.tripPurpose || 'Expense Batch'}" has been fully approved and payment has been cleared.`
+                    : `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been approved by ${approver.firstName} and is now at the ${nextStatus.replace(/_/g, ' ')} stage.`,
+                expenseId: expense.id,
+                metadata: { status: nextStatus, approver: approver.firstName }
+            });
+
+            await sendEmail({
+                to: owner.email,
+                subject: nextStatus === 'approved' ? `Expense Approved: ${expense.tripPurpose || 'Expense Batch'}` : `Status Update: ${expense.tripPurpose || 'Expense Batch'}`,
+                html: `
+                    <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        <h2 style="color: ${nextStatus === 'approved' ? '#10b981' : '#3b82f6'};">${nextStatus === 'approved' ? 'Expense Approved!' : 'Status Updated'}</h2>
+                        <p>Hello ${owner.firstName},</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been ${nextStatus === 'approved' ? 'fully approved' : 'moved to the next stage'}.</p>
+                        
+                        <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
+                            <p><strong>Current Status:</strong> ${nextStatus.replace(/_/g, ' ').toUpperCase()}</p>
+                            <p><strong>Approved By:</strong> ${approver.firstName} ${approver.lastName}</p>
+                            ${comments ? `<p><strong>Comments:</strong> ${comments}</p>` : ''}
+                        </div>
+                    </div>
+                `
+            });
+
+            // 3. Broad Broadcast (CEO, Accounts, etc)
+            await notifyStakeholders(
+                expense,
+                nextStatus === 'approved' ? "Expense Fully Approved" : "Expense Approval Update",
+                `${approver.firstName} ${approver.lastName} has approved "${expense.tripPurpose || 'Expense Batch'}". Current stage: ${nextStatus.replace(/_/g, ' ').toUpperCase()}.`,
+                owner
+            );
+
+        } catch (notifErr) {
+            console.error('Error sending approval notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Expense batch approved successfully',
+            nextStatus,
+            batchId: expense.batchId
+        });
+    })
+);
+
+router.put(
+    '/:id/bill-sent',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { billSent } = req.body;
+
+        if (!['Sent', 'Not Sent'].includes(billSent)) {
+            return res.status(400).json({
+                success: false,
+                message: 'billSent must be either Sent or Not Sent'
+            });
+        }
+
+        const expense = await ExtractedExpense.findByPk(req.params.id);
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: 'Expense not found'
+            });
+        }
+
+        const where = expense.batchId ? { batchId: expense.batchId } : { id: expense.id };
+
+        await ExtractedExpense.update(
+            { billSent },
+            { where }
+        );
+
+        return res.status(200).json({
+            success: true,
+            message: 'Bill sent status updated',
+            billSent
+        });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REJECT / ON HOLD   POST /expenses/:id/reject
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/reject',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { comments } = req.body;
+        const { role, department } = req.user;
+
+        const expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'role', 'department'] }]
+        });
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        const pendingStatuses = [
+            'pending_manager', 'pending_finance', 'pending_ceo', 'pending_payment'
+        ];
+        if (!pendingStatuses.includes(expense.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot put on hold an expense with status: ${expense.status}`
+            });
+        }
+
+        // Only authorised approvers at the current stage can reject
+        const canAct =
+            role === 'ADMIN' || role === 'CEO' ||
+            (expense.status === 'pending_manager' && role === 'MANAGER' && department === expense.creator?.department) ||
+            (expense.status === 'pending_finance' && role === 'STAFF' && department === 'Accounts') ||
+            (expense.status === 'pending_ceo' && role === 'CEO') ||
+            (expense.status === 'pending_payment' && role === 'MANAGER' && department === 'Accounts');
+
+        if (!canAct) {
+            return res.status(403).json({ success: false, message: 'Not authorized to reject at this stage' });
+        }
+
+        await ExtractedExpense.update(
+            {
+                status: 'on_hold',
+                approvalComments: comments || null,
+                approvedBy: req.user.id,
+                approvalDate: new Date()
+            },
+            { where: { batchId: expense.batchId } }
+        );
+
+        // ── Notifications ──
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy);
+            const approver = await NewUser.findByPk(req.user.id);
+
+            await Notification.create({
+                recipientId: owner.id,
+                type: "expense_on_hold",
+                title: "Expense Put On Hold",
+                message: `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been put on hold by ${approver.firstName}. Reason: ${comments || 'No comments provided.'}`,
+                expenseId: expense.id,
+                metadata: { status: 'on_hold', approver: approver.firstName, comments: comments }
+            });
+
+            await sendEmail({
+                to: owner.email,
+                subject: `Update: Expense Put On Hold (${expense.tripPurpose || 'Expense Batch'})`,
+                html: `
+                    <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        <h2 style="color: #f59e0b;">Expense On Hold</h2>
+                        <p>Hello ${owner.firstName},</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been put on hold for further clarification or review.</p>
+                        
+                        <div style="background-color: #fff7ed; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #ffedd5;">
+                            <p><strong>Action By:</strong> ${approver.firstName} ${approver.lastName}</p>
+                            <p><strong>Comments/Reason:</strong> ${comments || 'No comments provided.'}</p>
+                        </div>
+                        <p>Please check the portal for more details or contact the approver.</p>
+                    </div>
+                `
+            });
+
+            // ── Broad Notification ──
+            await notifyStakeholders(
+                expense,
+                "Expense Put On Hold",
+                `${req.user.firstName} ${req.user.lastName} has put the expense "${expense.tripPurpose || 'Expense Batch'}" on hold. Reason: ${comments || 'None'}.`,
+                owner
+            );
+        } catch (notifErr) {
+            console.error('Error sending rejection notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Expense batch put on hold',
+            batchId: expense.batchId
+        });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RETURN FOR CORRECTION   POST /expenses/:id/return
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/return',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { comments } = req.body;
+        const { role, department } = req.user;
+
+        if (!comments?.trim()) {
+            return res.status(400).json({ success: false, message: 'Return comments are required' });
+        }
+
+        const expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'role', 'department'] }]
+        });
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        const pendingStatuses = [
+            'pending_manager', 'pending_finance', 'pending_ceo', 'pending_payment'
+        ];
+        if (!pendingStatuses.includes(expense.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot return an expense with status: ${expense.status}`
+            });
+        }
+
+        const canAct =
+            role === 'ADMIN' || role === 'CEO' ||
+            (expense.status === 'pending_manager' && role === 'MANAGER' && department === expense.creator?.department) ||
+            (expense.status === 'pending_finance' && role === 'STAFF' && department === 'Accounts') ||
+            (expense.status === 'pending_ceo' && role === 'CEO') ||
+            (expense.status === 'pending_payment' && role === 'MANAGER' && department === 'Accounts');
+
+        if (!canAct) {
+            return res.status(403).json({ success: false, message: 'Not authorized to return at this stage' });
+        }
+
+        await ExtractedExpense.update(
+            {
+                status: 'returned',
+                returnComments: comments.trim(),
+                returnedBy: req.user.id,
+                returnedAt: new Date()
+            },
+            { where: { batchId: expense.batchId } }
+        );
+
+        // ── Notifications ──
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy);
+            const approver = await NewUser.findByPk(req.user.id);
+
+            await Notification.create({
+                recipientId: owner.id,
+                type: "expense_returned",
+                title: "Expense Returned for Correction",
+                message: `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been returned by ${approver.firstName}. Please correct: ${comments}`,
+                expenseId: expense.id,
+                metadata: { status: 'returned', approver: approver.firstName, comments: comments }
+            });
+
+            await sendEmail({
+                to: owner.email,
+                subject: `Action Required: Expense Returned (${expense.tripPurpose || 'Expense Batch'})`,
+                html: `
+                    <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        <h2 style="color: #ef4444;">Expense Returned</h2>
+                        <p>Hello ${owner.firstName},</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been returned for correction by <strong>${approver.firstName} ${approver.lastName}</strong>.</p>
+                        
+                        <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #fee2e2;">
+                            <p><strong>Correction Needed:</strong> ${comments}</p>
+                        </div>
+                        <p>Please update the expense and resubmit it for approval.</p>
+                    </div>
+                `
+            });
+
+            // ── Broad Notification ──
+            await notifyStakeholders(
+                expense,
+                "Expense Returned",
+                `${req.user.firstName} ${req.user.lastName} has returned the expense "${expense.tripPurpose || 'Expense Batch'}" for correction. Comments: ${comments}.`,
+                owner
+            );
+        } catch (notifErr) {
+            console.error('Error sending return notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Expense batch returned for correction',
+            batchId: expense.batchId
+        });
+    })
+);
+
+
+router.get(
+    "/",
+    auth,
+    asyncHandler(async (req, res) => {
+        const {
+            status,
+            startDate,
+            endDate,
+            userId,
+            page = 1,
+            limit = 20,
+            onlyExtracted
+        } = req.query;
+
+        // --- Fetch Legacy ---
+        let legacyRows = [];
+        if (onlyExtracted !== 'true') {
+            let whereLegacy = { isDeleted: false };
+            if (req.user.role === "CEO" || req.user.role === "ADMIN") {
+                if (userId) whereLegacy.createdBy = userId;
+            } else if (req.user.department === "Accounts") {
+                if (userId) whereLegacy.createdBy = userId;
+            } else if (req.user.role === "MANAGER") {
+                whereLegacy['$creator.department$'] = req.user.department;
+                if (userId) whereLegacy.createdBy = userId;
+            } else {
+                whereLegacy.createdBy = req.user.id;
+            }
+
+            if (status) whereLegacy.status = status;
+            if (startDate) whereLegacy.startDate = { [Op.gte]: startDate };
+            if (endDate) whereLegacy.endDate = { [Op.lte]: endDate };
+
+            legacyRows = await ExtractedExpense.findAll({
+                where: whereLegacy,
+                include: [
+                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] }
+                ],
+                order: [["created_at", "DESC"]]
+            });
+        }
+
+        // --- Fetch Extracted ---
+        let whereExtracted = { isDeleted: false, status: { [Op.ne]: 'draft' } };
+        if (req.user.role === "CEO" || req.user.role === "ADMIN") {
+            if (userId) whereExtracted.createdBy = userId;
+        } else if (req.user.department === "Accounts") {
+            if (userId) whereExtracted.createdBy = userId;
+        } else if (req.user.role === "MANAGER") {
+            whereExtracted['$creator.department$'] = req.user.department;
+            if (userId) whereExtracted.createdBy = userId;
+        } else {
+            whereExtracted.createdBy = req.user.id;
+        }
+
+        if (status) whereExtracted.status = status;
+        if (startDate) whereExtracted.startDate = { [Op.gte]: startDate };
+        if (endDate) whereExtracted.endDate = { [Op.lte]: endDate };
+
+        const extractedRows = await ExtractedExpense.findAll({
+            where: whereExtracted,
+            include: [
+                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] }
+            ],
+            order: [["created_at", "DESC"]]
+        });
+
+        // --- Group Extracted ---
+
+        const mapCategory = (raw) => {
+            if (!raw) return 'Other';
+            const r = raw.toLowerCase().replace(/[\s_\-\/]/g, '').trim();
+
+            // Transportation
+            if (['airtravel', 'autorickshaw', 'bustravel', 'traintravel'].includes(r)) return 'Transportation';
+
+            // Food
+            if (['breakfast', 'dinner', 'juice', 'lunch', 'snacks', 'teacoffee', 'tea', 'coffee', 'waterbottle'].includes(r)) return 'Food';
+
+            // Accommodation
+            if (['hotelroomrent', 'hotel', 'lodging', 'accommodation'].includes(r)) return 'Accommodation';
+
+            // Local Travel
+            if (['auto', 'bike', 'bus', 'cab', 'cabolaуberrapido', 'cabólauberrapido', 'localtrain', 'metro', 'taxi'].includes(r)) return 'Local Travel';
+
+            // Miscellaneous
+            if (['courier', 'stationary', 'stationery', 'entertainment', 'internetcharges'].includes(r)) return 'Miscellaneous';
+
+            // Other
+            if (['other', 'petrol', 'parking', 'toll'].includes(r)) return 'Other';
+
+            return 'Other';
+        };
+
+        const groups = {};
+        extractedRows.forEach(exp => {
+            const groupId = exp.batchId || `SINGLE_${exp.id}`;
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    title: exp.tripPurpose,
+                    tripPurpose: exp.tripPurpose,
+                    city: exp.cityLocation,
+                    cityLocation: exp.cityLocation,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    totalAmount: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    user: exp.creator,
+                    status: exp.status,
+                    created_at: exp.created_at,
+                    isExtracted: true,
+                    // ✅ NEW file adds this, OLD file does NOT
+                    categoryAmounts: { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 }
+                };
+            }
+            // ✅ NEW file accumulates category amounts, OLD file does NOT
+            const cat = mapCategory(exp.category);
+            groups[groupId].categoryAmounts[cat] += parseFloat(exp.totalAmount) || 0;
+        });
+
+        const allExpenses = [...legacyRows, ...Object.values(groups)].sort((a, b) =>
+            new Date(b.created_at) - new Date(a.created_at)
+        );
+
+        const pageNumber = parseInt(page);
+        const limitNumber = parseInt(limit);
+        const offset = (pageNumber - 1) * limitNumber;
+        const rows = allExpenses.slice(offset, offset + limitNumber);
+
+        res.status(200).json({
+            success: true,
+            total: allExpenses.length,
+            count: rows.length,
+            page: pageNumber,
+            pages: Math.ceil(allExpenses.length / limitNumber),
+            expenses: rows
+        });
+    })
+);
+
+
+router.delete(
+    "/:id",
+    auth,
+    asyncHandler(async (req, res) => {
+
+        const { reason } = req.body;
+
+        // Only fetch the columns we need — avoids any association alias issues
+        let mainRecord = await ExtractedExpense.findOne({
+            where: { id: req.params.id },
+            attributes: ["id", "batchId", "createdBy", "status", "isDeleted", "tripPurpose", "totalClaim"]
+        });
+
+        let isExtracted = true;
+        let expense = mainRecord;
+
+        if (!expense) {
+            // Check legacy Expense table
+            expense = await Expense.findByPk(req.params.id);
+            isExtracted = false;
+        }
+
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: "Expense not found"
+            });
+        }
+
+        const ownerId = isExtracted ? expense.createdBy : expense.userId;
+
+        if (
+            String(ownerId) !== String(req.user.id) &&
+            req.user.role !== "ADMIN" && req.user.role !== "CEO"
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "Not authorized to delete this expense"
+            });
+        }
+
+        if (isExtracted) {
+            // Soft delete all items in the batch
+            await ExtractedExpense.update(
+                {
+                    isDeleted: true,
+                    deletedBy: req.user.id,
+                    deletedAt: new Date(),
+                    deletedReason: reason || "No reason provided"
+                },
+                {
+                    where: { batchId: expense.batchId }
+                }
+            );
+        } else {
+            // Legacy delete
+            await Expense.update(
+                {
+                    isDeleted: true,
+                    deletedBy: req.user.id,
+                    deletedAt: new Date(),
+                    deletedReason: reason || "No reason provided"
+                },
+                {
+                    where: { id: req.params.id }
+                }
+            );
+        }
+
+
+
+        // Notify admins if deleted by non-admin
+        if (req.user.role !== "ADMIN" && req.user.role !== "CEO") {
+            try {
+                const admins = await NewUser.findAll({
+                    where: {
+                        role: { [Op.in]: ["ADMIN", "CEO"] },
+                        isApproved: true
+                    }
+                });
+
+                if (admins.length > 0) {
+                    const fullName = `${req.user.firstName} ${req.user.lastName}`;
+                    const notifications = admins.map(a => ({
+                        recipientId: a.id,
+                        type: "expense_deleted",
+                        title: "Expense Deleted",
+                        message: `${fullName} (${req.user.role}) has deleted an expense: ${expense.title}`,
+                        expenseId: expense.id,
+                        metadata: {
+                            deletedByName: fullName,
+                            expensePurpose: expense.tripPurpose,
+                            expenseAmount: expense.totalClaim || 0,
+                            deletedReason: reason || "No reason provided"
+                        }
+                    }));
+
+                    await Notification.bulkCreate(notifications);
+
+                    // Email Admins
+                    for (const admin of admins) {
+                        await sendEmail({
+                            to: admin.email,
+                            subject: `Expense Deleted: ${expense.title}`,
+                            html: `
+                                <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                                    <h2 style="color: #64748b;">Expense Deleted</h2>
+                                    <p>Hello ${admin.firstName},</p>
+                                    <p>The following expense has been deleted by <strong>${fullName}</strong>:</p>
+                                    <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
+                                        <p><strong>Title:</strong> ${expense.tripPurpose}</p>
+                                        <p><strong>Amount:</strong> ₹${(expense.totalClaim || 0).toLocaleString('en-IN')}</p>
+                                        <p><strong>Reason:</strong> ${reason || "No reason provided"}</p>
+                                    </div>
+                                </div>
+                            `
+                        });
+                    }
+                }
+            } catch (err) {
+                console.error("Error sending delete notifications:", err);
+            }
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Expense deleted successfully"
+        });
+
+    })
+);
+
+router.get(
+    "/deleted",
+    auth,
+    asyncHandler(async (req, res) => {
+        const {
+            status,
+            startDate,
+            endDate,
+            userId,
+            page = 1,
+            limit = 20,
+            managerMode,
+            adminMode,
+            onlyExtracted
+        } = req.query;
+
+        const isManagerMode = managerMode === "true";
+        const isAdminMode = adminMode === "true";
+
+        if (onlyExtracted === 'true') {
+            // Fetch only from ExtractedExpense
+            let whereExtracted = { isDeleted: true };
+
+            // ROLE LOGIC for ExtractedExpense
+            if (req.user.role === "CEO") {
+                if (userId) whereExtracted.createdBy = userId;
+            } else if (req.user.role === "ADMIN") {
+                if (isAdminMode) {
+                    if (userId) whereExtracted.createdBy = userId;
+                } else {
+                    const team = await NewUser.findAll({
+                        where: { managerId: req.user.id }
+                    });
+                    const teamIds = team.map(u => u.id);
+                    whereExtracted.createdBy = {
+                        [Op.in]: [...teamIds, req.user.id]
+                    };
+                }
+            } else if (req.user.department === "Accounts") {
+                if (userId) whereExtracted.createdBy = userId;
+            } else if (req.user.role === "MANAGER") {
+                if (isManagerMode) {
+                    const team = await NewUser.findAll({
+                        where: { managerId: req.user.id }
+                    });
+                    const teamIds = team.map(u => u.id);
+                    whereExtracted.createdBy = {
+                        [Op.in]: [...teamIds, req.user.id]
+                    };
+                } else {
+                    whereExtracted.createdBy = req.user.id;
+                }
+            } else {
+                whereExtracted.createdBy = req.user.id;
+            }
+
+            // FILTERS
+            if (status) whereExtracted.status = status;
+            if (startDate) whereExtracted.startDate = { [Op.gte]: startDate };
+            if (endDate) whereExtracted.endDate = { [Op.lte]: endDate };
+
+            const extractedRows = await ExtractedExpense.findAll({
+                where: whereExtracted,
+                include: [
+                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "role"] }
+                ],
+                order: [["deletedAt", "DESC"]]
+            });
+
+            // Group by batchId
+            const groups = {};
+            extractedRows.forEach(exp => {
+                const groupId = exp.batchId || `SINGLE_${exp.id}`;
+                if (!groups[groupId]) {
+                    groups[groupId] = {
+                        id: exp.id,
+                        batchId: exp.batchId,
+                        title: exp.tripPurpose,
+                        tripPurpose: exp.tripPurpose,
+                        city: exp.cityLocation,
+                        cityLocation: exp.cityLocation,
+                        startDate: exp.startDate,
+                        endDate: exp.endDate,
+                        totalAmount: parseFloat(exp.totalClaim) || 0,
+                        user: exp.creator,
+                        status: exp.status,
+                        deletedAt: exp.deletedAt,
+                        deletedBy: exp.deletedBy,
+                        deletedReason: exp.deletedReason,
+                        isExtracted: true
+                    };
+                }
+            });
+
+            const allExpenses = Object.values(groups);
+            const offset = (parseInt(page) - 1) * parseInt(limit);
+            const rows = allExpenses.slice(offset, offset + parseInt(limit));
+
+            res.status(200).json({
+                success: true,
+                count: rows.length,
+                total: allExpenses.length,
+                page: parseInt(page),
+                pages: Math.ceil(allExpenses.length / parseInt(limit)),
+                expenses: rows
+            });
+        } else {
+            // Original logic for legacy expenses
+            let where = { isDeleted: true };
+
+            // ROLE LOGIC
+            // FINANCE STAFF
+            if (req.user.role === "STAFF" && req.user.department === "Accounts") {
+
+                if (userId) where.userId = userId;
+
+            }
+            // FINANCE HEAD
+            else if (req.user.role === "MANAGER" && req.user.department === "Accounts") {
+
+                if (userId) where.userId = userId;
+
+            } else if (req.user.role === "CEO") {
+
+                if (userId) where.userId = userId;
+
+            } else if (req.user.role === "ADMIN") {
+
+                if (isAdminMode) {
+
+                    if (userId) where.userId = userId;
+
+                } else {
+
+                    const team = await NewUser.findAll({
+                        where: { managerId: req.user.id }
+                    });
+
+                    const teamIds = team.map(u => u.id);
+
+                    where.userId = {
+                        [Op.in]: [...teamIds, req.user.id]
+                    };
+
+                }
+
+            } else if (req.user.role === "MANAGER") {
+
+                if (isManagerMode) {
+
+                    const team = await NewUser.findAll({
+                        where: { managerId: req.user.id }
+                    });
+
+                    const teamIds = team.map(u => u.id);
+
+                    where.userId = {
+                        [Op.in]: [...teamIds, req.user.id]
+                    };
+
+                } else {
+
+                    where.userId = req.user.id;
+
+                }
+
+            } else {
+
+                where.userId = req.user.id;
+
+            }
+
+            // FILTERS
+            if (status) where.status = status;
+
+            if (startDate) {
+                where.startDate = { [Op.gte]: startDate };
+            }
+
+            if (endDate) {
+                where.endDate = { [Op.lte]: endDate };
+            }
+
+            const offset = (parseInt(page) - 1) * parseInt(limit);
+
+            const { count, rows } = await Expense.findAndCountAll({
+                where,
+                include: [
+                    {
+                        model: NewUser,
+                        as: "user",
+                        attributes: ["id", "firstName", "lastName", "email", "role"]
+                    }
+                ],
+                order: [["deletedAt", "DESC"]],
+                limit: parseInt(limit),
+                offset
+            });
+
+            res.status(200).json({
+                success: true,
+                count: rows.length,
+                total: count,
+                page: parseInt(page),
+                pages: Math.ceil(count / parseInt(limit)),
+                expenses: rows
+            });
+        }
+    })
+);
+
+router.put(
+    "/restore/:id",
+    auth,
+    asyncHandler(async (req, res) => {
+
+        const expense = await ExtractedExpense.findByPk(req.params.id);
+
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: "Expense not found"
+            });
+        }
+
+        if (!expense.isDeleted) {
+            return res.status(400).json({
+                success: false,
+                message: "Expense is not deleted"
+            });
+        }
+
+        // Restore ALL records in the same batch
+        const batchId = expense.batchId;
+        if (batchId) {
+            await ExtractedExpense.update(
+                {
+                    isDeleted: false,
+                    deletedBy: null,
+                    deletedAt: null,
+                    deletedReason: null
+                },
+                { where: { batchId } }
+            );
+        } else {
+            // Single record (no batch)
+            expense.isDeleted = false;
+            expense.deletedBy = null;
+            expense.deletedAt = null;
+            expense.deletedReason = null;
+            await expense.save();
+        }
+
+        // ── Notifications ──
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy || expense.userId);
+            const restorer = await NewUser.findByPk(req.user.id);
+
+            if (owner) {
+                await Notification.create({
+                    recipientId: owner.id,
+                    type: "expense_restored",
+                    title: "Expense Restored",
+                    message: `Your expense "${expense.tripPurpose || expense.title}" has been restored by ${restorer?.firstName || 'Admin'}.`,
+                    expenseId: expense.id,
+                    metadata: { status: expense.status, restorer: restorer?.firstName }
+                });
+
+                await sendEmail({
+                    to: owner.email,
+                    subject: `Expense Restored: ${expense.tripPurpose || expense.title}`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #0ea5e9;">Expense Restored</h2>
+                            <p>Hello ${owner.firstName},</p>
+                            <p>Your expense report <strong>"${expense.tripPurpose || expense.title}"</strong> has been restored by <strong>${restorer?.firstName} ${restorer?.lastName}</strong>.</p>
+                            <p>It is now back in the list and its status is <strong>${expense.status.replace(/_/g, ' ').toUpperCase()}</strong>.</p>
+                        </div>
+                    `
+                });
+            }
+        } catch (notifErr) {
+            console.error('Error sending restore notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Expense batch restored successfully",
+            status: expense.status
+        });
+
+    })
+);
+
+router.put(
+    "/update/:id",
+    auth,
+    asyncHandler(async (req, res) => {
+
+        const getInitialApprovalStatus = (creatorRole, creatorDept) => {
+            const role = String(creatorRole || '').toUpperCase();
+            const dept = String(creatorDept || '');
+
+            if (role === 'CEO' || role === 'ADMIN') return 'pending_payment';
+            if (role === 'MANAGER') {
+                return (dept === 'Accounts' || dept === 'Sales') ? 'pending_ceo' : 'pending_finance';
+            }
+            return 'pending_manager';
+        };
+
+        // Determine which model to use based on status
+        let expense;
+        let Model;
+
+        // First, try to find in ExtractedExpense (for draft expenses)
+        expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: "creator", attributes: ["id", "role", "department", "managerId"] }]
+        });
+
+        if (expense) {
+            Model = ExtractedExpense;
+        } else {
+            // If not found in ExtractedExpense, try Expense logic (legacy)
+            expense = await Expense.findByPk(req.params.id, {
+                include: [{ model: NewUser, as: "user", attributes: ["id", "role", "department", "managerId"] }]
+            });
+            Model = Expense;
+        }
+
+        // 1️⃣ Check existence
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: "Expense not found"
+            });
+        }
+
+        // 2️⃣ Authorization
+        const ownerId = expense.createdBy || expense.userId;
+        const creator = expense.creator || expense.user;
+
+        const isOwner = String(ownerId) === String(req.user.id);
+        const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'CEO';
+        const isDeptManager = req.user.role === 'MANAGER' && creator && req.user.department === creator.department;
+
+        if (!isOwner && !isAdmin && !isDeptManager) {
+            return res.status(403).json({
+                success: false,
+                message: "Not authorized to update this expense"
+            });
+        }
+
+        // 3️⃣ Restrict update based on status
+        const editableStatuses = [
+            'draft',
+            'returned',
+            'on_hold',
+            'pending_manager',
+            'pending_finance',
+            'pending_ceo',
+            'pending_payment'
+        ];
+
+        if (!editableStatuses.includes(expense.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot update expense - it is currently ${expense.status.replace(/_/g, " ")}`
+            });
+        }
+
+        // 4️⃣ Status checks
+        const wasReturned = expense.status === "returned";
+
+        const updateData = { ...req.body };
+        const creatorRole = creator?.role || req.user.role;
+        const creatorDept = creator?.department || req.user.department;
+        const resetStatus = getInitialApprovalStatus(creatorRole, creatorDept);
+
+        // If a non-draft expense is edited, restart approval from creator's first stage.
+        if (expense.status !== 'draft') {
+            updateData.status = resetStatus;
+        } else {
+            // Draft can remain draft unless user explicitly submits.
+            // Check if status is 'pending' or starts with 'pending_' (e.g. pending_manager, pending_finance)
+            if (updateData.status && (updateData.status === 'pending' || updateData.status.startsWith('pending_'))) {
+                updateData.status = resetStatus;
+            } else {
+                updateData.status = 'draft';
+            }
+        }
+
+        // 5️⃣ Handle Updates based on Model Type
+        if (Model === ExtractedExpense) {
+            const batchId = expense.batchId;
+            let totalClaimValue = 0;
+            let dailyExpenses = req.body.dailyExpenses;
+
+            const normalizeDateKey = (dateVal) => {
+                if (!dateVal) return '';
+                const str = String(dateVal);
+
+                // DD-MM-YYYY
+                const ddmmyyyy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+                if (ddmmyyyy) {
+                    const [, dd, mm, yyyy] = ddmmyyyy;
+                    return `${yyyy}-${mm}-${dd}`;
+                }
+
+                // ISO or parseable date
+                const parsed = new Date(str);
+                if (!isNaN(parsed.getTime())) {
+                    return parsed.toISOString().slice(0, 10);
+                }
+
+                // fallback for strings like yyyy-mm-ddT...
+                if (str.includes('T')) return str.split('T')[0];
+                return str;
+            };
+
+            if (typeof dailyExpenses === "string") {
+                try {
+                    dailyExpenses = JSON.parse(dailyExpenses);
+                } catch (e) {
+                    dailyExpenses = null;
+                }
+            }
+
+            // Build bill path buckets by date (and category) from incoming dailyExpenses.
+            const uploadsDir = path.join(process.cwd(), 'uploads', 'expensesFile');
+            if (!fs.existsSync(uploadsDir)) {
+                fs.mkdirSync(uploadsDir, { recursive: true });
+            }
+
+            const billBucketsByDate = new Map();
+            const billIndexByDate = new Map();
+            const billCategoryIndexByDate = new Map();
+            if (Array.isArray(dailyExpenses)) {
+                for (const day of dailyExpenses) {
+                    const dateKey = normalizeDateKey(day?.date);
+                    if (!dateKey) continue;
+
+                    const attachments = Array.isArray(day?.billAttachments) ? day.billAttachments : [];
+                    const bucket = {
+                        all: [],
+                        byCategory: new Map()
+                    };
+
+                    for (const att of attachments) {
+                        let attachmentPath = att?.imagePath || att?.image_path || att?.path || null;
+                        if (att?.imagePath) {
+                            const attCategory = att?.category ? String(att.category).trim() : null;
+                            const meta = { imagePath: att.imagePath, category: attCategory };
+                            bucket.all.push(meta);
+                            if (attCategory) {
+                                const catList = bucket.byCategory.get(attCategory) || [];
+                                catList.push(meta);
+                                bucket.byCategory.set(attCategory, catList);
+                            }
+                            continue;
+                        }
+
+                        const dataUrl = att?.url;
+                        if (!attachmentPath && (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:'))) continue;
+
+                        if (!attachmentPath) {
+                            const match = dataUrl.match(/^data:(.+?);base64,(.+)$/);
+                            if (!match) continue;
+
+                            const mimeType = match[1] || 'application/octet-stream';
+                            const base64Data = match[2];
+                            const ext = mimeType.includes('/') ? mimeType.split('/')[1] : 'bin';
+                            const baseName = String(att?.filename || `bill-${Date.now()}`)
+                                .replace(/\.[^/.]+$/, '')
+                                .replace(/\s+/g, '_')
+                                .replace(/[^a-zA-Z0-9._-]/g, '');
+                            const safeName = baseName || `bill-${Date.now()}`;
+                            const fileName = `${Date.now()}-${Math.floor(Math.random() * 1e9)}-${safeName}.${ext}`;
+                            const filePath = path.join(uploadsDir, fileName);
+
+                            try {
+                                fs.writeFileSync(filePath, base64Data, 'base64');
+                                attachmentPath = `/uploads/expensesFile/${fileName}`;
+                            } catch (err) {
+                                console.error('Failed to save bill attachment', err);
+                                attachmentPath = null;
+                            }
+                        }
+
+                        if (!attachmentPath) continue;
+
+                        const attCategory = att?.category ? String(att.category).trim() : null;
+                        const meta = { imagePath: attachmentPath, category: attCategory };
+                        bucket.all.push(meta);
+                        if (attCategory) {
+                            const catList = bucket.byCategory.get(attCategory) || [];
+                            catList.push(meta);
+                            bucket.byCategory.set(attCategory, catList);
+                        }
+                    }
+
+                    if (bucket.all.length > 0) {
+                        billBucketsByDate.set(dateKey, bucket);
+                    }
+                }
+            }
+
+            if (Array.isArray(dailyExpenses)) {
+                // Update or Create each item in the batch based on dailyExpenses array from frontend
+                for (const day of dailyExpenses) {
+                    const categories = day.expenses || {};
+
+                    for (const [categoryKey, categoryValue] of Object.entries(categories)) {
+                        // categoryValue can be an array of objects or a single value
+                        const items = Array.isArray(categoryValue) ? categoryValue : [{ amount: categoryValue }];
+
+                        for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+                            const item = items[itemIndex];
+                            const itemAmount = parseFloat(item.amount || item) || 0;
+                            if (itemAmount === 0 && !item.id) continue; // Skip empty new items
+
+                            totalClaimValue += itemAmount;
+
+                            const entryDate = item.date || day.date;
+                            const dateKey = normalizeDateKey(entryDate);
+                            const dateBillBucket = billBucketsByDate.get(dateKey);
+
+                            let selectedBill = null;
+                            const normalizedCategory = categoryKey ? String(categoryKey).trim() : '';
+
+                            if (dateBillBucket && normalizedCategory) {
+                                const categoryBills = dateBillBucket.byCategory.get(normalizedCategory) || [];
+                                if (categoryBills.length > 0) {
+                                    let categoryIdxMap = billCategoryIndexByDate.get(dateKey);
+                                    if (!categoryIdxMap) {
+                                        categoryIdxMap = new Map();
+                                        billCategoryIndexByDate.set(dateKey, categoryIdxMap);
+                                    }
+                                    const categoryIdx = categoryIdxMap.get(normalizedCategory) || 0;
+                                    selectedBill = categoryBills[Math.min(categoryIdx, categoryBills.length - 1)] || null;
+                                    categoryIdxMap.set(normalizedCategory, categoryIdx + 1);
+                                }
+                            }
+
+                            if (!selectedBill && dateBillBucket) {
+                                const allBills = dateBillBucket.all || [];
+                                const currentBillIndex = billIndexByDate.get(dateKey) || 0;
+                                selectedBill = allBills[Math.min(currentBillIndex, allBills.length - 1)] || null;
+                                if (allBills.length > 0) {
+                                    billIndexByDate.set(dateKey, currentBillIndex + 1);
+                                }
+                            }
+
+                            const itemUpdateData = {
+                                category: categoryKey,
+                                merchant: item.details || item.merchant || 'Unknown',
+                                date: entryDate,
+                                totalAmount: itemAmount,
+                                extractedData: {
+                                    ...item,
+                                    Category: categoryKey,
+                                    Description: item.details || item.description,
+                                    Date: entryDate,
+                                    BillCategory: selectedBill?.category || categoryKey,
+                                    totalAmount: itemAmount
+                                }
+                            };
+
+                            if (selectedBill?.imagePath) {
+                                itemUpdateData.imagePath = selectedBill.imagePath;
+                            }
+
+                            if (item.id && !String(item.id).startsWith('custom-')) {
+                                // Update existing record
+                                await ExtractedExpense.update(itemUpdateData, {
+                                    where: { id: item.id }
+                                });
+                            } else {
+                                // Create new record for this batch
+                                await ExtractedExpense.create({
+                                    ...itemUpdateData,
+                                    batchId: batchId,
+                                    createdBy: req.user.id,
+                                    status: updateData.status || expense.status,
+                                    tripPurpose: updateData.title || updateData.tripPurpose || expense.tripPurpose,
+                                    cityLocation: updateData.city || updateData.cityLocation || expense.cityLocation,
+                                    startDate: updateData.startDate || expense.startDate,
+                                    endDate: updateData.endDate || expense.endDate,
+                                    advancePaid: parseFloat(updateData.advancePaid) || expense.advancePaid || 0,
+                                    totalClaim: totalClaimValue,
+                                    netAmount: totalClaimValue - (parseFloat(updateData.advancePaid) || 0)
+                                });
+                            }
+                        }
+                    }
+                }
+            } else {
+                // If dailyExpenses not provided, just sum up current database items
+                const currentItems = await ExtractedExpense.findAll({ where: { batchId } });
+                totalClaimValue = currentItems.reduce((sum, item) => sum + (parseFloat(item.totalAmount) || 0), 0);
+            }
+
+            const finalAdvancePaid = parseFloat(updateData.advancePaid) || 0;
+            const finalImportedSettlement = parseFloat(updateData.importedSettlement) || expense.importedSettlement || 0;
+            const finalNetAmount = totalClaimValue - (finalAdvancePaid + finalImportedSettlement);
+
+            // Update common fields for ALL records in the batch (Atomic replacement to prevent duplication)
+            const batchUpdateData = {
+                tripPurpose: updateData.title || updateData.tripPurpose || expense.tripPurpose,
+                cityLocation: updateData.city || updateData.cityLocation || expense.cityLocation,
+                startDate: updateData.startDate || expense.startDate,
+                endDate: updateData.endDate || expense.endDate,
+                advancePaid: finalAdvancePaid,
+                importedSettlement: finalImportedSettlement,
+                totalClaim: totalClaimValue,
+                netAmount: finalNetAmount,
+                notes: updateData.notes || expense.notes,
+                status: updateData.status || expense.status
+            };
+
+            await ExtractedExpense.update(batchUpdateData, {
+                where: { batchId: batchId }
+            });
+
+        } else {
+            // Legacy Expense model update
+            await Model.update(updateData, { where: { id: req.params.id } });
+        }
+
+        // Fetch the updated expense for response
+        const updatedExpense = await Model.findByPk(req.params.id);
+
+        // 6️⃣ Notifications (only if returned → pending)
+        if (wasReturned && String(updateData.status || '').startsWith('pending')) {
+            const user = await NewUser.findByPk(req.user.id);
+            const mgrId = user?.managerId;
+            const manager = mgrId ? await NewUser.findByPk(mgrId) : null;
+
+            if (mgrId && manager) {
+                await Notification.create({
+                    recipientId: mgrId,
+                    type: "expense_resubmitted",
+                    title: "Expense Resubmitted After Correction",
+                    message: `${user.firstName} ${user.lastName} has resubmitted the corrected expense "${updateData.title || expense.title || "Untitled"}"`,
+                    expenseId: expense.id,
+                    metadata: {
+                        employeeName: user.firstName + " " + user.lastName,
+                        expensePurpose: updateData.title || expense.title,
+                        expenseAmount: updatedExpense.totalClaim || updatedExpense.totalAmount || 0
+                    }
+                });
+
+                await sendEmail({
+                    to: manager.email,
+                    subject: `Expense Resubmitted: ${updateData.title || expense.title}`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #0f172a;">Expense Resubmitted</h2>
+                            <p>Hello ${manager.firstName},</p>
+                            <p><strong>${user.firstName} ${user.lastName}</strong> has corrected and resubmitted the expense report <strong>"${updateData.title || expense.title}"</strong> for your review.</p>
+                            <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
+                                <p><strong>Total Amount:</strong> ₹${(updatedExpense.totalClaim || updatedExpense.totalAmount || 0).toLocaleString('en-IN')}</p>
+                                <p><strong>Status:</strong> PENDING MANAGER</p>
+                            </div>
+                            <p>Please login to the system to review this expense.</p>
+                        </div>
+                    `
+                });
+            }
+        }
+
+        // 7️⃣ Response
+        res.status(200).json({
+            success: true,
+            message: "Expense updated successfully",
+            expense: updatedExpense
+        });
+
+    })
+);
+
+router.delete(
+    "/permanent/:id",
+    auth,
+    asyncHandler(async (req, res) => {
+
+        // Try ExtractedExpense first (new flow)
+        let expense = await ExtractedExpense.findByPk(req.params.id);
+        let isExtracted = true;
+
+        if (!expense) {
+            expense = await Expense.findByPk(req.params.id);
+            isExtracted = false;
+        }
+
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: "Expense not found"
+            });
+        }
+
+        if (!expense.isDeleted) {
+            return res.status(400).json({
+                success: false,
+                message: "Expense must be soft-deleted first before permanent deletion"
+            });
+        }
+
+        if (isExtracted && expense.batchId) {
+            // Destroy all records in the batch
+            await ExtractedExpense.destroy({ where: { batchId: expense.batchId } });
+        } else {
+            await expense.destroy();
+        }
+
+        // ── Notifications ──
+        try {
+            const ownerId = expense.createdBy || expense.userId;
+            const owner = ownerId ? await NewUser.findByPk(ownerId) : null;
+            const deletor = await NewUser.findByPk(req.user.id);
+
+            if (owner) {
+                await Notification.create({
+                    recipientId: owner.id,
+                    type: "expense_permanent_delete",
+                    title: "Expense Permanently Deleted",
+                    message: `Your expense "${expense.tripPurpose || expense.title}" has been permanently deleted from the system by ${deletor?.firstName || 'Admin'}.`,
+                    expenseId: null,
+                    metadata: { title: expense.tripPurpose || expense.title, amount: expense.totalClaim || expense.totalAmount }
+                });
+
+                await sendEmail({
+                    to: owner.email,
+                    subject: `Permanently Deleted: ${expense.tripPurpose || expense.title}`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #475569;">Permanent Deletion</h2>
+                            <p>Hello ${owner.firstName},</p>
+                            <p>Notice: Your expense report <strong>"${expense.tripPurpose || expense.title}"</strong> has been permanently deleted from the system.</p>
+                            <p>This action was performed by <strong>${deletor?.firstName} ${deletor?.lastName}</strong>.</p>
+                        </div>
+                    `
+                });
+            }
+        } catch (notifErr) {
+            console.error('Error sending permanent delete notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Expense permanently deleted"
+        });
+
+    })
+);
+
+router.get(
+    "/my-expenses",
+    auth,
+    asyncHandler(async (req, res) => {
+        const { page = 1, limit = 20, onlyExtracted } = req.query;
+        const offset = (parseInt(page) - 1) * parseInt(limit);
+
+        let allExpenses = [];
+
+        if (onlyExtracted === 'true') {
+            // Fetch only Extracted Expenses (non-draft)
+            const extractedExpenses = await ExtractedExpense.findAll({
+                where: {
+                    createdBy: req.user.id,
+                    isDeleted: false,
+                    status: { [Op.ne]: 'draft' }
+                },
+                include: [
+                    {
+                        model: NewUser,
+                        as: "creator",
+                        attributes: ["id", "firstName", "lastName", "role"]
+                    }
+                ],
+                order: [["created_at", "DESC"]]
+            });
+
+            // Group Extracted Expenses by batchId
+            const groups = {};
+            extractedExpenses.forEach(exp => {
+                const groupId = exp.batchId || `SINGLE_${exp.id}`;
+                if (!groups[groupId]) {
+                    groups[groupId] = {
+                        id: exp.id, // Primary ID for the batch
+                        batchId: exp.batchId,
+                        title: exp.tripPurpose,
+                        tripPurpose: exp.tripPurpose,
+                        city: exp.cityLocation,
+                        cityLocation: exp.cityLocation,
+                        startDate: exp.startDate,
+                        endDate: exp.endDate,
+                        totalAmount: parseFloat(exp.totalClaim) || 0,
+                        advancePaid: parseFloat(exp.advancePaid) || 0,
+                        netAmount: parseFloat(exp.netAmount) || 0,
+                        status: exp.status,
+                        created_at: exp.created_at,
+                        updated_at: exp.updated_at,
+                        user: exp.creator,
+                        isExtracted: true
+                    };
+                }
+            });
+
+            allExpenses = Object.values(groups);
+        } else {
+            // Fetch Legacy Expenses
+            const legacyExpenses = await Expense.findAll({
+                where: {
+                    userId: req.user.id,
+                    isDeleted: false
+                },
+                include: [
+                    {
+                        model: NewUser,
+                        as: "user",
+                        attributes: ["id", "firstName", "lastName", "role"]
+                    }
+                ],
+                order: [["created_at", "DESC"]]
+            });
+
+            // Fetch Extracted Expenses (non-draft)
+            const extractedExpenses = await ExtractedExpense.findAll({
+                where: {
+                    createdBy: req.user.id,
+                    isDeleted: false,
+                    status: { [Op.ne]: 'draft' }
+                },
+                include: [
+                    {
+                        model: NewUser,
+                        as: "creator",
+                        attributes: ["id", "firstName", "lastName", "role"]
+                    }
+                ],
+                order: [["created_at", "DESC"]]
+            });
+
+            // Group Extracted Expenses by batchId
+            const groups = {};
+            extractedExpenses.forEach(exp => {
+                const groupId = exp.batchId || `SINGLE_${exp.id}`;
+                if (!groups[groupId]) {
+                    groups[groupId] = {
+                        id: exp.id, // Primary ID for the batch
+                        batchId: exp.batchId,
+                        title: exp.tripPurpose,
+                        tripPurpose: exp.tripPurpose,
+                        city: exp.cityLocation,
+                        cityLocation: exp.cityLocation,
+                        startDate: exp.startDate,
+                        endDate: exp.endDate,
+                        totalAmount: parseFloat(exp.totalClaim) || 0,
+                        advancePaid: parseFloat(exp.advancePaid) || 0,
+                        netAmount: parseFloat(exp.netAmount) || 0,
+                        status: exp.status,
+                        created_at: exp.created_at,
+                        updated_at: exp.updated_at,
+                        user: exp.creator,
+                        isExtracted: true
+                    };
+                }
+            });
+
+            const groupedExtracted = Object.values(groups);
+
+            // Combine and Sort
+            allExpenses = [...legacyExpenses, ...groupedExtracted];
+        }
+
+        allExpenses.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+        // Manual pagination for combined results
+        const total = allExpenses.length;
+        const rows = allExpenses.slice(offset, offset + parseInt(limit));
+
+        res.status(200).json({
+            success: true,
+            count: rows.length,
+            total: total,
+            page: parseInt(page),
+            pages: Math.ceil(total / parseInt(limit)),
+            expenses: rows
+        });
+    })
+);
+
+
+router.get(
+    "/batch/:batchId",
+    auth,
+    asyncHandler(async (req, res) => {
+        const batchId = req.params.batchId;
+        const expense = await ExtractedExpense.findOne({
+            where: {
+                batchId,
+                isDeleted: false
+            }
+        });
+
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense batch not found' });
+        }
+
+        return res.json({
+            success: true,
+            batch: {
+                batchId: expense.batchId,
+                tripPurpose: expense.tripPurpose,
+                cityLocation: expense.cityLocation,
+                startDate: expense.startDate,
+                endDate: expense.endDate,
+                advancePaid: parseFloat(expense.advancePaid) || 0,
+                totalClaim: parseFloat(expense.totalClaim) || 0
+            }
+        });
+    })
+);
+
+router.get(
+    "/getExpenses/:id",
+    auth,
+    asyncHandler(async (req, res) => {
+        // First try to find the record in ExtractedExpense (AI flow)
+        let mainRecord = await ExtractedExpense.findByPk(req.params.id, {
+            include: [
+                {
+                    model: NewUser,
+                    as: "creator",
+                    attributes: ["id", "username", "email", "role", "department", "firstName", "lastName"]
+                }
+            ]
+        });
+
+        let expenseData = null;
+
+        if (mainRecord) {
+            // Fetch the whole batch
+            const batchItems = await ExtractedExpense.findAll({
+                where: {
+                    batchId: mainRecord.batchId,
+                    isDeleted: false
+                },
+                order: [['date', 'ASC']]
+            });
+
+            // Reconstruct as a batch-style expense for the UI
+            // Map the "creator" association to "user" to match UI expectation
+            const creator = mainRecord.creator ? mainRecord.creator.get({ plain: true }) : null;
+
+            // Transform items into dailyExpenses structure
+            const dailyGroups = {};
+            batchItems.forEach(item => {
+                const dateKey = item.date || 'N/A';
+                if (!dailyGroups[dateKey]) {
+                    dailyGroups[dateKey] = {
+                        date: item.date,
+                        expenses: {},
+                        extractedItems: [],
+                        dailyTotal: 0,
+                        billAttachments: []
+                    };
+                }
+
+                const amount = parseFloat(item.totalAmount) || 0;
+                let exd = {};
+                try {
+                    if (typeof item.extractedData === 'string') {
+                        exd = JSON.parse(item.extractedData);
+                    } else if (item.extractedData && typeof item.extractedData === 'object') {
+                        exd = item.extractedData;
+                    }
+                } catch (error) {
+                    console.error('Error parsing extractedData for item', item.id, error);
+                    exd = {};
+                }
+
+                // Helper function to find field value case-insensitively
+                const findField = (obj, possibleNames) => {
+                    for (const name of possibleNames) {
+                        if (obj[name] !== undefined) return obj[name];
+                        if (obj[name.toLowerCase()] !== undefined) return obj[name.toLowerCase()];
+                        if (obj[name.toUpperCase()] !== undefined) return obj[name.toUpperCase()];
+                    }
+                    return null;
+                };
+
+                // Build a clean item detail from the extractedData and top-level fields
+                const itemDetail = {
+                    ...exd, // Spread all raw AI data so nothing is lost
+                    id: item.id,
+                    category: item.category || exd.Category || exd.category || 'Other',
+                    type: exd.Type || exd.type || '',
+                    date: item.date || exd.Date || exd.date || '',
+                    from: exd.From || exd.from || exd.Source || exd.source || item.from || '',
+                    to: exd.To || exd.to || exd.Destination || exd.destination || item.to || '',
+                    totalAmount: amount,
+                    description: findField(exd, ['Description', 'description', 'desc']) || item.merchant || 'No description available',
+                    BillSource: findField(exd, ['BillSource', 'billsource', 'billSource']) || 'No',
+                    imagePath: item.imagePath || '',
+                    TravelRoute: findField(exd, ['Travel Route', 'travelroute', 'travelRoute', 'TravelRoute', 'route', 'Route']) || '',
+                };
+
+                dailyGroups[dateKey].extractedItems.push(itemDetail);
+
+                // Add to specific category (or sum if multiple items in same category on same day)
+                dailyGroups[dateKey].expenses[item.category] = (dailyGroups[dateKey].expenses[item.category] || 0) + amount;
+                dailyGroups[dateKey].dailyTotal += amount;
+
+                if (item.imagePath) {
+                    const existingAttachment = dailyGroups[dateKey].billAttachments.find(
+                        (attachment) => attachment.imagePath === item.imagePath
+                    );
+
+                    if (!existingAttachment) {
+                        dailyGroups[dateKey].billAttachments.push({
+                            imagePath: item.imagePath,
+                            originalName: item.merchant || 'bill_image',
+                            category: findField(exd, ['BillCategory', 'billCategory']) || item.category || null
+                        });
+                    }
+                }
+            });
+
+            expenseData = {
+                id: mainRecord.id,
+                batchId: mainRecord.batchId,
+                title: mainRecord.tripPurpose, // UI uses title
+                tripPurpose: mainRecord.tripPurpose,
+                category: mainRecord.category, // needed for isRenewal detection
+                date: mainRecord.date,           // recharge/billing date for renewals
+                city: mainRecord.cityLocation, // UI uses city
+                cityLocation: mainRecord.cityLocation,
+                startDate: mainRecord.startDate,
+                endDate: mainRecord.endDate,
+                totalAmount: parseFloat(mainRecord.totalAmount) || parseFloat(mainRecord.totalClaim) || 0,
+                totalClaim: parseFloat(mainRecord.totalClaim) || 0,
+                advancePaid: parseFloat(mainRecord.advancePaid) || 0,
+                importedSettlement: parseFloat(mainRecord.importedSettlement) || 0,
+                netAmount: parseFloat(mainRecord.netAmount) || 0,
+                status: mainRecord.status,
+                notes: mainRecord.notes,
+                imagePath: mainRecord.imagePath,
+                createdAt: mainRecord.createdAt,
+                // Renewal metadata fields
+                renewal_data: mainRecord.renewal_data,
+                wifi_plan: mainRecord.wifi_plan,
+                dailyExpenses: Object.values(dailyGroups),
+                user: creator, // Map creator -> user
+                userId: mainRecord.createdBy,
+                // Approval fields
+                managerApproval: mainRecord.managerApproval,
+                financeApproval: mainRecord.financeApproval,
+                ceoApproval: mainRecord.ceoApproval,
+                paymentCleared: mainRecord.paymentCleared,
+                returnComments: mainRecord.returnComments,
+                returnedAt: mainRecord.returnedAt,
+                approvalComments: mainRecord.approvalComments,
+                approvalDate: mainRecord.approvalDate
+            };
+        } else {
+            // Fallback to legacy Expense table if not found in ExtractedExpense
+            const legacyExpense = await Expense.findByPk(req.params.id, {
+                include: [
+                    {
+                        model: NewUser,
+                        as: "user",
+                        attributes: ["id", "username", "email", "role", "department", "firstName", "lastName"]
+                    }
+                ]
+            });
+
+            if (!legacyExpense) {
+                return res.status(404).json({ success: false, message: "Expense not found" });
+            }
+            expenseData = legacyExpense.get({ plain: true });
+        }
+
+        // --- Role checks ---
+        const isFinance = req.user.role === "STAFF" && req.user.department === "Accounts";
+        const isFinanceHead = req.user.role === "MANAGER" && req.user.department === "Accounts";
+        const isManagerOrAdmin = ["MANAGER", "ADMIN", "CEO"].includes(req.user.role);
+
+        if (
+            String(expenseData.userId || expenseData.createdBy) !== String(req.user.id) &&
+            !isManagerOrAdmin && !isFinance && !isFinanceHead
+        ) {
+            return res.status(403).json({ success: false, message: "Not authorized to view this expense" });
+        }
+
+        // --- Resolve Names for all Approval Stages ---
+        const approverIds = new Set();
+        ['managerApproval', 'financeApproval', 'ceoApproval', 'paymentCleared'].forEach(field => {
+            const val = expenseData[field];
+            if (val) {
+                try {
+                    const parsed = typeof val === 'string' ? JSON.parse(val) : val;
+                    if (parsed.approvedBy) approverIds.add(parsed.approvedBy);
+                    if (parsed.clearedBy) approverIds.add(parsed.clearedBy);
+                } catch (e) { /* ignore */ }
+            }
+        });
+
+        const approvers = await NewUser.findAll({
+            where: { id: Array.from(approverIds) },
+            attributes: ['id', 'firstName', 'lastName']
+        });
+
+        const approverMap = {};
+        approvers.forEach(u => {
+            approverMap[u.id] = `${u.firstName} ${u.lastName}`;
+        });
+
+        ['managerApproval', 'financeApproval', 'ceoApproval', 'paymentCleared'].forEach(field => {
+            if (expenseData[field]) {
+                try {
+                    const parsed = typeof expenseData[field] === 'string' ? JSON.parse(expenseData[field]) : expenseData[field];
+                    const id = parsed.approvedBy || parsed.clearedBy;
+                    if (id && approverMap[id]) {
+                        parsed.approvedByName = approverMap[id];
+                        parsed.clearedByName = approverMap[id];
+                    }
+                    expenseData[field] = parsed;
+                } catch (e) { /* ignore */ }
+            }
+        });
+
+        res.status(200).json({
+            success: true,
+            expense: expenseData
+        });
+    })
+);
+
+
+router.get(
+    "/pending",
+    auth,
+    asyncHandler(async (req, res) => {
+
+        const { page = 1, limit = 20 } = req.query;
+        const role = req.user.role;
+        const department = req.user.department;
+
+        let where = {};
+        where.isDeleted = false;
+
+        if (role === "CEO") {
+            where.status = "pending_ceo";
+        }
+        else if (department === "Accounts" && role === "MANAGER") {
+            where.status = "pending_payment";
+        }
+        else if (department === "Accounts" && role === "STAFF") {
+            where.status = "pending_finance";
+        }
+        else if (role === "MANAGER") {
+            where.status = "pending_manager";
+            where['$creator.department$'] = department;
+        }
+        else if (role === "ADMIN") {
+            // ADMIN sees all pending statuses
+            where.status = { [Op.in]: ["pending_manager", "pending_finance", "pending_ceo", "pending_payment"] };
+        }
+        else {
+            where.createdBy = req.user.id;
+            where.status = { [Op.in]: ["pending_manager", "pending_finance", "pending_ceo", "pending_payment"] };
+        }
+
+        // ── mapCategory helper (same as GET /) ──
+        const mapCategory = (raw) => {
+            if (!raw) return 'Other';
+            const r = raw.toLowerCase().replace(/[\s_\-\/]/g, '').trim();
+
+            if (['airtravel', 'autorickshaw', 'bustravel', 'traintravel'].includes(r)) return 'Transportation';
+            if (['breakfast', 'dinner', 'juice', 'lunch', 'snacks', 'teacoffee', 'tea', 'coffee', 'waterbottle'].includes(r)) return 'Food';
+            if (['hotelroomrent', 'hotel', 'lodging', 'accommodation'].includes(r)) return 'Accommodation';
+            if (r.startsWith('cab') || ['auto', 'bike', 'bus', 'localtrain', 'metro', 'taxi'].includes(r)) return 'Local Travel';
+            if (['courier', 'stationary', 'stationery', 'entertainment', 'internetcharges'].includes(r)) return 'Miscellaneous';
+            if (['other', 'petrol', 'parking', 'toll'].includes(r)) return 'Other';
+
+            return 'Other';
+        };
+
+        // Fetch ALL matching rows (no limit yet — needed for grouping)
+        const allRows = await ExtractedExpense.findAll({
+            where,
+            include: [
+                {
+                    model: NewUser,
+                    as: "creator",
+                    attributes: ["id", "username", "email", "department", "role", "firstName", "lastName"]
+                }
+            ],
+            order: [["created_at", "DESC"]]
+        });
+
+        // ── Group by batchId (same logic as GET /) ──
+        const groups = {};
+        allRows.forEach(exp => {
+            const groupId = exp.batchId || `SINGLE_${exp.id}`;
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    title: exp.tripPurpose,
+                    tripPurpose: exp.tripPurpose,
+                    city: exp.cityLocation,
+                    cityLocation: exp.cityLocation,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    totalAmount: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    user: exp.creator,
+                    status: exp.status,
+                    created_at: exp.created_at,
+                    isExtracted: true,
+                    // Approval fields
+                    managerApproval: exp.managerApproval,
+                    financeApproval: exp.financeApproval,
+                    ceoApproval: exp.ceoApproval,
+                    paymentCleared: exp.paymentCleared,
+                    approvalComments: exp.approvalComments,
+                    returnComments: exp.returnComments,
+                    billSent: exp.billSent,
+                    categoryAmounts: {
+                        Transportation: 0,
+                        Food: 0,
+                        Accommodation: 0,
+                        'Local Travel': 0,
+                        Miscellaneous: 0,
+                        Other: 0
+                    }
+                };
+            }
+            // Accumulate category amounts
+            const cat = mapCategory(exp.category);
+            groups[groupId].categoryAmounts[cat] += parseFloat(exp.totalAmount) || 0;
+        });
+
+        // ── Manual pagination on grouped results ──
+        const allGroups = Object.values(groups);
+        const pageNumber = parseInt(page);
+        const limitNumber = parseInt(limit);
+        const offset = (pageNumber - 1) * limitNumber;
+        const rows = allGroups.slice(offset, offset + limitNumber);
+
+        res.status(200).json({
+            success: true,
+            count: rows.length,
+            total: allGroups.length,
+            page: pageNumber,
+            pages: Math.ceil(allGroups.length / limitNumber),
+            expenses: rows
+        });
+    })
+);
+
+
+module.exports = router;

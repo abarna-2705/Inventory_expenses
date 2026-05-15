@@ -1,0 +1,5 @@
+[
+  {
+    "sql": "CREATE TABLE notifications (\r\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n\r\n    recipient_id INTEGER NOT NULL,\r\n    actor_id INTEGER,\r\n\r\n    type VARCHAR(100) NOT NULL,\r\n    title VARCHAR(200) NOT NULL,\r\n    message TEXT NOT NULL,\r\n\r\n    entity_type VARCHAR(100),\r\n    entity_id INTEGER,\r\n\r\n    metadata TEXT,\r\n\r\n    is_read BOOLEAN DEFAULT 0,\r\n    read_at DATETIME,\r\n\r\n    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,\r\n    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,\r\n\r\n    FOREIGN KEY (recipient_id) REFERENCES new_users(id),\r\n    FOREIGN KEY (actor_id) REFERENCES new_users(id)\r\n)"
+  }
+]

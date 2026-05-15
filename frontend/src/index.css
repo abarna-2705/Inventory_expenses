@@ -1,0 +1,91 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Roboto:wght@300;400;500;700&family=Poppins:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&family=Open+Sans:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root {
+        --vault-primary: 0 133 219;
+    }
+
+    html {
+        font-family: 'IBM Plex Sans Condensed', sans-serif;
+        font-size: 100%;
+        zoom: 0.8;
+        scroll-behavior: smooth;
+    }
+
+    body {
+        margin: 0;
+        padding: 0;
+        background-color: #f0f3ff;
+        background-image: 
+            radial-gradient(at 5% 5%, hsla(217, 100%, 96%, 1) 0px, transparent 55%),
+            radial-gradient(at 95% 5%, hsla(199, 100%, 94%, 1) 0px, transparent 55%),
+            radial-gradient(at 95% 95%, hsla(240, 100%, 96%, 1) 0px, transparent 55%),
+            radial-gradient(at 5% 95%, hsla(210, 100%, 95%, 1) 0px, transparent 55%),
+            radial-gradient(at 50% 50%, hsla(220, 100%, 98%, 1) 0px, transparent 60%);
+        background-attachment: fixed;
+        background-size: cover;
+        min-height: 100vh;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Premium custom scrollbar */
+    ::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+        background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+        background: rgba(93, 135, 255, 0.3);
+        border-radius: 99px;
+        transition: background 0.2s;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+        background: rgba(93, 135, 255, 0.6);
+    }
+
+    /* Global transition for cards and interactive elements */
+    * {
+        box-sizing: border-box;
+    }
+
+    .mesh-surface {
+        background-color: rgba(255, 255, 255, 0.85) !important;
+        backdrop-filter: blur(12px) !important;
+        background-image: 
+            radial-gradient(at 0% 0%, rgba(230, 235, 255, 0.6) 0px, transparent 50%),
+            radial-gradient(at 100% 0%, rgba(255, 250, 230, 0.6) 0px, transparent 50%),
+            radial-gradient(at 100% 100%, rgba(230, 245, 255, 0.6) 0px, transparent 50%),
+            radial-gradient(at 0% 100%, rgba(255, 240, 250, 0.6) 0px, transparent 50%) !important;
+        border: 1px solid rgba(255, 255, 255, 0.5) !important;
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06) !important;
+    }
+
+    /* Animated shimmer for skeleton loaders */
+    @keyframes shimmer {
+        0% { background-position: -1000px 0; }
+        100% { background-position: 1000px 0; }
+    }
+
+    .shimmer {
+        background: linear-gradient(90deg, #f0f3ff 25%, #e8edff 50%, #f0f3ff 75%);
+        background-size: 1000px 100%;
+        animation: shimmer 1.8s infinite linear;
+    }
+
+    /* Fade-in animation for page transitions */
+    @keyframes fadeInUp {
+        from { opacity: 0; transform: translateY(12px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+
+    .fade-in-up {
+        animation: fadeInUp 0.35s ease forwards;
+    }
+}
