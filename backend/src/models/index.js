@@ -37,6 +37,7 @@ const TravelRequest = require('./TravelRequest');
 const AdvanceRequest = require('./AdvanceRequest');
 const AccommodationRequest = require('./AccommodationRequest');
 const RailwayLetter = require('./RailwayLetter');
+const MakeMyTripAccountDetail = require('./MakeMyTripAccountDetail');
 
 // --- User Associations ---
 NewUser.belongsTo(NewUser, { as: 'manager', foreignKey: 'managerId' });
@@ -511,6 +512,9 @@ AssetWarrantyHistory.belongsTo(Asset, { foreignKey: 'asset_id' });
 // --- Extracted Expense Associations ---
 ExtractedExpense.belongsTo(NewUser, { foreignKey: 'createdBy', as: 'creator' });
 NewUser.hasMany(ExtractedExpense, { foreignKey: 'createdBy', as: 'extractedExpenses' });
+ExtractedExpense.belongsTo(NewUser, { foreignKey: 'approvedBy', as: 'approver' });
+ExtractedExpense.belongsTo(NewUser, { foreignKey: 'deletedBy', as: 'deleter' });
+ExtractedExpense.belongsTo(NewUser, { foreignKey: 'returnedBy', as: 'returner' });
 
 // --- Expense Associations ---
 Expense.belongsTo(NewUser, { foreignKey: 'userId', as: 'user' });
@@ -604,4 +608,5 @@ module.exports = {
   AdvanceRequest,
   AccommodationRequest,
   RailwayLetter
+  ,MakeMyTripAccountDetail
 };

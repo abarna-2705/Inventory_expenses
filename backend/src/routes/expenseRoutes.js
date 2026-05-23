@@ -15,6 +15,7 @@ const { sendEmail } = require('../utils/emailService');
 const AdvanceRequest = require('../models/AdvanceRequest');
 const TravelRequest = require('../models/TravelRequest');
 const AccommodationRequest = require('../models/AccommodationRequest');
+const MakeMyTripAccountDetail = require('../models/MakeMyTripAccountDetail');
 const { sequelize } = require('../config/database');
 
 /**
@@ -287,6 +288,73 @@ router.get(
 );
 
 router.get(
+    "/on-hold-expenses",
+    auth,
+    asyncHandler(async (req, res) => {
+        const onHold = await ExtractedExpense.findAll({  // ✅ add include here
+            where: {
+                status: { [Op.in]: ['on_hold', 'rejected'] },
+                isDeleted: false
+            },
+            include: [
+                {
+                    model: NewUser,
+                    as: 'creator',
+                    attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role']
+                }
+            ],
+            order: [['created_at', 'DESC']]
+        });
+
+        // Group by 1-second window of created_at (as batch proxy) or batchId
+        const groups = {};
+        onHold.forEach(exp => {
+            // If batchId exists, use it. Otherwise, use timestamp truncated to second.
+            const groupId = exp.batchId || new Date(exp.created_at).setMilliseconds(0).toString();
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    createdAt: exp.created_at,
+                    updatedAt: exp.updated_at,
+                    status: exp.status,
+                    totalClaim: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    tripPurpose: exp.tripPurpose,
+                    cityLocation: exp.cityLocation,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    creator: {
+                        id: exp.creator?.id || null,
+                        firstName: exp.creator?.firstName || 'Unknown',  // ✅
+                        lastName: exp.creator?.lastName || '',           // ✅
+                        email: exp.creator?.email || '',
+                        department: exp.creator?.department || '',
+                        role: exp.creator?.role || ''
+                    },
+                    items: [],
+                    fromCity: null,
+                    toCity: null
+                };
+            }
+            groups[groupId].items.push(exp);
+
+            // Collect cities for "From - To"
+            const from = exp.extractedData?.From;
+            const to = exp.extractedData?.To;
+            if (from && !groups[groupId].fromCity) groups[groupId].fromCity = from;
+            if (to) groups[groupId].toCity = to;
+        });
+
+        res.json({
+            success: true,
+            onHold: Object.values(groups)
+        });
+    })
+);
+
+router.get(
     "/matching-requests",
     auth,
     asyncHandler(async (req, res) => {
@@ -370,6 +438,387 @@ router.get(
             travelRequests,
             accommodationRequests
         });
+    })
+);
+
+router.get(
+    "/imported-request-ids",
+    auth,
+    asyncHandler(async (req, res) => {
+        const normalize = (value) => String(value ?? '').trim();
+        const usedByType = {
+            AdvanceRequest: new Set(),
+            TravelRequest: new Set(),
+            AccommodationRequest: new Set(),
+        };
+
+        const addUsed = (type, id) => {
+            const normalizedType = normalize(type);
+            const normalizedId = normalize(id);
+            if (!normalizedId) return;
+
+            if (normalizedType === 'AdvanceRequest' || normalizedType === 'advance' || normalizedType === 'advance_request') {
+                usedByType.AdvanceRequest.add(normalizedId);
+                return;
+            }
+            if (normalizedType === 'TravelRequest' || normalizedType === 'travel' || normalizedType === 'travel_request') {
+                usedByType.TravelRequest.add(normalizedId);
+                return;
+            }
+            if (normalizedType === 'AccommodationRequest' || normalizedType === 'accommodation' || normalizedType === 'accommodation_request') {
+                usedByType.AccommodationRequest.add(normalizedId);
+            }
+        };
+
+        const approvedStatuses = ['approved', 'paid'];
+
+        const [approvedLegacyExpenses, approvedExtractedRows] = await Promise.all([
+            Expense.findAll({
+                where: {
+                    userId: req.user.id,
+                    status: { [Op.in]: approvedStatuses },
+                    isDeleted: { [Op.not]: true }
+                },
+                attributes: ['id', 'dailyExpenses']
+            }),
+            ExtractedExpense.findAll({
+                where: {
+                    createdBy: req.user.id,
+                    status: { [Op.in]: approvedStatuses },
+                    isDeleted: { [Op.not]: true }
+                },
+                attributes: ['id', 'extractedData']
+            })
+        ]);
+
+        // Legacy Expense flow: parse imported metadata from day.extractedItems and day.expenses entries.
+        for (const expense of approvedLegacyExpenses) {
+            const days = Array.isArray(expense.dailyExpenses) ? expense.dailyExpenses : [];
+            for (const day of days) {
+                const extractedItems = Array.isArray(day?.extractedItems) ? day.extractedItems : [];
+                for (const item of extractedItems) {
+                    addUsed(item?.importedFromType, item?.importedFromId);
+                }
+
+                const expenseMap = day?.expenses && typeof day.expenses === 'object' ? day.expenses : {};
+                for (const value of Object.values(expenseMap)) {
+                    if (Array.isArray(value)) {
+                        value.forEach((entry) => addUsed(entry?.importedFromType, entry?.importedFromId));
+                    } else if (value && typeof value === 'object') {
+                        addUsed(value?.importedFromType, value?.importedFromId);
+                    }
+                }
+            }
+        }
+
+        // ExtractedExpense flow: imported metadata is stored in extractedData payload.
+        for (const row of approvedExtractedRows) {
+            const data = row.extractedData && typeof row.extractedData === 'object' ? row.extractedData : {};
+            addUsed(data?.importedFromType, data?.importedFromId);
+        }
+
+        res.json({
+            success: true,
+            importedRequestIdsByType: {
+                AdvanceRequest: Array.from(usedByType.AdvanceRequest),
+                TravelRequest: Array.from(usedByType.TravelRequest),
+                AccommodationRequest: Array.from(usedByType.AccommodationRequest),
+            }
+        });
+    })
+);
+
+router.get(
+    "/make-my-trip-ledger",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+
+        if (!isCEO && !isFinanceDept) {
+            return res.status(403).json({
+                success: false,
+                message: 'Only Finance Department and CEO can access MakeMyTrip account details.'
+            });
+        }
+
+        const latestAccountDetail = await MakeMyTripAccountDetail.findOne({
+            order: [['created_at', 'DESC']],
+        });
+        const latestCreatedByUser = latestAccountDetail?.createdBy
+            ? await NewUser.findByPk(latestAccountDetail.createdBy, { attributes: ['firstName', 'lastName'] })
+            : null;
+
+        const openingAmount = latestAccountDetail
+            ? Number(latestAccountDetail.totalAmount || 0)
+            : Number(process.env.MMT_OPENING_BALANCE || 100000);
+        const accountDetails = latestAccountDetail
+            ? {
+                fullName: latestAccountDetail.fullName,
+                totalAmount: Number(latestAccountDetail.totalAmount || 0),
+                rechargeDate: latestAccountDetail.rechargeDate,
+                rechargeScreenshotPath: latestAccountDetail.rechargeScreenshotPath || null,
+                createdBy: `${latestCreatedByUser?.firstName || ''} ${latestCreatedByUser?.lastName || ''}`.trim() || '-',
+                updatedBy: latestAccountDetail.updatedBy,
+                updatedAt: latestAccountDetail.updated_at,
+            }
+            : {
+                fullName: process.env.MMT_ACCOUNT_NAME || 'MakeMyTrip Corporate Account',
+                totalAmount: openingAmount,
+                rechargeDate: null,
+                rechargeScreenshotPath: null,
+            };
+
+        const [approvedTravel, approvedAccommodation] = await Promise.all([
+            TravelRequest.findAll({
+                where: {
+                    status: 'approved',
+                    isDeleted: { [Op.not]: true }
+                },
+                include: [{ model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName'] }],
+                order: [['updated_at', 'ASC']]
+            }),
+            AccommodationRequest.findAll({
+                where: {
+                    status: { [Op.in]: ['approved', 'confirmed'] },
+                    isDeleted: { [Op.not]: true }
+                },
+                include: [{ model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName'] }],
+                order: [['updated_at', 'ASC']]
+            })
+        ]);
+
+        const rows = [];
+
+        const getTravelMode = (request) => {
+            const lineItems = Array.isArray(request.lineItems)
+                ? request.lineItems
+                : (typeof request.lineItems === 'string' ? JSON.parse(request.lineItems || '[]') : []);
+
+            const textBlob = lineItems.map((item) => `${item?.category || ''} ${item?.type || ''} ${item?.mode || ''}`).join(' ').toLowerCase();
+            if (textBlob.includes('air') || textBlob.includes('flight')) return 'Air Travel';
+            if (textBlob.includes('train')) return 'Train Travel';
+            if (textBlob.includes('bus')) return 'Bus Travel';
+            return 'Travel';
+        };
+
+        const getRequestBookingDate = (request) => request.financeApproval?.ticketBookedAt || request.updated_at || request.updatedAt || request.created_at || request.createdAt || null;
+
+        const getTravelRouteValue = (request, key) => {
+            const lineItems = Array.isArray(request.lineItems)
+                ? request.lineItems
+                : (typeof request.lineItems === 'string' ? JSON.parse(request.lineItems || '[]') : []);
+
+            const candidates = key === 'from'
+                ? [request.from, request.fromLocation, request.origin, lineItems?.[0]?.from, lineItems?.[0]?.fromLocation, lineItems?.[0]?.origin]
+                : [request.to, request.toLocation, request.destination, lineItems?.[0]?.to, lineItems?.[0]?.toLocation, lineItems?.[0]?.destination];
+
+            return candidates.find((value) => String(value || '').trim()) || '-';
+        };
+
+        const getAccommodationLineValues = (request, key) => {
+            let rawLines = [];
+            if (Array.isArray(request.accomLines)) {
+                rawLines = request.accomLines;
+            } else if (typeof request.accomLines === 'string') {
+                try {
+                    const parsed = JSON.parse(request.accomLines || '[]');
+                    rawLines = Array.isArray(parsed) ? parsed : [];
+                } catch (error) {
+                    rawLines = [];
+                }
+            }
+
+            const uniqueValues = [];
+            for (const line of rawLines) {
+                const value = key === 'location'
+                    ? (line?.location || line?.Location)
+                    : (line?.hotel_name || line?.hotelName || line?.hotel || line?.name);
+
+                const normalized = String(value || '').trim();
+                if (normalized && !uniqueValues.includes(normalized)) {
+                    uniqueValues.push(normalized);
+                }
+            }
+
+            return uniqueValues.length > 0 ? uniqueValues.join(', ') : '-';
+        };
+
+        approvedTravel.forEach((request) => {
+            rows.push({
+                kind: 'TravelRequest',
+                requestId: request.id,
+                requestCode: request.TRnumber || `TR-${request.id}`,
+                passengerName: `${request.requester?.firstName || ''} ${request.requester?.lastName || ''}`.trim() || 'N/A',
+                mode: getTravelMode(request),
+                bookingDate: getRequestBookingDate(request),
+                startDate: request.startDate,
+                endDate: request.endDate,
+                travelDate: `${request.startDate || '-'} to ${request.endDate || '-'}`,
+                from: getTravelRouteValue(request, 'from'),
+                to: getTravelRouteValue(request, 'to'),
+                amount: Number(request.paymentCleared?.finalAmount || request.totalAmount || 0),
+                approvedAt: getRequestBookingDate(request),
+            });
+        });
+
+        approvedAccommodation.forEach((request) => {
+            rows.push({
+                kind: 'AccommodationRequest',
+                requestId: request.id,
+                requestCode: request.requestCode || `ACM-${request.id}`,
+                passengerName: `${request.requester?.firstName || ''} ${request.requester?.lastName || ''}`.trim() || 'N/A',
+                mode: 'Hotel',
+                bookingDate: getRequestBookingDate(request),
+                startDate: request.startDate,
+                endDate: request.endDate,
+                travelDate: `${request.startDate || '-'} to ${request.endDate || '-'}`,
+                from: getAccommodationLineValues(request, 'location'),
+                to: getAccommodationLineValues(request, 'hotel_name'),
+                amount: Number(request.totalAmount || 0),
+                approvedAt: getRequestBookingDate(request),
+            });
+        });
+
+        rows.sort((a, b) => new Date(a.bookingDate || a.approvedAt || 0) - new Date(b.bookingDate || b.approvedAt || 0));
+
+        let runningBalance = openingAmount;
+        const ledgerRows = rows.map((row, index) => {
+            const amount = Number(row.amount || 0);
+            runningBalance -= amount;
+            return {
+                ...row,
+                sno: index + 1,
+                amount,
+                balanceAfter: runningBalance,
+            };
+        });
+
+        const totalSpent = ledgerRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+        res.json({
+            success: true,
+            openingAmount,
+            totalSpent,
+            closingBalance: openingAmount - totalSpent,
+            accountDetails,
+            ledgerRows,
+        });
+    })
+);
+
+router.get(
+    "/make-my-trip-account-detail",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+
+        if (!isCEO && !isFinanceDept) {
+            return res.status(403).json({ success: false, message: 'Only Finance Department and CEO can view MakeMyTrip account details.' });
+        }
+
+        const detail = await MakeMyTripAccountDetail.findOne({
+            order: [['created_at', 'DESC']],
+        });
+
+        if (!detail) {
+            return res.json({ success: true, data: null });
+        }
+
+        const createdByUser = detail.createdBy
+            ? await NewUser.findByPk(detail.createdBy, { attributes: ['firstName', 'lastName'] })
+            : null;
+
+        const detailData = {
+            ...detail.toJSON(),
+            createdBy: `${createdByUser?.firstName || ''} ${createdByUser?.lastName || ''}`.trim() || '-',
+        };
+
+        res.json({ success: true, data: detailData });
+    })
+);
+
+router.get(
+    "/make-my-trip-account-history",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+
+        if (!isCEO && !isFinanceDept) {
+            return res.status(403).json({ success: false, message: 'Only Finance Department and CEO can view MakeMyTrip account details.' });
+        }
+
+        const records = await MakeMyTripAccountDetail.findAll({
+            order: [['created_at', 'DESC']],
+        });
+
+        const createdByIds = [...new Set(records.map((record) => record.createdBy).filter(Boolean))];
+        const users = createdByIds.length > 0
+            ? await NewUser.findAll({
+                where: { id: { [Op.in]: createdByIds } },
+                attributes: ['id', 'firstName', 'lastName'],
+            })
+            : [];
+
+        const userNameById = new Map(users.map((user) => [
+            user.id,
+            `${user.firstName || ''} ${user.lastName || ''}`.trim() || '-',
+        ]));
+
+        const recordsData = records.map((record) => ({
+            ...record.toJSON(),
+            createdBy: userNameById.get(record.createdBy) || '-',
+        }));
+
+        res.json({ success: true, data: recordsData });
+    })
+);
+
+router.post(
+    "/make-my-trip-account-detail",
+    auth,
+    upload.any(),
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isFinanceEditor = department === 'accounts' && (role === 'STAFF' || role === 'MANAGER');
+
+        if (!isFinanceEditor) {
+            return res.status(403).json({ success: false, message: 'Only Finance staff or manager can create MakeMyTrip account details.' });
+        }
+
+        const fullName = String(req.body?.fullName || '').trim();
+        const totalAmount = Number(req.body?.totalAmount || 0);
+        const rechargeDate = String(req.body?.rechargeDate || '').trim();
+
+        if (!fullName || !totalAmount || totalAmount <= 0 || !rechargeDate) {
+            return res.status(400).json({ success: false, message: 'Full Name, Total Amount and Recharge Date are required.' });
+        }
+
+        const uploadedScreenshot = Array.isArray(req.files)
+            ? req.files.find((file) => String(file.fieldname || '') === 'rechargeScreenshot')
+            : null;
+
+        const rechargeScreenshotPath = uploadedScreenshot ? `/uploads/expensesFile/${uploadedScreenshot.filename}` : null;
+
+        const created = await MakeMyTripAccountDetail.create({
+            fullName,
+            totalAmount,
+            rechargeDate,
+            rechargeScreenshotPath,
+            createdBy: req.user.id,
+            updatedBy: req.user.id,
+        });
+
+        return res.status(201).json({ success: true, message: 'MakeMyTrip account details saved successfully', data: created });
     })
 );
 
@@ -676,6 +1125,7 @@ router.post(
         try {
             const owner = await NewUser.findByPk(expense.createdBy);
             const approver = await NewUser.findByPk(req.user.id);
+            const isBillPendingForAccounts = nextStatus === 'pending_payment' && expense.billSent !== 'Sent';
 
             // 1. Notify Next Stage Approvers
             let nextRecipients = [];
@@ -751,6 +1201,42 @@ router.post(
                     </div>
                 `
             });
+
+            if (isBillPendingForAccounts) {
+                await Notification.create({
+                    recipientId: owner.id,
+                    type: "expense_bill_reminder",
+                    title: "Bill Not Sent To Accounts Team",
+                    message: `Your bill is not yet sent to the Accounts Team. Please send the bill to complete the payment process for "${expense.tripPurpose || 'Expense Batch'}".`,
+                    expenseId: expense.id,
+                    metadata: {
+                        status: nextStatus,
+                        billSent: expense.billSent || 'Not Sent',
+                        approver: approver.firstName
+                    }
+                });
+
+                await sendEmail({
+                    to: owner.email,
+                    subject: `Action Required: Send Bill To Accounts Team (${expense.tripPurpose || 'Expense Batch'})`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #f59e0b; margin-bottom: 20px;">Bill Pending Submission</h2>
+                            <p>Hello ${owner.firstName},</p>
+                            <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has moved to the <strong>PENDING PAYMENT</strong> stage.</p>
+                            <p>However, your bill is still marked as <strong>Not Sent</strong>.</p>
+
+                            <div style="background-color: #fff7ed; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #fed7aa;">
+                                <p style="margin: 5px 0;"><strong>Status:</strong> PENDING PAYMENT</p>
+                                <p style="margin: 5px 0;"><strong>Bill Status:</strong> Not Sent</p>
+                                <p style="margin: 5px 0;"><strong>Action Required:</strong> Please send the bill to the Accounts Team. Payment can only be completed after the bill is sent.</p>
+                            </div>
+
+                            <p>Please login to the portal and update the bill sent status once the bill has been shared with the Accounts Team.</p>
+                        </div>
+                    `
+                });
+            }
 
             // 3. Broad Broadcast (CEO, Accounts, etc)
             await notifyStakeholders(
@@ -1074,7 +1560,9 @@ router.get(
         const extractedRows = await ExtractedExpense.findAll({
             where: whereExtracted,
             include: [
-                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] }
+                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] },
+                { model: NewUser, as: "approver", attributes: ["id", "firstName", "lastName", "role"] },
+                { model: NewUser, as: "returner", attributes: ["id", "firstName", "lastName", "role"] }
             ],
             order: [["created_at", "DESC"]]
         });
@@ -1126,6 +1614,23 @@ router.get(
                     status: exp.status,
                     created_at: exp.created_at,
                     isExtracted: true,
+                    approvalComments: exp.approvalComments,
+                    approvalDate: exp.approvalDate,
+                    returnComments: exp.returnComments,
+                    returnedAt: exp.returnedAt,
+                    returnedBy: exp.returnedBy,
+                    approver: exp.approver ? {
+                        id: exp.approver.id,
+                        firstName: exp.approver.firstName,
+                        lastName: exp.approver.lastName,
+                        role: exp.approver.role
+                    } : null,
+                    returner: exp.returner ? {
+                        id: exp.returner.id,
+                        firstName: exp.returner.firstName,
+                        lastName: exp.returner.lastName,
+                        role: exp.returner.role
+                    } : null,
                     // ✅ NEW file adds this, OLD file does NOT
                     categoryAmounts: { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 }
                 };
@@ -1352,7 +1857,8 @@ router.get(
             const extractedRows = await ExtractedExpense.findAll({
                 where: whereExtracted,
                 include: [
-                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "role"] }
+                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "role"] },
+                    { model: NewUser, as: "deleter", attributes: ["id", "firstName", "lastName", "role"] }
                 ],
                 order: [["deletedAt", "DESC"]]
             });
@@ -1377,6 +1883,14 @@ router.get(
                         deletedAt: exp.deletedAt,
                         deletedBy: exp.deletedBy,
                         deletedReason: exp.deletedReason,
+                        deleter: exp.deleter ? {
+                            id: exp.deleter.id,
+                            firstName: exp.deleter.firstName,
+                            lastName: exp.deleter.lastName,
+                            role: exp.deleter.role
+                        } : null,
+                        approvalComments: exp.approvalComments,
+                        returnComments: exp.returnComments,
                         isExtracted: true
                     };
                 }
@@ -2231,12 +2745,20 @@ router.get(
         let expenseData = null;
 
         if (mainRecord) {
-            // Fetch the whole batch
+            // Fetch the whole batch. If this record is deleted, include deleted items
+            // so deleted reports still show full summary + daily breakdown in MyExpenses view.
+            const batchWhere = mainRecord.batchId
+                ? { batchId: mainRecord.batchId }
+                : { id: mainRecord.id };
+
+            if (mainRecord.isDeleted) {
+                batchWhere.isDeleted = true;
+            } else {
+                batchWhere.isDeleted = false;
+            }
+
             const batchItems = await ExtractedExpense.findAll({
-                where: {
-                    batchId: mainRecord.batchId,
-                    isDeleted: false
-                },
+                where: batchWhere,
                 order: [['date', 'ASC']]
             });
 

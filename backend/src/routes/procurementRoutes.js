@@ -89,6 +89,37 @@ const formatCurrency = (value) => {
   }).format(numericValue);
 };
 
+const toNumberOrZero = (value) => {
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : 0;
+};
+
+const parseDynamicFields = (dynamicFields) => {
+  if (!dynamicFields) return {};
+  if (typeof dynamicFields === 'object') return dynamicFields;
+  if (typeof dynamicFields === 'string') {
+    try {
+      const parsed = JSON.parse(dynamicFields);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+};
+
+const resolveTaxAmount = (item, parsedDynamicFields, keys = []) => {
+  for (const key of keys) {
+    if (item?.[key] !== undefined && item?.[key] !== null && item?.[key] !== '') {
+      return toNumberOrZero(item[key]);
+    }
+    if (parsedDynamicFields?.[key] !== undefined && parsedDynamicFields?.[key] !== null && parsedDynamicFields?.[key] !== '') {
+      return toNumberOrZero(parsedDynamicFields[key]);
+    }
+  }
+  return 0;
+};
+
 const isCeoUser = (user) => {
   if (!user) return false;
 
@@ -3126,11 +3157,11 @@ router.put(
         return {
           quoteNumber: quote.quoteNumber || index + 1,
           price: parseFloat(quote.price),
-          remark: quote.remark,
-          supplierName: supplierName,
+          quote_remark: quote.quote_remark || quote.remark || existingQuote?.quote_remark || existingQuote?.remark || '',
+          supplierName: quote.supplierName || quote.supplier_name || existingQuote?.supplierName || purchaseRequest.supplierName || '',
           document: uploadedFile
             ? `uploads/Quotes_Document/${uploadedFile.filename}`
-            : null,
+            : (existingQuote?.document || existingQuote?.file || null),
           // if new file uploaded ΓåÆ use it
           // else ΓåÆ keep old file
           file: uploadedFile
@@ -3456,6 +3487,11 @@ router.post(
           finalImagePath = itemImageMap[index] || null;
         }
 
+        const normalizedDynamicFields = parseDynamicFields(item.dynamicFields);
+        const cgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['cgst', 'cgstAmount', 'CGST']);
+        const sgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['sgst', 'sgstAmount', 'SGST']);
+        const igstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['igst', 'igstAmount', 'IGST']);
+
         return PurchaseOrderItem.create({
           poId: purchaseOrder.id,
           itemId: item.itemId,
@@ -3467,10 +3503,10 @@ router.post(
           remarks: item.remarks,
           imgUrl: item.imgUrl,
           gstRate: item.gstRate,
-          cgstAmount: item.cgst ?? 0,
-          sgstAmount: item.sgst ?? 0,
-          igstAmount: item.igst ?? 0,
-          dynamicFields: item.dynamicFields,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          dynamicFields: normalizedDynamicFields,
           taxDiscountAmount: item.discountAmount ?? 0,
           // taxExtraChargeAmount: 0,
           discountAmount: totalDiscountAmount ?? 0,
@@ -3673,6 +3709,11 @@ router.put(
           finalImagePath = itemImageMap[index] || null;
         }
 
+        const normalizedDynamicFields = parseDynamicFields(item.dynamicFields);
+        const cgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['cgst', 'cgstAmount', 'CGST']);
+        const sgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['sgst', 'sgstAmount', 'SGST']);
+        const igstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['igst', 'igstAmount', 'IGST']);
+
         return PurchaseOrderItem.create({
           poId: purchaseOrder.id,
           itemId: item.itemId,
@@ -3684,10 +3725,10 @@ router.put(
           remarks: item.remarks,
           imgUrl: item.imgUrl,
           gstRate: item.gstRate,
-          cgstAmount: item.cgst ?? 0,
-          sgstAmount: item.sgst ?? 0,
-          igstAmount: item.igst ?? 0,
-          dynamicFields: item.dynamicFields,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          dynamicFields: normalizedDynamicFields,
           taxDiscountAmount: item.discountAmount ?? 0,
           discountAmount: item.discountAmount ?? 0,
           totalAmount: item.netAmount
@@ -3753,6 +3794,44 @@ router.put(
       success: true,
       message: 'Purchase order updated successfully',
       data: purchaseOrder
+    });
+  })
+);
+
+router.delete(
+  "/purchase-orders/:id",
+  auth,
+  requireMinRole('CEO'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+
+    const purchaseOrder = await PurchaseOrder.findByPk(id);
+
+    if (!purchaseOrder) {
+      return res.status(404).json({
+        success: false,
+        message: 'Purchase order not found'
+      });
+    }
+
+    const poNumber = purchaseOrder.poNumber || `PO-${id}`;
+
+    await PurchaseOrderApproval.destroy({ where: { poId: id } });
+    await PurchaseOrderItem.destroy({ where: { poId: id } });
+    await PurchaseOrderExtra.destroy({ where: { purchaseOrderId: id } });
+    await Products.destroy({ where: { po_id: id } });
+    await PurchaseOrder.destroy({ where: { id } });
+
+    logger.info('Purchase order deleted', {
+      poId: id,
+      poNumber,
+      deletedBy: req.user.id,
+      deletedByUsername: req.user.username
+    });
+
+    return res.json({
+      success: true,
+      message: `Purchase order ${poNumber} has been deleted successfully`
     });
   })
 );

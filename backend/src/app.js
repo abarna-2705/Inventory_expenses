@@ -112,6 +112,12 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads'), {
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   }
 }));
+app.use('/uploads', express.static(path.join(__dirname, './uploads'), {
+  setHeaders: (res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  }
+}));
 
 // Serve static files from the frontend production build
 const frontendBuildPath = path.join(__dirname, '../../frontend/build');
@@ -491,7 +497,7 @@ if (IS_DEV && !DEMO_MODE) {
         version: '1.0.0',
         description: 'A comprehensive API for managing inventory and procurement operations',
       },
-      servers: [{ url: process.env.BACKEND_URL || 'http://localhost:5000' }],
+      servers: [{ url: process.env.BACKEND_URL || 'https://api.inventory.indianrailwayads.com' }],
     },
     apis: ['./src/routes/*.js'],
   });
@@ -532,7 +538,25 @@ const prepareApp = async () => {
       logger.info('Database models synchronized');
     }
   } catch (error) {
-    logger.error('Unable to initialize application', error);
+    const dbTarget = {
+      host: process.env.DB_HOST || 'localhost',
+      port: process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 3306,
+      database: process.env.DB_NAME || 'inventory_management',
+      user: process.env.DB_USER || 'inventoryUser'
+    };
+
+    const rootCause = error?.parent || error?.original || error?.cause;
+
+    logger.error('Unable to initialize application', error, {
+      dbTarget,
+      errorName: error?.name,
+      errorCode: rootCause?.code || error?.code,
+      errorErrno: rootCause?.errno || error?.errno,
+      errorSyscall: rootCause?.syscall,
+      errorAddress: rootCause?.address,
+      errorPort: rootCause?.port,
+      errorMessage: rootCause?.message || error?.message
+    });
     throw error;
   }
 };
@@ -543,7 +567,7 @@ const startServer = async () => {
 
     const server = app.listen(PORT, () => {
       logger.info(`Server running on port ${PORT}`);
-      logger.info(`API Health Check: http://localhost:5000/api/health`);
+      logger.info(`API Health Check: https://api.inventory.indianrailwayads.com/health`);
       
       // Initialize cron jobs
       if (!DEMO_MODE) {
@@ -552,7 +576,7 @@ const startServer = async () => {
       }
 
       if (!DEMO_MODE && IS_DEV) {
-        logger.info(`API Documentation: http://localhost:5000/api/docs`);
+        logger.info(`API Documentation: https://api.inventory.indianrailwayads.com/docs`);
       }
       if (DEMO_MODE) {
         logger.info('Demo credentials:');

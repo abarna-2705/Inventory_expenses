@@ -1,8 +1,8 @@
-const express = require('express');
+﻿const express = require('express');
 const { sequelize: db } = require('../config/database');
 const { Op, fn, col, literal, where: whereFn } = require('sequelize');
 const { Item, Category, StockMovement } = require('../models/Inventory');
-const { PurchaseRequest, PurchaseOrder } = require('../models/Procurement');
+const { PurchaseRequest, PurchaseOrder, PurchaseOrderItem } = require('../models/Procurement');
 const Supplier = require('../models/Supplier');
 const User = require('../models/User');
 const Payment = require('../models/Payment');
@@ -32,6 +32,13 @@ const monthExpression = (qualifiedColumn) => {
 const lowStockOrderLiteral = literal('CASE WHEN reorder_level = 0 THEN 999999 ELSE current_stock / reorder_level END');
 const criticalStockOrderLiteral = literal('CASE WHEN minimum_stock = 0 THEN 999999 ELSE current_stock / minimum_stock END');
 const onTimeDeliveryRatioLiteral = literal('CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(CASE WHEN actual_delivery_date <= expected_delivery_date THEN 1 ELSE 0 END) * 1.0 / COUNT(*) END');
+const poAmountLiteral = literal('COALESCE(net_amount, total_amount, 0)');
+const poItemsAmountSubquery = isSqlite
+  ? literal('(SELECT COALESCE(SUM(poi.total_price), 0) FROM purchase_order_items poi WHERE poi.po_id = "PurchaseOrder"."id")')
+  : literal('(SELECT COALESCE(SUM(poi.total_price), 0) FROM purchase_order_items poi WHERE poi.po_id = `PurchaseOrder`.`id`)');
+const prItemsAmountSubquery = isSqlite
+  ? literal('(SELECT COALESCE(SUM(pri.total_price), 0) FROM purchase_request_items pri WHERE pri.pr_id = "PurchaseRequest"."id")')
+  : literal('(SELECT COALESCE(SUM(pri.total_price), 0) FROM purchase_request_items pri WHERE pri.pr_id = `PurchaseRequest`.`id`)');
 const supplierIdRef = DIALECT === 'postgres' ? '"Supplier".id' : '`Supplier`.`id`';
 const avgLeadTimeExpr = (actualCol = 'actual_delivery_date', createdCol = 'created_at') => {
   if (isSqlite) {
@@ -64,7 +71,8 @@ router.get('/overview',
       activePurchaseOrders,
       pendingApprovals,
       totalSuppliers,
-      totalUsers
+      totalUsers,
+      totalApprovedPOValueRow
     ] = await Promise.all([
       Item.findOne({
         attributes: [[fn('SUM', inventoryValueLiteral), 'value']],
@@ -94,10 +102,16 @@ router.get('/overview',
       }),
       User.count({
         where: { isActive: true }
+      }),
+      PurchaseOrder.findOne({
+        attributes: [[fn('SUM', poItemsAmountSubquery), 'value']],
+        where: { status: 'ORDERED' },
+        raw: true
       })
     ]);
 
     const totalInventoryValue = Number(inventoryValueRow?.value || 0);
+    const totalApprovedPOValue = Number(totalApprovedPOValueRow?.value || 0);
 
     res.json({
       success: true,
@@ -105,6 +119,7 @@ router.get('/overview',
       data: {
         kpis: {
           totalInventoryValue,
+          totalApprovedPOValue,
           lowStockItems: lowStockItemsCount,
           activePurchaseOrders,
           pendingApprovals,
@@ -234,19 +249,34 @@ router.get('/procurement-summary',
       attributes: [
         'status',
         [fn('COUNT', col('id')), 'count'],
-        [fn('SUM', col('net_amount')), 'totalValue']
+        [fn('SUM', poAmountLiteral), 'totalValue']
       ],
+      where: {
+        status: { [Op.in]: ['PENDING', 'ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED'] }
+      },
       group: ['status'],
       order: [['status', 'ASC']]
     });
 
     // Recent Purchase Orders
     const recentPOs = await PurchaseOrder.findAll({
-      include: [{
-        model: Supplier,
-        attributes: ['name'],
-        as: 'supplier'
-      }],
+      include: [
+        {
+          model: Supplier,
+          attributes: ['name'],
+          as: 'supplier'
+        },
+        {
+          model: NewUser,
+          attributes: ['firstName', 'lastName', 'department'],
+          as: 'requester'
+        },
+        {
+          model: PurchaseOrderItem,
+          as: 'items',
+          attributes: ['itemDescription', 'item_description', 'quantity', 'unitPrice', 'unit_price', 'amount', 'totalAmount']
+        }
+      ],
       order: [['created_at', 'DESC']],
       limit: 10
     });
@@ -270,7 +300,7 @@ router.get('/procurement-summary',
     const monthlySpending = await PurchaseOrder.findAll({
       attributes: [
         [poMonthExpr, 'month'],
-        [fn('SUM', col('net_amount')), 'totalSpent']
+        [fn('SUM', poAmountLiteral), 'totalSpent']
       ],
       where: {
         created_at: { [Op.gte]: sixMonthsAgo },
@@ -281,6 +311,23 @@ router.get('/procurement-summary',
       raw: true
     });
 
+    // Recently created Purchase Requests (any status, most recent first)
+    const recentPRs = await PurchaseRequest.findAll({
+      attributes: {
+        include: [[
+          fn('COALESCE', col('final_approved_amount'), col('quote_price'), col('total_amount'), prItemsAmountSubquery, 0),
+          'estimatedCost'
+        ]]
+      },
+      include: [{
+        model: NewUser,
+        attributes: ['firstName', 'lastName', 'department'],
+        as: 'requester'
+      }],
+      order: [['created_at', 'DESC']],
+      limit: 10
+    });
+
     res.json({
       success: true,
       message: 'Procurement summary retrieved successfully',
@@ -288,6 +335,7 @@ router.get('/procurement-summary',
         poStatusSummary,
         recentPOs,
         pendingPRs,
+        recentPRs,
         monthlySpending
       }
     });
@@ -413,6 +461,8 @@ router.get('/supplier-performance',
 router.get('/department-spending',
   auth,
   asyncHandler(async (req, res) => {
+    const prSpendLiteral = literal('COALESCE(total_amount, quote_price, 0)');
+
     // Current month department spending
     const currentMonth = new Date();
     const firstDayOfMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
@@ -420,15 +470,19 @@ router.get('/department-spending',
     const departmentSpendingThisMonth = await PurchaseRequest.findAll({
       attributes: [
         'department',
-        [fn('SUM', col('total_amount')), 'totalSpent'],
+        [fn('SUM', prSpendLiteral), 'totalSpent'],
         [fn('COUNT', col('id')), 'requestCount']
       ],
       where: {
         created_at: { [Op.gte]: firstDayOfMonth },
-        status: { [Op.in]: ['APPROVED', 'CONVERTED'] }
+        [Op.and]: [
+          whereFn(fn('LOWER', col('status')), {
+            [Op.in]: ['approved', 'converted', 'quote_approved']
+          })
+        ]
       },
       group: ['department'],
-      order: [[fn('SUM', col('total_amount')), 'DESC']],
+      order: [[fn('SUM', prSpendLiteral), 'DESC']],
       raw: true
     });
 
@@ -440,11 +494,15 @@ router.get('/department-spending',
       attributes: [
         'department',
         [prMonthExpr, 'month'],
-        [fn('SUM', col('total_amount')), 'monthlySpent']
+        [fn('SUM', prSpendLiteral), 'monthlySpent']
       ],
       where: {
         created_at: { [Op.gte]: sixMonthsAgo },
-        status: { [Op.in]: ['APPROVED', 'CONVERTED'] }
+        [Op.and]: [
+          whereFn(fn('LOWER', col('status')), {
+            [Op.in]: ['approved', 'converted', 'quote_approved']
+          })
+        ]
       },
       group: ['department', 'month'],
       order: [
@@ -577,6 +635,14 @@ router.get('/quick-stats',
         distinct: true,
         col: 'item_id',
         where: { created_at: { [Op.gte]: startOfToday } }
+      }),
+
+      // Products received today
+      StockMovement.count({
+        where: {
+          movementType: 'IN',
+          created_at: { [Op.gte]: startOfToday }
+        }
       })
     ]);
 
@@ -605,7 +671,8 @@ router.get('/quick-stats',
         today: {
           newPRs: todayStats[0],
           newPOs: todayStats[1],
-          itemsWithMovements: todayStats[2]
+          itemsWithMovements: todayStats[2],
+          todayReceivedProducts: todayStats[3]
         },
         thisMonth: {
           approvedPRValue: Number(monthStats[0] || 0),
@@ -632,19 +699,38 @@ router.get('/financial-summary',
   auth,
   asyncHandler(async (req, res) => {
     const now = new Date();
+    const agingBucketCase = DIALECT === 'postgres'
+      ? `
+          CASE
+            WHEN due_date < CURRENT_DATE THEN 'Overdue'
+            WHEN due_date <= (CURRENT_DATE + INTERVAL '30 day') THEN '0-30 Days'
+            WHEN due_date <= (CURRENT_DATE + INTERVAL '60 day') THEN '31-60 Days'
+            ELSE '60+ Days'
+          END
+        `
+      : isSqlite
+        ? `
+            CASE
+              WHEN due_date < date('now') THEN 'Overdue'
+              WHEN due_date <= date('now', '+30 days') THEN '0-30 Days'
+              WHEN due_date <= date('now', '+60 days') THEN '31-60 Days'
+              ELSE '60+ Days'
+            END
+          `
+        : `
+            CASE
+              WHEN due_date < CURDATE() THEN 'Overdue'
+              WHEN due_date <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) THEN '0-30 Days'
+              WHEN due_date <= DATE_ADD(CURDATE(), INTERVAL 60 DAY) THEN '31-60 Days'
+              ELSE '60+ Days'
+            END
+          `;
     
     // 1. Aging Accounts Payable (Pending Payments by Due Date age)
     const agingPayables = await Payment.findAll({
       attributes: [
         [
-          literal(`
-            CASE 
-              WHEN dueDate < date('now') THEN 'Overdue'
-              WHEN dueDate <= date('now', '+30 days') THEN '0-30 Days'
-              WHEN dueDate <= date('now', '+60 days') THEN '31-60 Days'
-              ELSE '60+ Days'
-            END
-          `),
+          literal(agingBucketCase),
           'category'
         ],
         [fn('SUM', col('amount')), 'total'],
@@ -653,7 +739,7 @@ router.get('/financial-summary',
       where: {
         paymentStatus: 'pending'
       },
-      group: ['period'],
+      group: [literal(agingBucketCase)],
       raw: true
     });
 
@@ -702,6 +788,54 @@ router.get('/financial-summary',
         cashOutflow,
         projectedOutflow
       }
+    });
+  })
+);
+
+router.get('/recent-assets',
+  auth,
+  asyncHandler(async (req, res) => {
+    const assets = await Asset.findAll({
+      limit: 10,
+      order: [['created_at', 'DESC']]
+    });
+
+    res.json({
+      success: true,
+      data: assets
+    });
+  })
+);
+
+router.get('/monthly-received-products',
+  auth,
+  asyncHandler(async (req, res) => {
+    const Products = require('../models/Product');
+    const year = String(req.query.year || new Date().getFullYear());
+    const yearStart = `${year}-01-01`;
+    const nextYearStart = `${Number(year) + 1}-01-01`;
+    const monthExpr = monthExpression('Products.created_at');
+
+    // Get products grouped by month and status for month-wise status charting.
+    const results = await Products.findAll({
+      attributes: [
+        [monthExpr, 'month'],
+        'status',
+        [fn('COUNT', col('id')), 'count'],
+        [fn('SUM', col('received_qty')), 'totalQuantity']
+      ],
+      where: {
+        created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+        status: { [Op.in]: ['DELIVERED', 'PENDING', 'REJECTED'] }
+      },
+      group: [monthExpr, 'status'],
+      order: [[monthExpr, 'ASC'], ['status', 'ASC']],
+      raw: true
+    });
+
+    res.json({
+      success: true,
+      data: results
     });
   })
 );

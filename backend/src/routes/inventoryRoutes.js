@@ -1,5 +1,5 @@
 const express = require('express');
-const { fn, col, literal, Op, where: whereFn } = require('sequelize');
+const { fn, col, literal, Op, where: whereFn, QueryTypes } = require('sequelize');
 const { Category, Unit, Item, StockMovement } = require('../models/Inventory');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { auth, requireMinRole } = require('../middleware/auth');
@@ -28,6 +28,10 @@ const monthExpression = (qualifiedColumn) => {
   }
   return fn('DATE_FORMAT', col(column), '%Y-%m');
 };
+const poAmountLiteral = literal('COALESCE(net_amount, total_amount, 0)');
+const poItemsAmountSubquery = isSqlite
+  ? literal('(SELECT COALESCE(SUM(poi.total_price), 0) FROM purchase_order_items poi WHERE poi.po_id = "PurchaseOrder"."id")')
+  : literal('(SELECT COALESCE(SUM(poi.total_price), 0) FROM purchase_order_items poi WHERE poi.po_id = `PurchaseOrder`.`id`)');
 
 const router = express.Router();
 
@@ -1262,7 +1266,7 @@ router.get(
         [fn('COUNT', col('id')), 'count']
       ],
       where: {
-        status: 'APPROVED',
+        status: 'ORDERED',
         created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
       },
       group: [monthExpr],
@@ -1285,6 +1289,8 @@ router.get(
   auth,
   asyncHandler(async (req, res) => {
     const currentYear = new Date().getFullYear();
+    const yearStart = `${currentYear}-01-01`;
+    const nextYearStart = `${currentYear + 1}-01-01`;
 
     const data = await PurchaseOrderItem.findAll({
       attributes: [
@@ -1300,10 +1306,8 @@ router.get(
           as: 'purchaseOrder',
           attributes: [],
           where: {
-            status: 'APPROVED',
-            [Op.and]: literal(
-              `strftime('%Y', purchaseOrder.created_at) = '${currentYear}'`
-            ),
+            status: 'ORDERED',
+            created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
           },
         },
       ],
@@ -1324,6 +1328,8 @@ router.get(
   auth,
   asyncHandler(async (req, res) => {
     const currentYear = new Date().getFullYear();
+    const yearStart = `${currentYear}-01-01`;
+    const nextYearStart = `${currentYear + 1}-01-01`;
 
     const data = await PurchaseRequest.findAll({
       attributes: [
@@ -1333,9 +1339,9 @@ router.get(
           'totalQuotedPrice'
         ],
       ],
-      where: literal(
-        `strftime('%Y', created_at) = '${currentYear}'`
-      ),
+      where: {
+        created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+      },
       group: ['department'],
       order: [[fn('SUM', col('quote_price')), 'DESC']],
       raw: true,
@@ -1353,6 +1359,8 @@ router.get(
   auth,
   asyncHandler(async (req, res) => {
     const currentYear = new Date().getFullYear();
+    const yearStart = `${currentYear}-01-01`;
+    const nextYearStart = `${currentYear + 1}-01-01`;
 
     const data = await Asset.findAll({
       attributes: [
@@ -1362,9 +1370,9 @@ router.get(
           'totalPurchaseCost'
         ],
       ],
-      where: literal(
-        `strftime('%Y', created_at) = '${currentYear}'`
-      ),
+      where: {
+        created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+      },
       group: ['assets_type'],
       order: [[fn('SUM', col('purchase_cost')), 'DESC']],
       raw: true,
@@ -1381,18 +1389,25 @@ router.get(
   '/assets/monthly',
   auth,
   asyncHandler(async (req, res) => {
-    const year = req.query.year || new Date().getFullYear();
+    const year = String(req.query.year || new Date().getFullYear());
+    const yearStart = `${year}-01-01`;
+    const nextYearStart = `${Number(year) + 1}-01-01`;
+    const purchaseMonthExpr = DIALECT === 'postgres'
+      ? fn('to_char', col('purchase_date'), 'MM')
+      : isSqlite
+        ? fn('strftime', '%m', col('purchase_date'))
+        : fn('DATE_FORMAT', col('purchase_date'), '%m');
 
     const data = await Asset.findAll({
       attributes: [
-        [fn('strftime', '%m', col('purchase_date')), 'month'],
+        [purchaseMonthExpr, 'month'],
         [fn('SUM', col('purchase_cost')), 'totalCost'],
       ],
-      where: literal(
-        `strftime('%Y', purchase_date) = '${year}'`
-      ),
-      group: ['month'],
-      order: [['month', 'ASC']],
+      where: {
+        purchase_date: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+      },
+      group: [purchaseMonthExpr],
+      order: [[purchaseMonthExpr, 'ASC']],
       raw: true,
     });
 
@@ -1462,17 +1477,25 @@ router.get(
     const yearStart = `${year}-01-01`;
     const nextYearStart = `${Number(year) + 1}-01-01`;
     const monthExpr = isSqlite
-      ? fn('strftime', '%m', col('order_date'))
-      : fn('DATE_FORMAT', col('order_date'), '%m');
+      ? fn('strftime', '%m', fn('COALESCE', col('order_date'), col('created_at')))
+      : fn('DATE_FORMAT', fn('COALESCE', col('order_date'), col('created_at')), '%m');
 
     const data = await PurchaseOrder.findAll({
       attributes: [
         [monthExpr, 'month'],
-        [fn('SUM', col('net_amount')), 'totalNetAmount'],
+        [fn('COUNT', col('id')), 'count'],
+        [fn('SUM', poItemsAmountSubquery), 'totalValue'],
       ],
       where: {
-        status: 'APPROVED',
-        order_date: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+        [Op.and]: [
+          whereFn(fn('LOWER', col('status')), {
+            [Op.in]: ['ordered', 'partially_received', 'received', 'closed'],
+          }),
+          whereFn(fn('COALESCE', col('order_date'), col('created_at')), {
+            [Op.gte]: yearStart,
+            [Op.lt]: nextYearStart,
+          }),
+        ],
       },
       group: [monthExpr],
       order: [[monthExpr, 'ASC']],
@@ -1651,6 +1674,182 @@ router.get(
   })
 );
 
-module.exports = router;
+router.get(
+  '/pr-analytics',
+  auth,
+  asyncHandler(async (req, res) => {
+    const year = String(req.query.year || new Date().getFullYear());
+    const yearStart = `${year}-01-01`;
+    const nextYearStart = `${Number(year) + 1}-01-01`;
+    const monthExprSql = DIALECT === 'postgres'
+      ? "to_char(pr.created_at, 'MM')"
+      : isSqlite
+        ? "strftime('%m', pr.created_at)"
+        : "DATE_FORMAT(pr.created_at, '%m')";
+
+    const [approvedMonthlyUserwise, statusWise, departmentWise, quoteStatusWise] = await Promise.all([
+      db.query(
+        `
+          SELECT
+            ${monthExprSql} AS month,
+            pr.requested_by AS requestedBy,
+            CONCAT(COALESCE(nu.first_name, ''), ' ', COALESCE(nu.last_name, '')) AS userName,
+            COUNT(DISTINCT pr.id) AS approvedCount,
+            COALESCE(SUM(pri.total_price), 0) AS approvedAmount
+          FROM purchase_requests pr
+          LEFT JOIN purchase_request_items pri ON pri.pr_id = pr.id
+          LEFT JOIN new_users nu ON nu.id = pr.requested_by
+          WHERE
+            pr.status IN ('APPROVED', 'QUOTE_APPROVED')
+            AND pr.created_at >= :yearStart
+            AND pr.created_at < :nextYearStart
+          GROUP BY ${monthExprSql}, pr.requested_by, nu.first_name, nu.last_name
+          ORDER BY month ASC, requestedBy ASC
+        `,
+        {
+          replacements: { yearStart, nextYearStart },
+          type: QueryTypes.SELECT,
+        }
+      ),
+      db.query(
+        `
+          SELECT
+            CASE WHEN pr.status = 'QUOTE_APPROVED' THEN 'APPROVED' ELSE pr.status END AS status,
+            COUNT(*) AS count
+          FROM purchase_requests pr
+          WHERE
+            pr.status IN ('SUBMITTED','APPROVED', 'REJECTED', 'CONVERTED', 'QUOTE_PENDING', 'QUOTE_SUBMITTED', 'QUOTE_APPROVED')
+            AND pr.created_at >= :yearStart
+            AND pr.created_at < :nextYearStart
+          GROUP BY CASE WHEN pr.status = 'QUOTE_APPROVED' THEN 'APPROVED' ELSE pr.status END
+          ORDER BY status ASC
+        `,
+        {
+          replacements: { yearStart, nextYearStart },
+          type: QueryTypes.SELECT,
+        }
+      ),
+      db.query(
+        `
+          SELECT
+            pr.department AS department,
+            COUNT(*) AS count
+          FROM purchase_requests pr
+          WHERE
+            pr.created_at >= :yearStart
+            AND pr.created_at < :nextYearStart
+          GROUP BY pr.department
+          ORDER BY count DESC
+        `,
+        {
+          replacements: { yearStart, nextYearStart },
+          type: QueryTypes.SELECT,
+        }
+      ),
+      db.query(
+        `
+          SELECT
+            pr.status AS status,
+            COUNT(*) AS count,
+            COALESCE(SUM(pr.quote_price), 0) AS totalQuotePrice
+          FROM purchase_requests pr
+          WHERE
+            pr.status IN ('QUOTE_APPROVED', 'QUOTE_PENDING', 'QUOTE_SUBMITTED')
+            AND pr.created_at >= :yearStart
+            AND pr.created_at < :nextYearStart
+          GROUP BY pr.status
+          ORDER BY pr.status ASC
+        `,
+        {
+          replacements: { yearStart, nextYearStart },
+          type: QueryTypes.SELECT,
+        }
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        approvedMonthlyUserwise,
+        statusWise,
+        departmentWise,
+        quoteStatusWise,
+      },
+    });
+  })
+);
+
+// ============= PO ANALYTICS =============
+
+router.get(
+  '/po-analytics',
+  auth,
+  asyncHandler(async (req, res) => {
+    const year = String(req.query.year || new Date().getFullYear());
+    const yearStart = `${year}-01-01`;
+    const nextYearStart = `${Number(year) + 1}-01-01`;
+
+    const monthExprSql = DIALECT === 'postgres'
+      ? "to_char(po.created_at, 'MM')"
+      : isSqlite
+        ? "strftime('%m', po.created_at)"
+        : "DATE_FORMAT(po.created_at, '%m')";
+
+    const [approvedMonthlyUserwise, supplierWise] = await Promise.all([
+      // Monthly user-wise approved POs with amount from purchase_order_items
+      db.query(
+        `
+          SELECT
+            ${monthExprSql} AS month,
+            po.created_by AS createdBy,
+            CONCAT(COALESCE(nu.first_name, ''), ' ', COALESCE(nu.last_name, '')) AS userName,
+            COUNT(DISTINCT po.id) AS approvedCount,
+            COALESCE(SUM(poi.total_price), 0) AS approvedAmount
+          FROM purchase_orders po
+          LEFT JOIN purchase_order_items poi ON poi.po_id = po.id
+          LEFT JOIN new_users nu ON nu.id = po.created_by
+          WHERE
+            po.status IN ('APPROVED', 'RECEIVED', 'CLOSED', 'ORDERED', 'PARTIALLY_RECEIVED')
+            AND po.created_at >= :yearStart
+            AND po.created_at < :nextYearStart
+          GROUP BY ${monthExprSql}, po.created_by, nu.first_name, nu.last_name
+          ORDER BY month ASC, createdBy ASC
+        `,
+        { replacements: { yearStart, nextYearStart }, type: QueryTypes.SELECT }
+      ),
+
+      // Supplier-wise PO breakdown: delivered vs pending with amounts
+      db.query(
+        `
+          SELECT
+            s.id AS supplierId,
+            s.name AS supplierName,
+            COUNT(DISTINCT po.id) AS totalPOs,
+            SUM(CASE WHEN po.status IN ('RECEIVED', 'CLOSED') THEN 1 ELSE 0 END) AS deliveredCount,
+            SUM(CASE WHEN po.status NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED') THEN 1 ELSE 0 END) AS pendingCount,
+            COALESCE(SUM(poi.total_price), 0) AS totalAmount,
+            COALESCE(SUM(CASE WHEN po.status IN ('RECEIVED', 'CLOSED') THEN poi.total_price ELSE 0 END), 0) AS deliveredAmount,
+            COALESCE(SUM(CASE WHEN po.status NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED') THEN poi.total_price ELSE 0 END), 0) AS pendingAmount
+          FROM suppliers s
+          INNER JOIN purchase_orders po ON po.order_to_id = s.id
+            AND po.created_at >= :yearStart
+            AND po.created_at < :nextYearStart
+          LEFT JOIN purchase_order_items poi ON poi.po_id = po.id
+          GROUP BY s.id, s.name
+          ORDER BY totalPOs DESC
+        `,
+        { replacements: { yearStart, nextYearStart }, type: QueryTypes.SELECT }
+      ),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        approvedMonthlyUserwise,
+        supplierWise,
+      },
+    });
+  })
+);
 
 module.exports = router;

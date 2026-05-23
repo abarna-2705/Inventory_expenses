@@ -4,7 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { Op } = require('sequelize');
-const { TravelRequest, NewUser, Notification } = require('../models');
+const { TravelRequest, AccommodationRequest, MakeMyTripAccountDetail, NewUser, Notification } = require('../models');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { auth } = require('../middleware/auth');
 const { notifyFinanceStaff, notifyNextStep } = require('../utils/requestNotificationService');
@@ -65,6 +65,34 @@ const mapUploadedTicketsToLineItems = (lineItems, files) => {
     }
 
     return mappedLineItems;
+};
+
+const getMakeMyTripAvailableBalance = async (excludeRequest = null) => {
+    const totalRecharge = Number(await MakeMyTripAccountDetail.sum('totalAmount') || 0);
+
+    const travelWhere = {
+        status: STATUS.APPROVED,
+        isDeleted: { [Op.not]: true },
+    };
+    if (excludeRequest?.type === 'TravelRequest' && excludeRequest?.id) {
+        travelWhere.id = { [Op.ne]: excludeRequest.id };
+    }
+
+    const accommodationWhere = {
+        status: { [Op.in]: [STATUS.APPROVED, STATUS.CONFIRMED] },
+        isDeleted: { [Op.not]: true },
+    };
+    if (excludeRequest?.type === 'AccommodationRequest' && excludeRequest?.id) {
+        accommodationWhere.id = { [Op.ne]: excludeRequest.id };
+    }
+
+    const [travelSpentRaw, accommodationSpentRaw] = await Promise.all([
+        TravelRequest.sum('totalAmount', { where: travelWhere }),
+        AccommodationRequest.sum('totalAmount', { where: accommodationWhere }),
+    ]);
+
+    const spent = Number(travelSpentRaw || 0) + Number(accommodationSpentRaw || 0);
+    return totalRecharge - spent;
 };
 
 // -- Helper: Generate unique TR number (TR-001, TR-002, etc.) that keeps increasing --
@@ -909,16 +937,51 @@ router.post(
             // Recalculate Total Amount based on potentially updated line items
             const newTotalAmount = lineItems.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
 
-            const financeApproval = request.financeApproval || {
-                approvedBy: req.user.id,
-                approverName: `${req.user.firstName} ${req.user.lastName}`,
-                date: new Date(),
-                reason: 'Ticket(s) and final amounts being updated'
+            const financeApproval = {
+                ...(request.financeApproval || {}),
+                approvedBy: request.financeApproval?.approvedBy || req.user.id,
+                approverName: request.financeApproval?.approverName || `${req.user.firstName} ${req.user.lastName}`,
+                date: request.financeApproval?.date || new Date(),
+                ticketBookedAt: new Date(),
+                reason: request.financeApproval?.reason || 'Ticket(s) and final amounts being updated'
             };
 
             // Only mark as fully APPROVED if all line items have tickets (or if it's a legacy one-ticket upload)
             const allHaveTickets = Array.isArray(lineItems) && lineItems.every(item => !!item.ticketDetailsPath);
             const newStatus = allHaveTickets ? STATUS.APPROVED : request.status;
+
+            if (allHaveTickets) {
+                const availableBalance = await getMakeMyTripAvailableBalance({ type: 'TravelRequest', id: request.id });
+                const shortfall = Math.max(0, newTotalAmount - availableBalance);
+
+                if (shortfall > 0) {
+                    const message = `Your MakeMyTrip account balance is insufficient for this booking. Required: Rs.${Math.ceil(newTotalAmount).toLocaleString('en-IN')}, Available: Rs.${Math.max(0, availableBalance).toLocaleString('en-IN')}, Shortfall: Rs.${Math.ceil(shortfall).toLocaleString('en-IN')}. Please recharge MakeMyTrip and add the recharge entry in MakeMyTrip Details.`;
+
+                    await Notification.create({
+                        recipientId: req.user.id,
+                        actorId: req.user.id,
+                        type: 'MakeMyTrip Wallet',
+                        title: 'Recharge Required Before Ticket Booking',
+                        message,
+                        entityType: 'TravelRequest',
+                        entityId: request.id,
+                        isRead: false,
+                    });
+
+                    return res.status(400).json({
+                        success: false,
+                        message,
+                        code: 'MMT_INSUFFICIENT_BALANCE',
+                        data: {
+                            requiredAmount: Number(newTotalAmount || 0),
+                            availableBalance: Number(availableBalance || 0),
+                            shortfall: Number(shortfall || 0),
+                            requestId: request.id,
+                            requestCode: request.TRnumber,
+                        },
+                    });
+                }
+            }
 
             await request.update({
                 status: newStatus,
@@ -967,6 +1030,58 @@ router.post(
             return res.status(200).json({ success: true, message: 'Ticket uploaded successfully', data: request });
         } catch (error) {
             return res.status(500).json({ success: false, message: 'Error sending ticket', error: error.message });
+        }
+    })
+);
+
+// -- DELETE: Soft-delete travel request --
+router.delete(
+    '/:id',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { id } = req.params;
+
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({ success: false, message: 'Not authenticated' });
+        }
+
+        try {
+            const request = await TravelRequest.findOne({
+                where: { id, isDeleted: false },
+            });
+
+            if (!request) {
+                return res.status(404).json({ success: false, message: 'Travel request not found' });
+            }
+
+            const role = String(req.user.role || '').toUpperCase();
+            const department = String(req.user.department || '').toLowerCase();
+            const isAccountsTeam = department === 'accounts' || department === 'finance';
+            const canDeleteByRole = role === 'CEO' || role === 'ADMIN' || (isAccountsTeam && (role === 'MANAGER' || role === 'STAFF'));
+            const isOwner = Number(request.userId) === Number(req.user.id);
+
+            if (!canDeleteByRole && !isOwner) {
+                return res.status(403).json({ success: false, message: 'You do not have permission to delete this request' });
+            }
+
+            await request.update({
+                isDeleted: true,
+                deletedBy: req.user.id,
+                deletedAt: new Date(),
+                deletedReason: req.body?.reason || null,
+            });
+
+            return res.status(200).json({
+                success: true,
+                message: 'Travel request deleted successfully',
+            });
+        } catch (error) {
+            console.error('? Error deleting travel request:', error);
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to delete travel request',
+                error: error.message,
+            });
         }
     })
 );

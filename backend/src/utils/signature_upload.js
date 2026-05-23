@@ -3,10 +3,10 @@ const path = require('path');
 const fs = require('fs');
 
 // Ensure upload folders exist
-const signatureDir = path.join(__dirname, '../uploads/signatures');
-const attachmentDir = path.join(__dirname, '../uploads/attachments');
-const itemsImageDir = path.join(__dirname, '../uploads/items_images');
-const productDir = path.join(__dirname, '../uploads/products');
+const signatureDir = path.join(__dirname, '../../uploads/signatures');
+const attachmentDir = path.join(__dirname, '../../uploads/attachments');
+const itemsImageDir = path.join(__dirname, '../../uploads/itemImages');
+const productDir = path.join(__dirname, '../../uploads/products');
 
 if (!fs.existsSync(signatureDir)) fs.mkdirSync(signatureDir, { recursive: true });
 if (!fs.existsSync(attachmentDir)) fs.mkdirSync(attachmentDir, { recursive: true });
