@@ -10,8 +10,42 @@ const ChatReadStatus = require('../models/ChatReadStatus');
 const { notifyChatUsers } = require('../services/chatNotificationService');
 const { notifyTaggedUsers } = require('../services/chatNotificationService');
 const { PurchaseRequest } = require('../models/Procurement');
+const logger = require('../utils/logger');
 
 const router = express.Router();
+
+router.get('/users/search', auth, async (req, res) => {
+    try {
+        const { query } = req.query;
+
+        const whereCondition = {
+            isActive: true,
+            id: { [Op.ne]: req.user.id }
+        };
+
+        if (query && query.trim().length > 0) {
+            whereCondition[Op.or] = [
+                { firstName: { [Op.like]: `%${query}%` } },
+                { lastName: { [Op.like]: `%${query}%` } },
+                { username: { [Op.like]: `%${query}%` } }
+            ];
+        }
+
+        const users = await NewUser.findAll({
+            where: whereCondition,
+            attributes: ['id', 'firstName', 'lastName', 'username'],
+            limit: 10
+        });
+
+        res.json(users);
+    } catch (error) {
+        console.error('User search error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to search users'
+        });
+    }
+});
 
 router.get('/unread-counts', auth, asyncHandler(async (req, res) => {
     try {
@@ -109,55 +143,31 @@ router.post('/:prId', auth, asyncHandler(async (req, res) => {
     const pr = await PurchaseRequest.findByPk(prId);
     if (!pr) return res.json(newMessage);
 
-    // 🔥 Mention Notification
-    notifyTaggedUsers({
-        message,
-        senderId: req.user.id,
-        pr
-    });
+    // Trigger external chat notifications; keep message send path non-blocking.
+    Promise.allSettled([
+        notifyTaggedUsers({
+            message,
+            senderId: req.user.id,
+            pr
+        }),
+        notifyChatUsers({
+            prId,
+            senderId: req.user.id,
+            message,
+        })
+    ]).then(([mentionResult, chatResult]) => {
+        if (mentionResult.status === 'rejected') {
+            logger.warn('Mention notification failed', { prId, error: mentionResult.reason?.message || String(mentionResult.reason) });
+        }
 
-    // 🔥 Normal Chat Notification
-    notifyChatUsers({
-        prId,
-        senderId: req.user.id,
-        message,
+        if (chatResult.status === 'rejected') {
+            logger.warn('Workflow chat notification failed', { prId, error: chatResult.reason?.message || String(chatResult.reason) });
+        }
+    }).catch(err => {
+        logger.error('Error in background chat notifications processing', { prId, error: err.message });
     });
 
     res.json(newMessage);
 }));
-
-router.get('/users/search', auth, async (req, res) => {
-    try {
-        const { query } = req.query;
-
-        const whereCondition = {
-            isActive: true,
-            id: { [Op.ne]: req.user.id }
-        };
-
-        // 🔥 Only add search filter if query exists
-        if (query && query.trim().length > 0) {
-            whereCondition[Op.or] = [
-                { firstName: { [Op.like]: `%${query}%` } },
-                { lastName: { [Op.like]: `%${query}%` } },
-                { username: { [Op.like]: `%${query}%` } }
-            ];
-        }
-
-        const users = await NewUser.findAll({
-            where: whereCondition,
-            attributes: ['id', 'firstName', 'lastName', 'username'],
-            limit: 10
-        });
-
-        res.json(users);
-    } catch (error) {
-        console.error('User search error:', error);
-        res.status(500).json({
-            success: false,
-            message: 'Failed to search users'
-        });
-    }
-});
 
 module.exports = router;

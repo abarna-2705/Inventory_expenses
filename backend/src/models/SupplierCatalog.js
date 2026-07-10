@@ -83,6 +83,12 @@ const SupplierCatalog = sequelize.define('SupplierCatalog', {
     defaultValue: true,
     field: 'is_available',
   },
+  isRefilled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'is_refilled',
+  },
 }, {
   tableName: 'supplier_catalog',
   timestamps: true,

@@ -66,6 +66,157 @@ const notifyStakeholders = async (expense, actionTitle, actionMessage, creator) 
         console.error('Error in notifyStakeholders:', err);
     }
 };
+
+const parseAmount = (value) => {
+    const numeric = Number(value || 0);
+    return Number.isFinite(numeric) ? numeric : 0;
+};
+
+const normalizeDateKey = (dateVal) => {
+    if (!dateVal) return 'N/A';
+    const str = String(dateVal).trim();
+    const ddmmyyyy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (ddmmyyyy) {
+        const [, dd, mm, yyyy] = ddmmyyyy;
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+    }
+
+    if (str.includes('T')) return str.split('T')[0];
+    return str;
+};
+
+const mapExpenseSummaryCategory = (rawCategory = '', rawType = '', rawDescription = '') => {
+    const cat = String(rawCategory || '').toLowerCase();
+    const type = String(rawType || '').toLowerCase();
+    const desc = String(rawDescription || '').toLowerCase();
+
+    if (cat.includes('lodging') || cat.includes('hotel') || cat.includes('accommodation') || type.includes('hotel') || type.includes('lodging')) {
+        return 'Accommodation';
+    }
+
+    if (
+        cat.includes('meal') || cat.includes('food') || cat.includes('restaurant') ||
+        cat.includes('lunch') || cat.includes('dinner') || cat.includes('breakfast') ||
+        cat.includes('water') || cat.includes('snacks') || cat.includes('beverage') ||
+        type.includes('meal') || type.includes('food') || type.includes('lunch') ||
+        type.includes('dinner') || type.includes('breakfast') || type.includes('water')
+    ) {
+        return 'Food';
+    }
+
+    if (
+        cat.includes('air') || cat.includes('flight') || cat.includes('train') ||
+        (cat.includes('travel') && !cat.includes('local')) ||
+        type.includes('air') || type.includes('flight') || type.includes('train') ||
+        desc.includes('flight') || desc.includes('ticket')
+    ) {
+        if (
+            cat.includes('local') || cat.includes('cab') || cat.includes('auto') || cat.includes('metro') || cat.includes('taxi') ||
+            type.includes('cab') || type.includes('auto') || type.includes('metro') || type.includes('taxi')
+        ) {
+            return 'Miscellaneous';
+        }
+        return 'Travel';
+    }
+
+    return 'Miscellaneous';
+};
+
+const buildDailyBreakdownFromExtractedRows = (rows = []) => {
+    const grouped = new Map();
+
+    rows.forEach((row) => {
+        const dateKey = normalizeDateKey(row?.date || row?.startDate || row?.created_at || row?.createdAt);
+        if (!grouped.has(dateKey)) {
+            grouped.set(dateKey, {
+                date: dateKey,
+                accommodation: 0,
+                food: 0,
+                travel: 0,
+                misc: 0,
+            });
+        }
+
+        const entry = grouped.get(dateKey);
+        const category = mapExpenseSummaryCategory(
+            row?.category || row?.extractedData?.Category,
+            row?.extractedData?.type,
+            row?.merchant || row?.extractedData?.Description || row?.extractedData?.description
+        );
+        const amount = parseAmount(row?.totalAmount || row?.amount);
+
+        if (category === 'Accommodation') entry.accommodation += amount;
+        else if (category === 'Food') entry.food += amount;
+        else if (category === 'Travel') entry.travel += amount;
+        else entry.misc += amount;
+    });
+
+    return Array.from(grouped.values())
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+        .map((entry) => ({
+            Date: entry.date,
+            Accommodation: Number(entry.accommodation.toFixed(2)),
+            Food: Number(entry.food.toFixed(2)),
+            Travel: Number(entry.travel.toFixed(2)),
+            Miscellaneous: Number(entry.misc.toFixed(2)),
+            'Daily Total': Number((entry.accommodation + entry.food + entry.travel + entry.misc).toFixed(2)),
+        }));
+};
+
+const buildDailyBreakdownFromDailyExpenses = (dailyExpenses = []) => {
+    const rows = [];
+
+    const extractAmount = (value) => {
+        if (Array.isArray(value)) {
+            return value.reduce((sum, item) => sum + parseAmount(item?.amount ?? item), 0);
+        }
+        if (value && typeof value === 'object') {
+            return parseAmount(value.amount ?? value.totalAmount ?? 0);
+        }
+        return parseAmount(value);
+    };
+
+    (dailyExpenses || []).forEach((day) => {
+        const dateKey = normalizeDateKey(day?.date);
+        const expensesMap = day?.expenses && typeof day.expenses === 'object' ? day.expenses : {};
+        Object.entries(expensesMap).forEach(([key, val]) => {
+            rows.push({
+                date: dateKey,
+                category: key,
+                totalAmount: extractAmount(val),
+                extractedData: { Category: key, type: key, Description: key }
+            });
+        });
+    });
+    return buildDailyBreakdownFromExtractedRows(rows);
+};
+
+const buildExpenseSummaryMetadata = ({
+    title,
+    city,
+    startDate,
+    endDate,
+    totalClaim,
+    advancePaid,
+    importedSettlement,
+    netAmount,
+    status,
+}) => ([{
+    Title: title || '-',
+    City: city || '-',
+    'Start Date': normalizeDateKey(startDate),
+    'End Date': normalizeDateKey(endDate),
+    'Total Claim': Number(parseAmount(totalClaim).toFixed(2)),
+    'Advance Paid': Number(parseAmount(advancePaid).toFixed(2)),
+    'Pre-paid Requests': Number(parseAmount(importedSettlement).toFixed(2)),
+    'Net Amount': Number(parseAmount(netAmount).toFixed(2)),
+    Status: status || '-',
+}]);
 router.post(
     "/batch-save-extracted",
     auth,
@@ -211,6 +362,60 @@ router.post(
                 );
             } catch (err) {
                 console.error('Error in submission broadcast:', err);
+            }
+        }
+
+        // Direct notifications to creator and creator's manager with Daily Breakdown style metadata
+        if (savedRecords.length > 0) {
+            try {
+                const owner = await NewUser.findByPk(req.user.id);
+                const manager = owner?.managerId ? await NewUser.findByPk(owner.managerId) : null;
+
+                const dailyBreakdown = buildDailyBreakdownFromExtractedRows(savedRecords);
+                const summaryMetadata = buildExpenseSummaryMetadata({
+                    title: tripPurpose || 'Expense Batch',
+                    city: cityLocation || '',
+                    startDate,
+                    endDate,
+                    totalClaim,
+                    advancePaid,
+                    importedSettlement,
+                    netAmount,
+                    status: normalizedStatus,
+                });
+
+                if (owner?.id) {
+                    await Notification.create({
+                        recipientId: owner.id,
+                        type: 'expense_created',
+                        title: 'Expense Created Successfully',
+                        message: `Your expense "${tripPurpose || 'Expense Batch'}" has been created${normalizedStatus === 'draft' ? ' as draft' : ' and submitted'} successfully.`,
+                        expenseId: savedRecords[0].id,
+                        metadata: {
+                            expenseSummary: summaryMetadata,
+                            dailyBreakdown,
+                            batchId
+                        }
+                    });
+                }
+
+                if (manager?.id) {
+                    await Notification.create({
+                        recipientId: manager.id,
+                        type: 'expense_created_for_review',
+                        title: 'New Expense Created',
+                        message: `${owner.firstName} ${owner.lastName} created expense "${tripPurpose || 'Expense Batch'}"${normalizedStatus !== 'draft' ? ' and submitted it for review' : ''}.`,
+                        expenseId: savedRecords[0].id,
+                        metadata: {
+                            employeeName: `${owner.firstName} ${owner.lastName}`,
+                            expenseSummary: summaryMetadata,
+                            dailyBreakdown,
+                            batchId
+                        }
+                    });
+                }
+            } catch (notifyErr) {
+                console.error('Error in direct expense creation notifications:', notifyErr);
             }
         }
 
@@ -941,6 +1146,31 @@ router.post(
         try {
             const user = await NewUser.findByPk(req.user.id);
             const manager = await NewUser.findByPk(user.managerId);
+            const dailyBreakdown = buildDailyBreakdownFromDailyExpenses(dailyExpenses);
+            const summaryMetadata = buildExpenseSummaryMetadata({
+                title,
+                city,
+                startDate,
+                endDate,
+                totalClaim: totalAmount,
+                advancePaid,
+                importedSettlement: 0,
+                netAmount: balance,
+                status: finalStatus,
+            });
+
+            // Notify creator
+            await Notification.create({
+                recipientId: user.id,
+                type: 'expense_created',
+                title: 'Expense Created Successfully',
+                message: `Your expense "${title || 'Expense Report'}" has been created${finalStatus === 'draft' ? ' as draft' : ' and submitted'} successfully.`,
+                expenseId: expense.id,
+                metadata: {
+                    expenseSummary: summaryMetadata,
+                    dailyBreakdown,
+                }
+            });
 
             if (manager) {
                 // In-App
@@ -952,8 +1182,8 @@ router.post(
                     expenseId: expense.id,
                     metadata: {
                         employeeName: `${user.firstName} ${user.lastName}`,
-                        amount: totalAmount,
-                        status: finalStatus
+                        expenseSummary: summaryMetadata,
+                        dailyBreakdown
                     }
                 });
 
@@ -1121,6 +1351,28 @@ router.post(
             { where: { batchId: expense.batchId } }
         );
 
+        const batchRows = await ExtractedExpense.findAll({
+            where: { batchId: expense.batchId },
+            attributes: [
+                'id', 'tripPurpose', 'cityLocation', 'startDate', 'endDate', 'date', 'category', 'totalAmount',
+                'totalClaim', 'advancePaid', 'importedSettlement', 'netAmount', 'status'
+            ]
+        });
+
+        const representativeRow = batchRows[0] || expense;
+        const dailyBreakdown = buildDailyBreakdownFromExtractedRows(batchRows);
+        const summaryMetadata = buildExpenseSummaryMetadata({
+            title: representativeRow.tripPurpose,
+            city: representativeRow.cityLocation,
+            startDate: representativeRow.startDate,
+            endDate: representativeRow.endDate,
+            totalClaim: representativeRow.totalClaim,
+            advancePaid: representativeRow.advancePaid,
+            importedSettlement: representativeRow.importedSettlement,
+            netAmount: representativeRow.netAmount,
+            status: nextStatus,
+        });
+
         // ── Notifications ──
         try {
             const owner = await NewUser.findByPk(expense.createdBy);
@@ -1176,22 +1428,27 @@ router.post(
             await Notification.create({
                 recipientId: owner.id,
                 type: "expense_status_update",
-                title: nextStatus === 'approved' ? "Expense Fully Approved" : "Expense Status Updated",
+                title: nextStatus === 'approved' ? "Expense Received Fully" : "Expense Status Updated",
                 message: nextStatus === 'approved'
-                    ? `Good news! Your expense "${expense.tripPurpose || 'Expense Batch'}" has been fully approved and payment has been cleared.`
+                    ? `Good news! Your expense "${expense.tripPurpose || 'Expense Batch'}" is received fully and payment has been cleared.`
                     : `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been approved by ${approver.firstName} and is now at the ${nextStatus.replace(/_/g, ' ')} stage.`,
                 expenseId: expense.id,
-                metadata: { status: nextStatus, approver: approver.firstName }
+                metadata: {
+                    status: nextStatus,
+                    approver: approver.firstName,
+                    expenseSummary: summaryMetadata,
+                    dailyBreakdown
+                }
             });
 
             await sendEmail({
                 to: owner.email,
-                subject: nextStatus === 'approved' ? `Expense Approved: ${expense.tripPurpose || 'Expense Batch'}` : `Status Update: ${expense.tripPurpose || 'Expense Batch'}`,
+                subject: nextStatus === 'approved' ? `Expense Received Fully: ${expense.tripPurpose || 'Expense Batch'}` : `Status Update: ${expense.tripPurpose || 'Expense Batch'}`,
                 html: `
                     <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-                        <h2 style="color: ${nextStatus === 'approved' ? '#10b981' : '#3b82f6'};">${nextStatus === 'approved' ? 'Expense Approved!' : 'Status Updated'}</h2>
+                        <h2 style="color: ${nextStatus === 'approved' ? '#10b981' : '#3b82f6'};">${nextStatus === 'approved' ? 'Expense Received Fully' : 'Status Updated'}</h2>
                         <p>Hello ${owner.firstName},</p>
-                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been ${nextStatus === 'approved' ? 'fully approved' : 'moved to the next stage'}.</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been ${nextStatus === 'approved' ? 'received fully and payment is cleared' : 'moved to the next stage'}.</p>
                         
                         <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
                             <p><strong>Current Status:</strong> ${nextStatus.replace(/_/g, ' ').toUpperCase()}</p>

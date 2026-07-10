@@ -1,6 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
+const { sendEmail } = require('../utils/emailService');
 const Supplier = require('../models/Supplier');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { supplierAuthValidations, checkValidationResult } = require('../middleware/validation');
@@ -25,6 +26,22 @@ const { PurchaseRequestItem } = require('../models/Procurement');
 const { PurchaseRequestApproval } = require('../models/Procurement');
 
 const router = express.Router();
+
+const getFrontendBaseUrl = () => {
+    return (
+        process.env.FRONTEND_URL
+        || process.env.CLIENT_URL
+        || process.env.APP_URL
+        || 'http://localhost:3000'
+    );
+};
+
+const getResetSecret = () => {
+    if (!process.env.JWT_SECRET) {
+        throw new Error('Missing JWT secret configuration');
+    }
+    return process.env.JWT_SECRET;
+};
 
 // Configure multer for invoice uploads
 const invoiceUploadsDir = path.join(__dirname, '../../uploads/invoices');
@@ -268,6 +285,116 @@ router.post(
             }
         });
 
+    })
+);
+
+router.post(
+    '/forgot-password',
+    asyncHandler(async (req, res) => {
+        const email = String(req.body?.email || '').trim().toLowerCase();
+
+        if (!email) {
+            return res.status(400).json({
+                success: false,
+                message: 'Email is required'
+            });
+        }
+
+        const supplier = await Supplier.findOne({ where: { email } });
+
+        if (supplier?.email) {
+            const resetToken = jwt.sign(
+                {
+                    sub: supplier.id,
+                    type: 'SUPPLIER_PASSWORD_RESET',
+                    email: supplier.email,
+                    pv: (supplier.password || '').slice(-16)
+                },
+                getResetSecret(),
+                { expiresIn: process.env.PASSWORD_RESET_EXPIRES_IN || '30m' }
+            );
+
+            const resetUrl = `${getFrontendBaseUrl()}/supplier-reset-password?token=${encodeURIComponent(resetToken)}`;
+
+            await sendEmail({
+                to: supplier.email,
+                subject: 'Reset your supplier account password',
+                html: `
+                  <p>Hello ${supplier.contactPerson || supplier.name || 'Supplier'},</p>
+                  <p>We received a request to reset your supplier account password.</p>
+                  <p><a href="${resetUrl}" target="_blank" rel="noopener noreferrer">Create new password</a></p>
+                  <p>This link will expire in 30 minutes.</p>
+                  <p>If you did not request this, you can safely ignore this email.</p>
+                `,
+            });
+        }
+
+        return res.json({
+            success: true,
+            message: 'If an account exists for this email, a reset link has been sent.'
+        });
+    })
+);
+
+router.post(
+    '/reset-password',
+    asyncHandler(async (req, res) => {
+        const token = String(req.body?.token || '').trim();
+        const newPassword = String(req.body?.newPassword || '').trim();
+
+        if (!token || !newPassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'Token and new password are required'
+            });
+        }
+
+        if (newPassword.length < 6) {
+            return res.status(400).json({
+                success: false,
+                message: 'Password must be at least 6 characters long'
+            });
+        }
+
+        let payload;
+        try {
+            payload = jwt.verify(token, getResetSecret());
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid or expired reset link'
+            });
+        }
+
+        if (payload?.type !== 'SUPPLIER_PASSWORD_RESET' || !payload?.sub) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid reset token'
+            });
+        }
+
+        const supplier = await Supplier.findByPk(payload.sub);
+        if (!supplier) {
+            return res.status(404).json({
+                success: false,
+                message: 'Account not found'
+            });
+        }
+
+        if (payload.email !== supplier.email || payload.pv !== (supplier.password || '').slice(-16)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Reset link is no longer valid'
+            });
+        }
+
+        supplier.password = newPassword;
+        await supplier.save();
+
+        return res.json({
+            success: true,
+            message: 'Password reset successful. Please login with your new password.'
+        });
     })
 );
 
@@ -1480,6 +1607,67 @@ router.post(
     })
 );
 
+// ─── UPDATE SUPPLIER INVOICE ──────────────────────────────────────────────────
+
+router.put(
+    '/invoices/:id',
+    supplierAuth,
+    invoiceUpload.single('file'),
+    asyncHandler(async (req, res) => {
+        const { id } = req.params;
+        const { invoiceNumber, invoiceDate, invoiceDescription } = req.body;
+
+        const invoice = await Invoice.findOne({
+            where: { id: id, supplier_id: req.supplier.id }
+        });
+
+        if (!invoice) {
+            return res.status(404).json({ success: false, message: 'Invoice not found' });
+        }
+
+        if (invoice.status === 'PROCESSED') {
+            return res.status(403).json({ success: false, message: 'Cannot edit a processed invoice' });
+        }
+
+        const updates = {};
+
+        if (invoiceNumber && invoiceNumber !== invoice.invoiceNumber) {
+            // Check uniqueness
+            const existing = await Invoice.findOne({ where: { invoiceNumber } });
+            if (existing && existing.id !== invoice.id) {
+                return res.status(409).json({ success: false, message: 'Invoice number already exists' });
+            }
+            updates.invoiceNumber = invoiceNumber;
+        }
+
+        if (invoiceDate) updates.invoiceDate = invoiceDate;
+        if (invoiceDescription !== undefined) updates.invoiceDescription = invoiceDescription || null;
+
+        if (req.file) {
+            // Delete old file if it exists
+            if (invoice.filePath) {
+                try {
+                    const oldFilePath = path.join(__dirname, '../../', invoice.filePath);
+                    await fs.unlink(oldFilePath).catch(() => {});
+                } catch (e) { /* ignore */ }
+            }
+            const fileExt = path.extname(req.file.originalname).substring(1);
+            updates.fileName = req.file.filename;
+            updates.fileType = fileExt;
+            updates.fileSize = req.file.size;
+            updates.filePath = `uploads/invoices/${req.file.filename}`;
+        }
+
+        await invoice.update(updates);
+
+        res.json({
+            success: true,
+            message: 'Invoice updated successfully',
+            data: invoice
+        });
+    })
+);
+
 // ─── SUPPLIER PRODUCT CATALOG ─────────────────────────────────────────────────
 
 const catalogUploadsDir = path.join(__dirname, '../../uploads/supplier-catalog');
@@ -1602,6 +1790,107 @@ router.delete(
         if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
         await product.destroy();
         res.json({ success: true, message: 'Product removed from catalog' });
+    })
+);
+
+// POST /supplierAuth/catalog/:id/refill  — refill a product
+router.post(
+    '/catalog/:id/refill',
+    supplierAuth,
+    asyncHandler(async (req, res) => {
+        const { id } = req.params;
+        const { unit } = req.body;
+        const { SupplierCatalog, RefillSubscription, NewUser, Notification } = require('../models');
+        const { sendEmail } = require('../utils/emailService');
+
+        const product = await SupplierCatalog.findOne({ where: { id: id, supplierId: req.supplier.id } });
+        if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
+
+        // Update product to available and set isRefilled to true
+        await product.update({
+            unit: unit || product.unit,
+            isAvailable: true,
+            isRefilled: true
+        });
+
+        const supplierName = req.supplier.name || 'A supplier';
+        const productName = product.productName || 'product';
+
+        // 1. Notify CEO(s)
+        const ceos = await NewUser.findAll({ where: { role: 'CEO' } });
+        const notificationMessage = `${supplierName} is refill their out of stock product in their portal you can purchase again the product`;
+
+        for (const ceo of ceos) {
+            try {
+                await Notification.create({
+                    recipientId: ceo.id,
+                    actorId: null,
+                    type: 'Refill',
+                    title: 'Product Refilled',
+                    message: notificationMessage,
+                    isRead: false
+                });
+
+                if (ceo.email) {
+                    await sendEmail({
+                        to: ceo.email,
+                        subject: `Product Refilled: ${productName}`,
+                        html: `
+                            <h3>Product Refilled</h3>
+                            <p>Hello CEO,</p>
+                            <p>${notificationMessage}</p>
+                            <p><b>Product:</b> ${productName}</p>
+                            <p><b>New Stock Unit:</b> ${unit || product.unit}</p>
+                            <p>Regards,<br/>Inventory Management System</p>
+                        `
+                    });
+                }
+            } catch (err) {
+                console.error(`Error notifying CEO ${ceo.id}:`, err);
+            }
+        }
+
+        // 2. Notify Subscribed Users
+        const subscriptions = await RefillSubscription.findAll({
+            where: { productId: product.id },
+            include: [{ model: NewUser, as: 'user' }]
+        });
+
+        for (const sub of subscriptions) {
+            if (!sub.user) continue;
+            try {
+                await Notification.create({
+                    recipientId: sub.user.id,
+                    actorId: null,
+                    type: 'Refill',
+                    title: 'Product Refilled',
+                    message: notificationMessage,
+                    isRead: false
+                });
+
+                if (sub.user.email) {
+                    await sendEmail({
+                        to: sub.user.email,
+                        subject: `Product Refilled: ${productName}`,
+                        html: `
+                            <h3>Product Refilled</h3>
+                            <p>Hello ${sub.user.firstName || 'User'},</p>
+                            <p>${notificationMessage}</p>
+                            <p><b>Product:</b> ${productName}</p>
+                            <p><b>Stock Unit:</b> ${unit || product.unit}</p>
+                            <p>Regards,<br/>Inventory Management System</p>
+                        `
+                    });
+                }
+            } catch (err) {
+                console.error(`Error notifying user ${sub.user.id}:`, err);
+            }
+        }
+
+        // Clear the subscriptions for this product
+        await RefillSubscription.destroy({ where: { productId: product.id } });
+
+        res.json({ success: true, message: 'Product refilled successfully and notifications sent', data: { product } });
     })
 );
 

@@ -38,6 +38,7 @@ const AdvanceRequest = require('./AdvanceRequest');
 const AccommodationRequest = require('./AccommodationRequest');
 const RailwayLetter = require('./RailwayLetter');
 const MakeMyTripAccountDetail = require('./MakeMyTripAccountDetail');
+const RefillSubscription = require('./RefillSubscription');
 
 // --- User Associations ---
 NewUser.belongsTo(NewUser, { as: 'manager', foreignKey: 'managerId' });
@@ -381,6 +382,13 @@ SupplierNotification.belongsTo(Supplier, { as: 'recipient', foreignKey: 'recipie
 SupplierNotification.belongsTo(Supplier, { as: 'actor', foreignKey: 'actorId' });
 Supplier.hasMany(SupplierNotification, { foreignKey: 'recipientId', as: 'notifications' });
 
+// --- Refill Subscription Associations ---
+RefillSubscription.belongsTo(NewUser, { as: 'user', foreignKey: 'userId' });
+NewUser.hasMany(RefillSubscription, { as: 'refillSubscriptions', foreignKey: 'userId' });
+
+RefillSubscription.belongsTo(SupplierCatalog, { as: 'product', foreignKey: 'productId' });
+SupplierCatalog.hasMany(RefillSubscription, { as: 'refillSubscriptions', foreignKey: 'productId' });
+
 // --- Supplier / Quote Associations ---
 SupplierDepartment.hasMany(Supplier, {
   foreignKey: 'department',
@@ -607,6 +615,7 @@ module.exports = {
   TravelRequest,
   AdvanceRequest,
   AccommodationRequest,
-  RailwayLetter
-  ,MakeMyTripAccountDetail
+  RailwayLetter,
+  MakeMyTripAccountDetail,
+  RefillSubscription
 };

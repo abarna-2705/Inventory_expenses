@@ -1,6 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
+const { sendEmail } = require('../utils/emailService');
 const User = require('../models/User');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { userValidations, checkValidationResult } = require('../middleware/validation');
@@ -10,6 +11,22 @@ const NewUser = require('../models/NewUser');
 const Department = require('../models/Department');
 
 const router = express.Router();
+
+const getFrontendBaseUrl = () => {
+  return (
+    process.env.FRONTEND_URL
+    || process.env.CLIENT_URL
+    || process.env.APP_URL
+    || 'http://localhost:3000'
+  );
+};
+
+const getResetSecret = () => {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('Missing JWT secret configuration');
+  }
+  return process.env.JWT_SECRET;
+};
 
 router.post(
   '/register',
@@ -216,6 +233,123 @@ router.post(
           profileImage: safeUser.profileImage || null
         }
       }
+    });
+  })
+);
+
+router.post(
+  '/forgot-password',
+  asyncHandler(async (req, res) => {
+    const rawIdentifier = (req.body?.email || req.body?.username || '').trim();
+
+    if (!rawIdentifier) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email is required'
+      });
+    }
+
+    const user = await NewUser.findOne({
+      where: {
+        [Op.or]: [
+          { email: rawIdentifier },
+          { username: rawIdentifier }
+        ]
+      }
+    });
+
+    if (user?.email) {
+      const resetToken = jwt.sign(
+        {
+          sub: user.id,
+          type: 'USER_PASSWORD_RESET',
+          email: user.email,
+          pv: (user.passwordHash || '').slice(-16)
+        },
+        getResetSecret(),
+        { expiresIn: process.env.PASSWORD_RESET_EXPIRES_IN || '30m' }
+      );
+
+      const resetUrl = `${getFrontendBaseUrl()}/reset-password?token=${encodeURIComponent(resetToken)}`;
+
+      await sendEmail({
+        to: user.email,
+        subject: 'Reset your password',
+        html: `
+          <p>Hello ${user.firstName || user.username || 'User'},</p>
+          <p>We received a request to reset your password.</p>
+          <p><a href="${resetUrl}" target="_blank" rel="noopener noreferrer">Create new password</a></p>
+          <p>This link will expire in 30 minutes.</p>
+          <p>If you did not request this, you can safely ignore this email.</p>
+        `,
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'If an account exists for this email, a reset link has been sent.'
+    });
+  })
+);
+
+router.post(
+  '/reset-password',
+  asyncHandler(async (req, res) => {
+    const token = (req.body?.token || '').trim();
+    const newPassword = String(req.body?.newPassword || '').trim();
+
+    if (!token || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Token and new password are required'
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long'
+      });
+    }
+
+    let payload;
+    try {
+      payload = jwt.verify(token, getResetSecret());
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired reset link'
+      });
+    }
+
+    if (payload?.type !== 'USER_PASSWORD_RESET' || !payload?.sub) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid reset token'
+      });
+    }
+
+    const user = await NewUser.findByPk(payload.sub);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Account not found'
+      });
+    }
+
+    if (payload.email !== user.email || payload.pv !== (user.passwordHash || '').slice(-16)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Reset link is no longer valid'
+      });
+    }
+
+    user.passwordHash = newPassword;
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'Password reset successful. Please login with your new password.'
     });
   })
 );

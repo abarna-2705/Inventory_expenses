@@ -176,6 +176,12 @@ const sendEmail = async ({ to, subject, text, html, from, profile, replyTo }) =>
   const transporter = buildTransporter(profileName);
 
   if (!transporter) {
+    console.log('[MAIL_SKIPPED]', {
+      to,
+      subject,
+      profile: profileName || 'default',
+      reason: 'Email transport not configured',
+    });
     return { skipped: true, reason: 'Email transport not configured' };
   }
 
@@ -193,8 +199,22 @@ const sendEmail = async ({ to, subject, text, html, from, profile, replyTo }) =>
       replyTo,
     });
 
+    console.log('[MAIL_SUCCESS]', {
+      to,
+      subject,
+      profile: profileName || 'default',
+      messageId: info.messageId,
+    });
+
     return { success: true, messageId: info.messageId };
   } catch (error) {
+    console.error('[MAIL_ERROR]', {
+      to,
+      subject,
+      profile: profileName || 'default',
+      error: error.message,
+    });
+
     const logger = require('../utils/logger');
     logger.error('Email delivery failed', { error: error.message, stack: error.stack });
     return { success: false, error };

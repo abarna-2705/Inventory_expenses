@@ -13,6 +13,107 @@ const upload = multer({
 // Configure Gemini
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const parseModelCandidates = () => {
+    const envModels = String(process.env.GEMINI_MODELS || '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean);
+
+    const defaults = [
+        'gemini-2.5-flash',
+        'gemini-2.0-flash',
+        'gemini-flash-latest'
+    ];
+
+    return [...new Set([...envModels, ...defaults])];
+};
+
+const isRetryableGeminiError = (error) => {
+    const msg = String(error?.message || '').toLowerCase();
+    const status = error?.status || error?.response?.status || error?.code;
+
+    if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+        return true;
+    }
+
+    return (
+        msg.includes('503') ||
+        msg.includes('service unavailable') ||
+        msg.includes('high demand') ||
+        msg.includes('try again later') ||
+        msg.includes('rate limit') ||
+        msg.includes('timeout')
+    );
+};
+
+const isModelUnavailableError = (error) => {
+    const msg = String(error?.message || '').toLowerCase();
+    const status = error?.status || error?.response?.status || error?.code;
+
+    return (
+        status === 404 ||
+        msg.includes('model') && msg.includes('not found') ||
+        msg.includes('not supported for generatecontent')
+    );
+};
+
+const extractJsonFromModelText = (text) => {
+    const jsonMatch = String(text || '').match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('No JSON found');
+    return JSON.parse(jsonMatch[0]);
+};
+
+const generateWithRetry = async ({ prompt, imagePart, fileName }) => {
+    const modelCandidates = parseModelCandidates();
+    const maxAttemptsPerModel = 3;
+    const baseBackoffMs = 1200;
+    let lastError;
+
+    for (const modelName of modelCandidates) {
+        const model = genAI.getGenerativeModel({ model: modelName });
+
+        for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt += 1) {
+            try {
+                logger.info('Gemini extract attempt', { fileName, model: modelName, attempt });
+                const result = await model.generateContent([prompt, imagePart]);
+                const response = await result.response;
+                const text = response.text();
+                const extractedData = extractJsonFromModelText(text);
+                return { extractedData, modelName, attempt };
+            } catch (error) {
+                lastError = error;
+                const retryable = isRetryableGeminiError(error);
+                const modelUnavailable = isModelUnavailableError(error);
+                logger.warn('Gemini extract attempt failed', {
+                    fileName,
+                    model: modelName,
+                    attempt,
+                    retryable,
+                    modelUnavailable,
+                    message: error?.message
+                });
+
+                if (modelUnavailable) {
+                    break;
+                }
+
+                if (!retryable) {
+                    throw error;
+                }
+
+                if (attempt < maxAttemptsPerModel) {
+                    const delay = baseBackoffMs * Math.pow(2, attempt - 1);
+                    await sleep(delay);
+                }
+            }
+        }
+    }
+
+    throw lastError || new Error('Gemini extraction failed after retries');
+};
+
 /**
  * @route POST /api/gemini/extract
  * @desc Extract expense details from receipt image or PDF using Google Gemini AI
@@ -26,8 +127,6 @@ router.post('/extract', auth, upload.single('file'), async (req, res) => {
 
         logger.info(`Gemini Extraction Request: File=${req.file.originalname}, Mime=${req.file.mimetype}, Size=${req.file.size} bytes`);
 
-        const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
-        
         const prompt = `
             Extract expense details from this document (image or PDF). 
             Return the data in STRICT JSON format with the following keys:
@@ -70,28 +169,16 @@ router.post('/extract', auth, upload.single('file'), async (req, res) => {
             }
         };
 
-        const result = await model.generateContent([prompt, imagePart]);
-        const response = await result.response;
-        const text = response.text();
-
-        // Robust JSON extraction
-        let extractedData;
-        try {
-            // Find JSON block in case Gemini wraps it in ```json ... ```
-            const jsonMatch = text.match(/\{[\s\S]*\}/);
-            if (!jsonMatch) throw new Error('No JSON found');
-            extractedData = JSON.parse(jsonMatch[0]);
-        } catch (parseError) {
-            logger.error('Gemini JSON Parse Error:', { text, error: parseError.message });
-            return res.status(500).json({
-                success: false,
-                message: 'Failed to parse AI response',
-                raw: text
-            });
-        }
+        const { extractedData, modelName, attempt } = await generateWithRetry({
+            prompt,
+            imagePart,
+            fileName: req.file.originalname
+        });
 
         res.json({
             success: true,
+            modelUsed: modelName,
+            attempt,
             ...extractedData
         });
 
@@ -101,10 +188,12 @@ router.post('/extract', auth, upload.single('file'), async (req, res) => {
             stack: error.stack,
             details: error.details || error.response?.data
         });
-        res.status(500).json({
+        const transient = isRetryableGeminiError(error);
+        res.status(transient ? 503 : 500).json({
             success: false,
             message: 'AI Extraction failed',
-            details: error.message
+            details: error.message,
+            retryable: transient
         });
     }
 });

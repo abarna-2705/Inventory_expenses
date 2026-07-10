@@ -19,7 +19,7 @@ app.use('/public', express.static(path.join(__dirname, '../public')));
 // Configuration constants
 const DEMO_MODE = process.env.DEMO_MODE === 'true';
 const IS_DEV = process.env.NODE_ENV === 'development';
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 2707;
 
 // Initialize database and routes lazily
 let sequelize, errorHandler, notFound;
@@ -126,7 +126,7 @@ app.use(express.static(frontendBuildPath));
 // Rate limiting
 const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
-  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || 5000), // Increased for testing
+  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || 2707), // Increased for testing
   message: { success: false, message: 'Too many requests, please try again later.' }
 });
 app.use('/api/', limiter);
@@ -529,6 +529,14 @@ const prepareApp = async () => {
     await sequelize.authenticate();
     if (process.env.NODE_ENV !== 'test') {
       logger.info('Database connection established successfully');
+    }
+
+    // Ensure is_refilled column exists on supplier_catalog table
+    try {
+      await sequelize.query("ALTER TABLE supplier_catalog ADD COLUMN is_refilled TINYINT(1) NOT NULL DEFAULT 0;");
+      logger.info('Database migration: added is_refilled column to supplier_catalog');
+    } catch (err) {
+      // Column already exists or table not created yet (sync will create it)
     }
 
     await sequelize.sync();

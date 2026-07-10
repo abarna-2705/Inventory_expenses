@@ -3,19 +3,24 @@ const Notification = require('../models/Notification');
 const NewUser = require('../models/NewUser');
 const NotificationContact = require('../models/NotificationContact');
 const { isEmailConfigured, sendEmail } = require('./emailService');
-const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./whatsappService');
+const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./interaktService');
 const logger = require('../utils/logger');
 
 const notificationEmailProfile = (process.env.NOTIFICATION_EMAIL_PROFILE || '').trim().toLowerCase() || null;
 
 const NotificationTypes = Object.freeze({
+  PURCHASE_ORDER_SUBMITTED: 'PURCHASE_ORDER_SUBMITTED',
   PURCHASE_ORDER_CREATED: 'PURCHASE_ORDER_CREATED',
+  PURCHASE_ORDER_PENDING_APPROVAL: 'PURCHASE_ORDER_PENDING_APPROVAL',
   PURCHASE_ORDER_FULLY_APPROVED: 'PURCHASE_ORDER_FULLY_APPROVED',
   PURCHASE_ORDER_REJECTED: 'PURCHASE_ORDER_REJECTED',
   PURCHASE_REQUEST_SUBMITTED: 'PURCHASE_REQUEST_SUBMITTED',
+  PURCHASE_REQUEST_UPDATED: 'PURCHASE_REQUEST_UPDATED',
   PURCHASE_REQUEST_APPROVED: 'PURCHASE_REQUEST_APPROVED',
   PURCHASE_REQUEST_REJECTED: 'PURCHASE_REQUEST_REJECTED',
   PURCHASE_REQUEST_FULLY_APPROVED: 'PURCHASE_REQUEST_FULLY_APPROVED',
+  INVOICE_CREATED: 'INVOICE_CREATED',
+  INVOICE_PAYMENT_CLEARED: 'INVOICE_PAYMENT_CLEARED',
   INVENTORY_CREATED: 'INVENTORY_CREATED',
   INVENTORY_UPDATED: 'INVENTORY_UPDATED',
   INVENTORY_DEACTIVATED: 'INVENTORY_DEACTIVATED',
@@ -104,21 +109,125 @@ const formatMetadataEntries = (metadata) => {
     .map(([key, value]) => ({ key, value }));
 };
 
+const escapeHtml = (value) => {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+const isPlainObject = (value) => {
+  return value && typeof value === 'object' && !Array.isArray(value);
+};
+
+const normalizeTableMetadata = (value) => {
+  if (Array.isArray(value) && value.length > 0 && value.every(isPlainObject)) {
+    const columns = Array.from(
+      value.reduce((set, row) => {
+        Object.keys(row).forEach((key) => set.add(key));
+        return set;
+      }, new Set())
+    );
+
+    const rows = value.map((row) => columns.map((column) => row[column]));
+    return { columns, rows };
+  }
+
+  if (
+    isPlainObject(value)
+    && Array.isArray(value.columns)
+    && Array.isArray(value.rows)
+  ) {
+    return {
+      columns: value.columns,
+      rows: value.rows,
+    };
+  }
+
+  return null;
+};
+
+const formatScalarValue = (value) => {
+  if (value === null || value === undefined) return '-';
+  if (Array.isArray(value) || isPlainObject(value)) {
+    try {
+      return JSON.stringify(value);
+    } catch (error) {
+      return String(value);
+    }
+  }
+  return String(value);
+};
+
+const buildHtmlTable = ({ columns, rows }) => {
+  const headerCells = columns
+    .map((column) => `<th style="border:1px solid #d1d5db;padding:6px 8px;background:#f8fafc;text-align:left;">${escapeHtml(column)}</th>`)
+    .join('');
+
+  const bodyRows = rows
+    .map((row) => {
+      const cells = row
+        .map((value) => `<td style="border:1px solid #d1d5db;padding:6px 8px;">${escapeHtml(formatScalarValue(value))}</td>`)
+        .join('');
+      return `<tr>${cells}</tr>`;
+    })
+    .join('');
+
+  return `<table style="border-collapse:collapse;width:100%;margin:8px 0 12px 0;"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+};
+
 const buildTextSummary = (message, metadata) => {
   const entries = formatMetadataEntries(metadata);
   if (!entries.length) {
     return message;
-  }return message;
+  }
 
-  const lines = entries.map(({ key, value }) => `${key}: ${value}`);
+  const lines = entries.map(({ key, value }) => {
+    const table = normalizeTableMetadata(value);
+    if (!table) {
+      return `${key}: ${formatScalarValue(value)}`;
+    }
+
+    const header = table.columns.join(' | ');
+    const rows = table.rows.map((row) => row.map((cell) => formatScalarValue(cell)).join(' | '));
+    return `${key}:\n${header}${rows.length ? `\n${rows.join('\n')}` : ''}`;
+  });
   return `${message}\n\nDetails:\n${lines.join('\n')}`;
 };
 
 const buildHtmlSummary = (message, metadata) => {
   const entries = formatMetadataEntries(metadata);
-  if (!entries.length) return `<p>${message}</p>`;
+  if (!entries.length) return `<p>${escapeHtml(message)}</p>`;
 
-  const items = entries.map(({ key, value }) => `<li><strong>${key}:</strong> ${value}</li>`).join('');};
+  const listItems = [];
+  const tableBlocks = [];
+
+  entries.forEach(({ key, value }) => {
+    const table = normalizeTableMetadata(value);
+
+    if (table) {
+      tableBlocks.push(`<p><strong>${escapeHtml(key)}:</strong></p>${buildHtmlTable(table)}`);
+      return;
+    }
+
+    listItems.push(`<li><strong>${escapeHtml(key)}:</strong> ${escapeHtml(formatScalarValue(value))}</li>`);
+  });
+
+  const detailsIntro = listItems.length || tableBlocks.length ? '<p><strong>Details:</strong></p>' : '';
+  const listBlock = listItems.length ? `<ul>${listItems.join('')}</ul>` : '';
+  const tablesBlock = tableBlocks.join('');
+
+  return `<p>${escapeHtml(message)}</p>${detailsIntro}${listBlock}${tablesBlock}`;
+};
+
+const buildWhatsAppBodyValues = ({ title, message, metadata, type }) => {
+  const summary = buildTextSummary(message, metadata);
+  const typeLabel = type ? `Type: ${type}` : '';
+
+  return [title, summary, typeLabel].filter(Boolean);
+};
 
 const dispatchExternalAlerts = async ({ recipients, title, message, metadata, type }) => {
   const emailReady = isEmailConfigured();
@@ -127,6 +236,29 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
   if (!emailReady && !whatsappReady) return;
 
   const baseRecipients = Array.isArray(recipients) ? recipients : [];
+
+  // Resolve missing email or phone for recipients that have an id
+  const missingIds = new Set();
+  baseRecipients.forEach(r => {
+    if (r?.id && (r.email === undefined || r.email === null || r.phone === undefined || r.phone === null)) {
+      missingIds.add(r.id);
+    }
+  });
+
+  const resolvedData = new Map();
+  if (missingIds.size > 0) {
+    try {
+      const users = await NewUser.findAll({
+        where: { id: Array.from(missingIds) },
+        attributes: ['id', 'email', 'phone'],
+      });
+      users.forEach(u => {
+        resolvedData.set(u.id, { email: u.email, phone: u.phone });
+      });
+    } catch (error) {
+      logger.error('Failed to resolve missing recipient details', { error: error.message, ids: Array.from(missingIds) });
+    }
+  }
 
   // Load configured contacts once
   let configuredContacts = [];
@@ -150,8 +282,17 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
 
   // Collect all targets
   baseRecipients.forEach(recipient => {
-    if (recipient?.email) addEmailTarget(recipient.email);
-    if (recipient?.phone) addWhatsAppTarget(recipient.phone);
+    let email = recipient?.email;
+    let phone = recipient?.phone;
+
+    if (recipient?.id && resolvedData.has(recipient.id)) {
+      const resolved = resolvedData.get(recipient.id);
+      if (email === undefined || email === null) email = resolved.email;
+      if (phone === undefined || phone === null) phone = resolved.phone;
+    }
+
+    if (email) addEmailTarget(email);
+    if (phone) addWhatsAppTarget(phone);
   });
 
   configuredContacts.forEach(contact => {
@@ -167,9 +308,7 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
   const subject = `${subjectPrefix} ${title} ${subjectSuffix}`.replace(/\s+/g, ' ').trim();
   const textBody = buildTextSummary(message, metadata);
   const htmlBody = buildHtmlSummary(message, metadata);
-  const whatsappBody = [title, subjectSuffix ? `Type: ${type}` : null, buildTextSummary(message, metadata)]
-    .filter(Boolean)
-    .join('\n\n');
+  const whatsappBodyValues = buildWhatsAppBodyValues({ title, message, metadata, type });
 
   // Dispatch all notifications
   const jobs = [
@@ -177,11 +316,33 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
       sendEmail({ to: email, subject, text: textBody, html: htmlBody, profile: notificationEmailProfile })
     ),
     ...Array.from(whatsappTargets).map(phone => 
-      sendWhatsAppMessage({ to: phone, body: whatsappBody })
+      sendWhatsAppMessage({ to: phone, bodyValues: whatsappBodyValues, notificationType: type })
     )
   ];
 
-  if (jobs.length) await Promise.allSettled(jobs);
+  if (jobs.length) {
+    const settled = await Promise.allSettled(jobs);
+    const failed = settled.filter((entry) => {
+      if (entry.status === 'rejected') return true;
+      const value = entry.value || {};
+      return value.success === false;
+    });
+    const skipped = settled.filter((entry) => entry.status === 'fulfilled' && entry.value?.skipped);
+
+    if (failed.length) {
+      logger.warn('External notification dispatch had failures', {
+        totalJobs: jobs.length,
+        failedJobs: failed.length,
+      });
+    }
+
+    if (skipped.length) {
+      logger.info('External notification dispatch skipped some jobs', {
+        totalJobs: jobs.length,
+        skippedJobs: skipped.length,
+      });
+    }
+  }
 };
 
 const createNotifications = async (records) => {
@@ -342,6 +503,7 @@ const notifyRequestOwner = async ({
 
     await dispatchExternalAlerts({
       recipients: [{
+        id: requester.id,
         email: requester.email,
         phone: requester.phone,
       }],

@@ -31,13 +31,18 @@ const logger = {
   /**
    * Log error messages (always logged)
    */
-  error: (message, error = null, meta = {}) => {
+  error: (message, errorOrMeta = null, meta = {}) => {
     if (currentLogLevel >= LOG_LEVELS.ERROR) {
-      const errorDetails = error instanceof Error ? {
-        message: error.message,
-        stack: isDevelopment ? error.stack : undefined,
-        ...meta
-      } : meta;
+      let errorDetails = meta;
+      if (errorOrMeta instanceof Error) {
+        errorDetails = {
+          message: errorOrMeta.message,
+          stack: isDevelopment ? errorOrMeta.stack : undefined,
+          ...meta
+        };
+      } else if (errorOrMeta && typeof errorOrMeta === 'object') {
+        errorDetails = errorOrMeta;
+      }
       
       console.error(formatMessage('ERROR', message, errorDetails));
     }

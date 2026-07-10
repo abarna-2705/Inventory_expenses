@@ -31,7 +31,7 @@ const checkViewPermission = (req, res, next) => {
   // Allowed if:
   // 1. Role is CEO, ADMIN, or MANAGER
   // 2. Department name contains 'accounts' (e.g., 'Accounts', 'Accounts Department', 'Finance & Accounts')
-  if (['CEO', 'ADMIN', 'MANAGER'].includes(userRole) || userDept.includes('accounts')) {
+  if (['CEO', 'ADMIN', 'MANAGER','STAFF'].includes(userRole) || userDept.includes('accounts')) {
     return next();
   }
 

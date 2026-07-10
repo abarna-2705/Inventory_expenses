@@ -1,0 +1,95 @@
+{
+  "name": "inventory-procurement-frontend",
+  "version": "1.0.0",
+  "description": "Frontend for Inventory and Procurement Management Dashboard",
+  "private": true,
+  "dependencies": {
+    "@ag-grid-community/all-modules": "^27.3.0",
+    "@ag-grid-community/core": "^32.3.9",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@emotion/react": "^11.11.1",
+    "@emotion/styled": "^11.11.0",
+    "@mui/icons-material": "^5.14.16",
+    "@mui/material": "^5.14.17",
+    "@mui/x-data-grid": "^6.18.1",
+    "@mui/x-date-pickers": "^6.18.1",
+    "@reduxjs/toolkit": "^1.9.7",
+    "ag-charts-react": "^13.0.0",
+    "apexcharts": "^5.10.4",
+    "axios": "^1.6.0",
+    "chart.js": "^4.4.0",
+    "chartjs-adapter-date-fns": "^3.0.0",
+    "d3-scale": "^4.0.2",
+    "date-fns": "^2.30.0",
+    "file-saver": "^2.0.5",
+    "flowbite-react": "^0.12.17",
+    "formik": "^2.4.5",
+    "html2canvas": "^1.4.1",
+    "html2pdf.js": "^0.14.0",
+    "jscanify": "^1.4.2",
+    "jspdf": "^3.0.4",
+    "jspdf-autotable": "^5.0.7",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.575.0",
+    "pdfjs-dist": "^3.11.174",
+    "react": "^18.2.0",
+    "react-apexcharts": "^2.1.0",
+    "react-chartjs-2": "^5.2.0",
+    "react-date-range": "^1.4.0",
+    "react-dom": "^18.2.0",
+    "react-hot-toast": "^2.6.0",
+    "react-icons": "^5.6.0",
+    "react-image-crop": "^11.1.2",
+    "react-perspective-cropper": "^0.2.2",
+    "react-quill": "^2.0.0",
+    "react-redux": "^8.1.3",
+    "react-router-dom": "^6.18.0",
+    "react-scripts": "5.0.1",
+    "react-signature-canvas": "^1.1.0-alpha.2",
+    "react-simple-maps": "^3.0.0",
+    "react-to-print": "^3.2.0",
+    "react-toastify": "^11.0.5",
+    "recharts": "^3.7.0",
+    "socket.io": "^4.8.3",
+    "tesseract.js": "^7.0.0",
+    "to-words": "^5.0.0",
+    "xlsx": "^0.18.5",
+    "yup": "^1.3.3"
+  },
+  "scripts": {
+    "start": "react-scripts start",
+    "build": "cross-env GENERATE_SOURCEMAP=false NODE_ENV=production node --max-old-space-size=8192 node_modules/react-scripts/bin/react-scripts.js build",
+    "test": "react-scripts test",
+    "eject": "react-scripts eject",
+    "lint": "eslint src/",
+    "lint:fix": "eslint src/ --fix"
+  },
+  "eslintConfig": {
+    "extends": [
+      "react-app",
+      "react-app/jest"
+    ]
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "autoprefixer": "^10.4.27",
+    "cross-env": "^10.1.0",
+    "eslint": "^8.53.0",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^3.4.19"
+  }
+}
