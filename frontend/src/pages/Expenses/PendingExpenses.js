@@ -1,12 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from "react-redux";
-import { FiCheck, FiCornerUpLeft, FiX, FiEye, FiClock, FiSearch, FiFilter, FiDollarSign, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { FiCheck, FiCornerUpLeft, FiX, FiPauseCircle, FiEye, FiClock, FiSearch, FiFilter, FiDollarSign, FiChevronDown, FiChevronUp, FiAlertCircle } from 'react-icons/fi';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { expensesAPI } from '../../services/api';
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
 import { Snackbar, Alert, useMediaQuery, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button, TextField } from '@mui/material';
 import { getInitials } from '../../utils/avatar';
+import { FiRepeat } from 'react-icons/fi';
 
 // ─── Analytics Helpers ─────────────────────────────
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -342,6 +343,29 @@ const PendingExpenses = () => {
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
     const [expandedRow, setExpandedRow] = useState(null);
     const [dialogConfig, setDialogConfig] = useState(null);
+    const [accountsExpenseScope, setAccountsExpenseScope] = useState('');
+    const [allApprovedUsers, setAllApprovedUsers] = useState([]);
+
+    const isFinanceStaff = user?.role === 'STAFF' && user?.department === 'Accounts';
+    const isFinanceHead = user?.role === 'MANAGER' && user?.department === 'Accounts';
+    const isManagerOrAdmin = user?.role === 'MANAGER' || user?.role === 'ADMIN' || user?.role === 'CEO' || isFinanceStaff || isFinanceHead;
+
+    const isAccountsStaffOrManager = isFinanceStaff || isFinanceHead;
+
+    // NEW: exactly the 4 roles allowed to see the "select any user" dropdown
+    // Accounts Staff, Accounts Manager, Other-department Manager, CEO
+    const isOtherDeptManager = user?.role === 'MANAGER' && user?.department !== 'Accounts';
+    const canFilterByAnyUser = isFinanceStaff || isFinanceHead || isOtherDeptManager || user?.role === 'CEO';
+
+    // ── Approval Review Modal state ──
+    const [approvalReviewModal, setApprovalReviewModal] = useState({
+        open: false,
+        group: null,
+        batchExpenses: [],
+        checkedIds: new Set(),
+        loadingBatch: false,
+        saving: false,
+    });
 
     const showDialog = (config) => {
         return new Promise((resolve) => {
@@ -369,6 +393,22 @@ const PendingExpenses = () => {
     const isNarrowTablet = useMediaQuery('(max-width:1179px)');
     const isTabletOrMobile = isWideTablet || isNarrowTablet;
 
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount' | 'status'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
     };
@@ -376,6 +416,12 @@ const PendingExpenses = () => {
     useEffect(() => {
         fetchPendingExpenses();
     }, []);
+
+    useEffect(() => {
+        if (canFilterByAnyUser) {
+            fetchApprovedUsers();
+        }
+    }, [user?.role, user?.department]);
 
     const fetchPendingExpenses = async () => {
         try {
@@ -413,15 +459,27 @@ const PendingExpenses = () => {
         }
     };
 
+    const fetchApprovedUsers = async () => {
+        try {
+            const response = await expensesAPI.getApprovedUsers();
+            setAllApprovedUsers(response?.data?.users || []);
+        } catch (error) {
+            console.error('Error fetching approved users:', error);
+        }
+    };
+
     useEffect(() => {
         let result = expenses;
+
+        const isAccountsDept = user?.department?.toLowerCase() === 'accounts';
+        const isAccountsStaffOrManager = isAccountsDept && (user?.role === 'STAFF' || user?.role === 'MANAGER');
 
         // ── Role-based status filtering ─────────────────────────────────────
         if (user?.role === 'CEO') {
             result = result.filter(exp => exp.status === 'pending_ceo');
-        } else if (user?.role === 'MANAGER' && user?.department?.toLowerCase() === 'accounts') {
+        } else if (user?.role === 'MANAGER' && isAccountsDept) {
             result = result.filter(exp => exp.status === 'pending_payment');
-        } else if (user?.role === 'STAFF' && user?.department?.toLowerCase() === 'accounts') {
+        } else if (user?.role === 'STAFF' && isAccountsDept) {
             result = result.filter(exp => exp.status === 'pending_finance');
         } else if (user?.role === 'MANAGER') {
             result = result.filter(exp => exp.status === 'pending_manager');
@@ -448,9 +506,18 @@ const PendingExpenses = () => {
             }
         }
 
+        // NEW: Accounts (Finance Staff / Finance Head) scope toggle: own vs other staff expenses.
+        if (isAccountsStaffOrManager) {
+            if (accountsExpenseScope === 'own') {
+                result = result.filter(exp => Number(exp.user?.id) === Number(user?.id));
+            } else if (accountsExpenseScope === 'others') {
+                result = result.filter(exp => Number(exp.user?.id) !== Number(user?.id));
+            }
+        }
+
         setFilteredExpenses(result);
         setPage(1);
-    }, [selectedUser, searchTerm, expenses, user?.role, user?.id, user?.department, ceoExpenseScope]);
+    }, [selectedUser, searchTerm, expenses, user?.role, user?.id, user?.department, ceoExpenseScope, accountsExpenseScope]);
 
     const groupedExpenses = useMemo(() => {
         const groups = new Map();
@@ -495,11 +562,31 @@ const PendingExpenses = () => {
         });
     }, [filteredExpenses]);
 
-    const paginatedGroupedExpenses = useMemo(() => {
-        return groupedExpenses.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-    }, [groupedExpenses, page, itemsPerPage]);
+    const sortedGroupedExpenses = useMemo(() => {
+        const arr = [...groupedExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                const nameA = a.creator ? `${a.creator.firstName} ${a.creator.lastName}` : '';
+                const nameB = b.creator ? `${b.creator.firstName} ${b.creator.lastName}` : '';
+                cmp = nameA.localeCompare(nameB);
+            } else if (sortBy === 'amount') {
+                cmp = (a.totalAmount || 0) - (b.totalAmount || 0);
+            } else if (sortBy === 'status') {
+                cmp = String(a.status || '').localeCompare(String(b.status || ''));
+            } else { // 'date' — sorts by trip start date
+                cmp = new Date(a.startDate || 0) - new Date(b.startDate || 0);
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [groupedExpenses, sortBy, sortOrder]);
 
-    const totalPages = Math.ceil(groupedExpenses.length / itemsPerPage);
+    const paginatedGroupedExpenses = useMemo(() => {
+        return sortedGroupedExpenses.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+    }, [sortedGroupedExpenses, page, itemsPerPage]);
+
+    const totalPages = Math.ceil(sortedGroupedExpenses.length / itemsPerPage);
 
     const getStatusStyles = (status) => {
         switch (status) {
@@ -507,7 +594,7 @@ const PendingExpenses = () => {
                 return { bg: 'bg-yellow-50', text: 'text-yellow-600', border: 'border-yellow-200', label: 'Pending' };
             case 'APPROVED':
                 return { bg: 'bg-green-50', text: 'text-green-600', border: 'border-green-200', label: 'Approved' };
-            case 'REJECTED':
+            case 'ON_HOLD':
                 return { bg: 'bg-red-50', text: 'text-red-600', border: 'border-red-200', label: 'On Hold' };
             case 'RETURNED':
                 return { bg: 'bg-orange-50', text: 'text-orange-600', border: 'border-orange-200', label: 'Returned' };
@@ -676,12 +763,12 @@ const PendingExpenses = () => {
                             if (unimportedAccom.length > 0) parts.push(`• ${unimportedAccom.length} Accommodation Request(s): ${unimportedAccom.map(r => r.ACnumber || r.requestCode || r.id).join(', ')}`);
                             if (unimportedAdv.length > 0) parts.push(`• ${unimportedAdv.length} Advance Request(s): ${unimportedAdv.map(r => r.ADnumber || r.id).join(', ')}`);
 
-                            const confirmed = await showDialog({
-                                type: 'confirm',
-                                title: 'Warning',
-                                message: `⚠️ WARNING — Unimported Requests Detected!\n\nThe following approved requests have NOT been imported into this expense:\n\n${parts.join('\n')}\n\nThe employee should import these items before approval.\n\nDo you still want to approve without importing?`
+                            await showDialog({
+                                type: 'alert',
+                                title: '⚠️ Cannot Approve — Upload Required',
+                                message: `The following approved requests have NOT been uploaded into this expense and must be uploaded before approval:\n\n${parts.join('\n')}\n\nPlease RETURN this expense to the employee so they can upload the missing requests.`
                             });
-                            if (!confirmed) return;
+                            return; // Hard block — approval is not allowed until all requests are uploaded
                         }
                     }
                 }
@@ -705,6 +792,9 @@ const PendingExpenses = () => {
             message: 'Enter approval comments (optional):',
             required: false
         });
+
+        if (comments === null) return;
+
         try {
             await expensesAPI.approveExpense(id, comments || undefined);
             setSnackbar({ open: true, message: 'Expense approved successfully!', severity: 'success' });
@@ -714,7 +804,7 @@ const PendingExpenses = () => {
         }
     };
 
-    const handleReject = async (id) => {
+    const handleOnHold = async (id) => {
         const comments = await showDialog({
             type: 'prompt',
             title: 'Put on Hold',
@@ -723,7 +813,7 @@ const PendingExpenses = () => {
         });
         if (!comments) return;
         try {
-            await expensesAPI.rejectExpense(id, comments);
+            await expensesAPI.onHoldExpense(id, comments);
             setSnackbar({ open: true, message: 'Expense put on hold', severity: 'success' });
             fetchPendingExpenses();
         } catch (error) {
@@ -748,6 +838,135 @@ const PendingExpenses = () => {
         }
     };
 
+    // const handleReject = async (id) => {
+    //     const comments = await showDialog({
+    //         type: 'prompt',
+    //         title: 'Reject Expense',
+    //         message: 'Enter reason for rejecting this expense (required):',\r
+    //         required: true
+    //     });
+    //     if (!comments) return;
+    //     try {
+    //         await expensesAPI.rejectExpense(id, comments);
+    //         setSnackbar({ open: true, message: 'Expense rejected successfully', severity: 'success' });\r
+    //         fetchPendingExpenses();
+    //     } catch (error) {
+    //         setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to reject expense', severity: 'error' });\r
+    //     }
+    // };
+
+    const handleReject = async (id) => {
+        const comments = await showDialog({
+            type: 'prompt',
+            title: 'Reject Expense',
+            message: 'Enter reason for rejecting this expense (required):',
+            required: true
+        });
+        if (!comments) return;
+        try {
+            await expensesAPI.rejectExpense(id, comments);
+            setSnackbar({ open: true, message: 'Expense rejected successfully', severity: 'success' });
+            fetchPendingExpenses();
+        } catch (error) {
+            setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to reject expense', severity: 'error' });
+        }
+    };
+
+    // ── Open Approval Review Modal ──
+    const openApprovalReview = useCallback(async (group) => {
+        setApprovalReviewModal(prev => ({ ...prev, open: true, group, batchExpenses: [], loadingBatch: true, saving: false }));
+        try {
+            const batchId = group.batchId;
+            let batchExpenses = [];
+            if (batchId && batchId !== 'NO_BATCH') {
+                const res = await expensesAPI.getExpenseBatchById(batchId);
+                batchExpenses = res?.data?.expenses || [];
+            } else {
+                // fallback: single expense from group
+                batchExpenses = group.expenses || [];
+            }
+            // Pre-tick only non-rejected items (already-declined bills stay unchecked)
+            const activeIds = new Set(
+                batchExpenses.filter(e => e.status !== 'rejected').map(e => e.id)
+            );
+            setApprovalReviewModal(prev => ({
+                ...prev,
+                batchExpenses,
+                checkedIds: activeIds,
+                loadingBatch: false,
+            }));
+        } catch (err) {
+            console.error('Failed to load batch expenses for review:', err);
+            // fallback: use group.expenses directly
+            const fallback = group.expenses || [];
+            setApprovalReviewModal(prev => ({
+                ...prev,
+                batchExpenses: fallback,
+                checkedIds: new Set(fallback.filter(e => e.status !== 'rejected').map(e => e.id)),
+                loadingBatch: false,
+            }));
+        }
+    }, []);
+
+    const toggleBillCheck = useCallback((id) => {
+        setApprovalReviewModal(prev => {
+            const next = new Set(prev.checkedIds);
+            if (next.has(id)) next.delete(id); else next.add(id);
+            return { ...prev, checkedIds: next };
+        });
+    }, []);
+
+    const handleSaveApproval = useCallback(async () => {
+        const { group, batchExpenses, checkedIds } = approvalReviewModal;
+        if (!group) return;
+
+        const declinedBills = batchExpenses.filter(e => !checkedIds.has(e.id));
+        const approvedBills = batchExpenses.filter(e => checkedIds.has(e.id));
+
+        // If any bills are being declined, ask the manager for a reason first
+        let declineReason = '';
+        if (declinedBills.length > 0) {
+            declineReason = await showDialog({
+                type: 'prompt',
+                title: `Decline ${declinedBills.length} Bill(s)`,
+                message: `Please provide a reason for declining ${declinedBills.length} bill(s). This will be sent to the creator via notification and email.`,
+                required: true,
+            });
+            if (!declineReason) return; // manager cancelled
+        }
+
+        setApprovalReviewModal(prev => ({ ...prev, saving: true }));
+
+        try {
+            // Step 1: Decline unchecked bills first (individually, with notifications)
+            if (declinedBills.length > 0) {
+                const declinedIds = declinedBills.map(e => e.id);
+                await expensesAPI.declineExpenseBills(declinedIds, declineReason);
+            }
+
+            // Step 2: Approve the batch if there are any approved bills
+            if (approvedBills.length > 0) {
+                // Run the normal approval flow (bill-sent check + comments prompt)
+                setApprovalReviewModal(prev => ({ ...prev, open: false, saving: false }));
+                // Use representative ID of an approved bill for the approval call
+                const repId = approvedBills[0].id;
+                await handleApprove(repId, group.billSent, group.hasPendingPayment, {
+                    ...group,
+                    representativeId: repId,
+                });
+            } else {
+                // All bills declined — just close and refresh
+                setApprovalReviewModal(prev => ({ ...prev, open: false, saving: false }));
+                setSnackbar({ open: true, message: `${declinedBills.length} bill(s) declined and creator notified.`, severity: 'warning' });
+                fetchPendingExpenses();
+            }
+        } catch (err) {
+            console.error('Error during approval save:', err);
+            setSnackbar({ open: true, message: 'Failed to process approval', severity: 'error' });
+            setApprovalReviewModal(prev => ({ ...prev, saving: false }));
+        }
+    }, [approvalReviewModal, handleApprove, fetchPendingExpenses]);
+
     if (loading) {
         return (
             <div className="bg-page min-h-screen p-6 flex items-center justify-center">
@@ -756,9 +975,19 @@ const PendingExpenses = () => {
         );
     }
 
-    const isFinanceStaff = user?.role === 'STAFF' && user?.department === 'Accounts';
-    const isFinanceHead = user?.role === 'MANAGER' && user?.department === 'Accounts';
-    const isManagerOrAdmin = user?.role === 'MANAGER' || user?.role === 'ADMIN' || user?.role === 'CEO' || isFinanceStaff || isFinanceHead;
+
+
+
+    // NEW: only true for the direct department manager of the person who created the expense
+    const isCreatorsManager = (group) => {
+        return (
+            user?.role === 'MANAGER' &&
+            user?.department &&
+            group?.creator?.department &&
+            user.department === group.creator.department &&
+            user.department !== 'Accounts' // Accounts "manager" (Finance Head) is a separate approval stage, not the creator's manager
+        );
+    };
 
     return (
         <>
@@ -833,19 +1062,8 @@ const PendingExpenses = () => {
                                         className="w-full pl-14 pr-6 h-[60px] bg-white border-2 border-[#E2E8F0] focus:border-[#0085db] rounded-[16px] text-[14px] font-bold outline-none transition-all shadow-sm placeholder:text-[#94A3B8] text-card-text"
                                     />
                                 </div>
-                                {isManagerOrAdmin && users.length > 1 && (
-                                    <div className="w-full md:w-80">
-                                        <CustomTailwindSelect
-                                            value={selectedUser}
-                                            onChange={(e) => setSelectedUser(e.target.value)}
-                                            label="Review by Employee"
-                                            options={[
-                                                { value: '', label: 'All Employees' },
-                                                ...users.map(u => ({ value: String(u.id), label: `${u.firstName} ${u.lastName}` }))
-                                            ]}
-                                        />
-                                    </div>
-                                )}
+
+                                {/* CEO Own/Other toggle */}
                                 {user?.role === 'CEO' && (
                                     <div className="w-full md:w-auto">
                                         <div className="inline-flex bg-white border-2 border-[#E2E8F0] rounded-[14px] p-1 shadow-sm">
@@ -866,6 +1084,98 @@ const PendingExpenses = () => {
                                         </div>
                                     </div>
                                 )}
+
+                                {/* Accounts Staff/Manager Own/Other toggle */}
+                                {isAccountsStaffOrManager && (
+                                    <div className="w-full md:w-auto">
+                                        <div className="inline-flex bg-white border-2 border-[#E2E8F0] rounded-[14px] p-1 shadow-sm">
+                                            <button
+                                                type="button"
+                                                onClick={() => setAccountsExpenseScope('others')}
+                                                className={`px-4 py-2 rounded-[10px] text-[11px] font-black uppercase tracking-wider transition-all ${accountsExpenseScope === 'others' ? 'bg-[#0085db] text-white shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'}`}
+                                            >
+                                                Other Staff Exp
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setAccountsExpenseScope('own')}
+                                                className={`px-4 py-2 rounded-[10px] text-[11px] font-black uppercase tracking-wider transition-all ${accountsExpenseScope === 'own' ? 'bg-[#0085db] text-white shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'}`}
+                                            >
+                                                Own Expenses
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* NEW: user-select dropdown — Accounts Staff, Accounts Manager, Other-dept Manager, CEO only. Placed AFTER the toggles. */}
+                                {canFilterByAnyUser && allApprovedUsers.length > 0 && (
+                                    <div className="w-full md:w-80">
+                                        <CustomTailwindSelect
+                                            value={selectedUser}
+                                            onChange={(e) => setSelectedUser(e.target.value)}
+                                            label="Review by Employee"
+                                            options={[
+                                                { value: '', label: 'All Employees' },
+                                                ...allApprovedUsers.map(u => ({
+                                                    value: String(u.id),
+                                                    label: `${u.firstName} ${u.lastName}${u.department ? ` (${u.department})` : ''}`
+                                                }))
+                                            ]}
+                                        />
+                                    </div>
+                                )}
+
+                                <div className="relative shrink-0" ref={sortMenuRef}>
+                                    <button
+                                        onClick={() => setSortMenuOpen(prev => !prev)}
+                                        className="h-[60px] px-6 flex items-center gap-2 bg-white border-2 border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                                    >
+                                        <FiRepeat className="rotate-90" size={16} />
+                                        Sort
+                                        <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+
+                                    {sortMenuOpen && (
+                                        <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                            <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                            {[
+                                                { key: 'name', label: 'Employee Name' },
+                                                { key: 'date', label: 'Trip Start Date' },
+                                                { key: 'amount', label: 'Total Amount' },
+                                                { key: 'status', label: 'Approval Status' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortBy(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+
+                                            <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                            {[
+                                                { key: 'asc', label: 'Ascending' },
+                                                { key: 'desc', label: 'Descending' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortOrder(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
@@ -923,7 +1233,7 @@ const PendingExpenses = () => {
                                                         {/* Employee Identification — always visible */}
                                                         <td className="px-4 md:px-8 py-6">
                                                             <div className="flex items-center gap-2 md:gap-4">
-                                                                <div className="relative shrink-0">
+                                                                <div className="relative shrink-0" ref={sortMenuRef}>
                                                                     <div className="w-10 h-10 md:w-12 md:h-12 rounded-2xl border-2 border-white shadow-md bg-[#0085db] text-white flex items-center justify-center text-[11px] md:text-[13px] font-black uppercase">
                                                                         {getInitials(group.creator?.firstName, group.creator?.lastName)}
                                                                     </div>
@@ -997,9 +1307,26 @@ const PendingExpenses = () => {
                                                                     <button onClick={(e) => { e.stopPropagation(); navigate(`/my_expenses/${group.representativeId}`); }} className="w-[44px] h-[44px] flex items-center justify-center bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#0085db] hover:border-[#0085db]/30 rounded-[14px] transition-all shadow-sm active:scale-95" title="Review Report"><FiEye size={20} /></button>
                                                                     {isManagerOrAdmin && (
                                                                         <>
-                                                                            <button onClick={(e) => { e.stopPropagation(); handleApprove(group.representativeId, group.billSent, group.hasPendingPayment, group); }} className="w-[44px] h-[44px] flex items-center justify-center bg-green-50 text-green-600 hover:bg-green-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95" title="Authorize Approval"><FiCheck size={20} /></button>
+                                                                            {isCreatorsManager(group) ? (
+                                                                                <button
+                                                                                    onClick={(e) => { e.stopPropagation(); openApprovalReview(group); }}
+                                                                                    className="w-[44px] h-[44px] flex items-center justify-center bg-green-50 text-green-600 hover:bg-green-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95"
+                                                                                    title="Review & Authorize Approval"
+                                                                                >
+                                                                                    <FiCheck size={20} />
+                                                                                </button>
+                                                                            ) : (
+                                                                                <button
+                                                                                    onClick={(e) => { e.stopPropagation(); handleApprove(group.representativeId, group.billSent, group.hasPendingPayment, group); }}
+                                                                                    className="w-[44px] h-[44px] flex items-center justify-center bg-green-50 text-green-600 hover:bg-green-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95"
+                                                                                    title="Authorize Approval"
+                                                                                >
+                                                                                    <FiCheck size={20} />
+                                                                                </button>
+                                                                            )}
                                                                             <button onClick={(e) => { e.stopPropagation(); handleReturn(group.representativeId); }} className="w-[44px] h-[44px] flex items-center justify-center bg-orange-50 text-orange-600 hover:bg-orange-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95" title="Inquire for Correction"><FiCornerUpLeft size={20} /></button>
-                                                                            <button onClick={(e) => { e.stopPropagation(); handleReject(group.representativeId); }} className="w-[44px] h-[44px] flex items-center justify-center bg-orange-50 text-orange-600 hover:bg-orange-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95" title="Place on Hold"><FiX size={20} /></button>
+                                                                            <button onClick={(e) => { e.stopPropagation(); handleOnHold(group.representativeId); }} className="w-[44px] h-[44px] flex items-center justify-center bg-orange-50 text-orange-600 hover:bg-orange-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95" title="Place on Hold"><FiPauseCircle size={20} /></button>
+                                                                            <button onClick={(e) => { e.stopPropagation(); handleReject(group.representativeId); }} className="w-[44px] h-[44px] flex items-center justify-center bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-[14px] transition-all shadow-sm active:scale-95" title="Reject Request"><FiX size={20} /></button>
                                                                         </>
                                                                     )}
                                                                 </div>
@@ -1048,7 +1375,7 @@ const PendingExpenses = () => {
                                                                             {group.billSent === 'Sent' ? (
                                                                                 <FiCheck size={16} className="text-green-600" />
                                                                             ) : (
-                                                                                <FiX size={16} className="text-red-600" />
+                                                                                <FiPauseCircle size={16} className="text-red-600" />
                                                                             )}
                                                                             <span className={`text-[11px] font-black uppercase tracking-widest ${group.billSent === 'Sent' ? 'text-green-700' : 'text-red-700'}`}>
                                                                                 {group.billSent}
@@ -1075,19 +1402,37 @@ const PendingExpenses = () => {
                                                                                     <FiCornerUpLeft size={16} />
                                                                                 </button>
                                                                                 <button
-                                                                                    onClick={(e) => { e.stopPropagation(); handleReject(group.representativeId); }}
+                                                                                    onClick={(e) => { e.stopPropagation(); handleOnHold(group.representativeId); }}
                                                                                     className="flex-1 py-3 bg-orange-50 text-orange-600 border border-orange-100 rounded-xl flex items-center justify-center hover:bg-orange-100 transition-colors shadow-sm"
                                                                                     title="Place on Hold"
                                                                                 >
-                                                                                    <FiX size={16} />
+                                                                                    <FiPauseCircle size={16} />
                                                                                 </button>
                                                                                 <button
-                                                                                    onClick={(e) => { e.stopPropagation(); handleApprove(group.representativeId, group.billSent, group.hasPendingPayment, group); }}
-                                                                                    className="flex-[2] py-3 bg-green-500 text-white rounded-xl flex items-center justify-center gap-2 font-bold text-[11px] uppercase tracking-wider shadow-md hover:bg-green-600 transition-colors"
-                                                                                    title="Approve"
+                                                                                    onClick={(e) => { e.stopPropagation(); handleReject(group.representativeId); }}
+                                                                                    className="flex-1 py-3 bg-red-50 text-red-600 border border-red-100 rounded-xl flex items-center justify-center hover:bg-red-100 transition-colors shadow-sm"
+                                                                                    title="Reject Expense"
                                                                                 >
-                                                                                    <FiCheck size={16} /> Approve
+                                                                                    <FiX size={16} />
                                                                                 </button>
+                                                                                {isCreatorsManager(group) ? (
+                                                                                    <button
+                                                                                        onClick={(e) => { e.stopPropagation(); openApprovalReview(group); }}
+                                                                                        className="flex-[2] py-3 bg-green-500 text-white rounded-xl flex items-center justify-center gap-2 font-bold text-[11px] uppercase tracking-wider shadow-md hover:bg-green-600 transition-colors"
+                                                                                        title="Review & Approve"
+                                                                                    >
+                                                                                        <FiCheck size={16} /> Approve
+                                                                                    </button>
+                                                                                ) : (
+                                                                                    <button
+                                                                                        onClick={(e) => { e.stopPropagation(); handleApprove(group.representativeId, group.billSent, group.hasPendingPayment, group); }}
+                                                                                        className="flex-[2] py-3 bg-green-500 text-white rounded-xl flex items-center justify-center gap-2 font-bold text-[11px] uppercase tracking-wider shadow-md hover:bg-green-600 transition-colors"
+                                                                                        title="Approve"
+                                                                                    >
+                                                                                        <FiCheck size={16} /> Approve
+                                                                                    </button>
+                                                                                )}
+
                                                                             </>
                                                                         )}
                                                                     </div>
@@ -1156,9 +1501,171 @@ const PendingExpenses = () => {
                 </div>
             </div>
 
+            {/* ── Approval Review Modal ── */}
+            {approvalReviewModal.open && (
+                <div
+                    className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
+                    style={{ background: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)' }}
+                    onClick={(e) => { if (e.target === e.currentTarget) setApprovalReviewModal(prev => ({ ...prev, open: false })); }}
+                >
+                    <div
+                        className="bg-white rounded-[24px] shadow-2xl w-full flex flex-col"
+                        style={{ maxWidth: '880px', maxHeight: '88vh' }}
+                    >
+                        {/* Modal Header */}
+                        <div className="flex items-center justify-between px-7 py-5 border-b border-[#E2E8F0] shrink-0" style={{ background: 'linear-gradient(135deg,#f0fdf4,#dcfce7)', borderRadius: '24px 24px 0 0' }}>
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-green-500 flex items-center justify-center shadow-md">
+                                    <FiCheck className="text-white" size={20} />
+                                </div>
+                                <div>
+                                    <h2 className="text-[17px] font-black text-[#1E293B] leading-none">Review & Approve Expenses</h2>
+                                    <p className="text-[11px] font-bold text-[#64748B] uppercase tracking-widest mt-0.5">
+                                        {approvalReviewModal.group?.tripPurpose || 'Expense Batch'} &nbsp;·&nbsp; {approvalReviewModal.group?.cityLocation || ''}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setApprovalReviewModal(prev => ({ ...prev, open: false }))}
+                                className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/70 hover:bg-red-50 text-[#64748B] hover:text-red-500 transition-all border border-[#E2E8F0]"
+                            >
+                                <FiX size={18} />
+                            </button>
+                        </div>
+
+                        {/* Info Banner */}
+                        <div className="mx-7 mt-5 mb-3 flex items-start gap-3 bg-blue-50 border border-blue-100 rounded-[14px] px-4 py-3 shrink-0">
+                            <FiAlertCircle className="text-blue-500 mt-0.5 shrink-0" size={16} />
+                            <p className="text-[12px] font-semibold text-blue-700 leading-relaxed">
+                                All bills are <strong>checked by default</strong>. Uncheck any bill you do <strong>not</strong> want to approve — the employee will be notified individually for each declined bill via in-app notification and email.
+                            </p>
+                        </div>
+
+                        {/* Table Body */}
+                        <div className="overflow-auto flex-1 px-7 pb-2">
+                            {approvalReviewModal.loadingBatch ? (
+                                <div className="flex items-center justify-center py-16">
+                                    <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-[#0085db]" />
+                                </div>
+                            ) : approvalReviewModal.batchExpenses.length === 0 ? (
+                                <div className="text-center py-16 text-[#94A3B8] font-bold uppercase tracking-widest text-sm">No expense items found in this batch.</div>
+                            ) : (
+                                <table className="w-full text-left border-collapse" style={{ minWidth: 580 }}>
+                                    <thead>
+                                        <tr className="border-b-2 border-[#E2E8F0]">
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest">#</th>
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest">Date</th>
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest">Category</th>
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest">Description / Merchant</th>
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest text-right">Amount (₹)</th>
+                                            <th className="py-3 px-3 text-[10px] font-black text-[#64748B] uppercase tracking-widest text-center">Approve</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {approvalReviewModal.batchExpenses.map((exp, idx) => {
+                                            const isChecked = approvalReviewModal.checkedIds.has(exp.id);
+                                            const desc = exp.extractedData?.Description || exp.extractedData?.description || exp.extractedData?.type || exp.merchant || '—';
+                                            return (
+                                                <tr
+                                                    key={exp.id}
+                                                    onClick={() => toggleBillCheck(exp.id)}
+                                                    className={`border-b border-[#F1F5F9] cursor-pointer transition-all ${isChecked
+                                                        ? 'bg-green-50/40 hover:bg-green-50'
+                                                        : 'bg-red-50/30 hover:bg-red-50 opacity-70'
+                                                        }`}
+                                                >
+                                                    <td className="py-3 px-3 text-[12px] font-bold text-[#94A3B8]">{idx + 1}</td>
+                                                    <td className="py-3 px-3 text-[12px] font-semibold text-[#475569]">{exp.date || exp.startDate || '—'}</td>
+                                                    <td className="py-3 px-3">
+                                                        <span className="text-[11px] font-black uppercase tracking-widest bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569] px-2 py-0.5 rounded-lg">
+                                                            {exp.category || '—'}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-3 max-w-[200px]">
+                                                        <p className="text-[12px] font-semibold text-[#1E293B] truncate">{desc}</p>
+                                                    </td>
+                                                    <td className="py-3 px-3 text-right">
+                                                        <span className={`text-[13px] font-black tabular-nums ${isChecked ? 'text-[#0085db]' : 'text-red-400 line-through'
+                                                            }`}>
+                                                            ₹{Number(exp.totalAmount || 0).toLocaleString('en-IN')}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-3 px-3 text-center">
+                                                        <div className="flex justify-center">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={isChecked}
+                                                                onChange={() => toggleBillCheck(exp.id)}
+                                                                onClick={e => e.stopPropagation()}
+                                                                className="w-4 h-4 accent-green-500 cursor-pointer"
+                                                            />
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            )}
+                        </div>
+
+                        {/* Footer Summary + Actions */}
+                        {!approvalReviewModal.loadingBatch && approvalReviewModal.batchExpenses.length > 0 && (() => {
+                            const approvedAmt = approvalReviewModal.batchExpenses
+                                .filter(e => approvalReviewModal.checkedIds.has(e.id))
+                                .reduce((s, e) => s + Number(e.totalAmount || 0), 0);
+                            const declinedCount = approvalReviewModal.batchExpenses.length - approvalReviewModal.checkedIds.size;
+                            return (
+                                <div className="px-7 py-5 border-t border-[#E2E8F0] bg-[#F8FAFC] rounded-b-[24px] shrink-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                                    <div className="flex flex-wrap items-center gap-4">
+                                        <div className="flex items-center gap-2">
+                                            <span className="w-2.5 h-2.5 rounded-full bg-green-500 inline-block" />
+                                            <span className="text-[12px] font-black text-[#475569]">
+                                                Approved: <span className="text-green-600">₹{approvedAmt.toLocaleString('en-IN')}</span>
+                                                &nbsp;({approvalReviewModal.checkedIds.size} bill{approvalReviewModal.checkedIds.size !== 1 ? 's' : ''})
+                                            </span>
+                                        </div>
+                                        {declinedCount > 0 && (
+                                            <div className="flex items-center gap-2">
+                                                <span className="w-2.5 h-2.5 rounded-full bg-red-400 inline-block" />
+                                                <span className="text-[12px] font-black text-red-500">
+                                                    Declined: {declinedCount} bill{declinedCount !== 1 ? 's' : ''} (employee will be notified)
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="flex gap-3">
+                                        <button
+                                            onClick={() => setApprovalReviewModal(prev => ({ ...prev, open: false }))}
+                                            disabled={approvalReviewModal.saving}
+                                            className="px-5 py-2.5 bg-white border border-[#E2E8F0] text-[#64748B] rounded-[12px] text-[12px] font-black uppercase tracking-wider hover:bg-[#F1F5F9] transition-all disabled:opacity-40"
+                                        >
+                                            Cancel
+                                        </button>
+                                        <button
+                                            onClick={handleSaveApproval}
+                                            disabled={approvalReviewModal.saving || approvalReviewModal.checkedIds.size === 0 && approvalReviewModal.batchExpenses.length === 0}
+                                            className="px-6 py-2.5 bg-green-500 text-white rounded-[12px] text-[12px] font-black uppercase tracking-wider hover:bg-green-600 transition-all shadow-md disabled:opacity-40 flex items-center gap-2"
+                                        >
+                                            {approvalReviewModal.saving ? (
+                                                <><div className="w-3.5 h-3.5 border-t-2 border-white rounded-full animate-spin" /> Saving...</>
+                                            ) : (
+                                                <><FiCheck size={14} /> Save Approval</>
+                                            )}
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })()}
+                    </div>
+                </div>
+            )}
+
             {dialogConfig && (
-                <Dialog open={true} onClose={dialogConfig.onCancel} PaperProps={{ sx: { borderRadius: '16px', minWidth: '320px', maxWidth: '500px' } }}>
-                    <DialogTitle sx={{ fontWeight: 'black', pb: 1, color: '#1E293B' }}>{dialogConfig.title}</DialogTitle>
+                <Dialog open={true} onClose={dialogConfig.type === 'alert' ? dialogConfig.onConfirm : dialogConfig.onCancel} sx={{ zIndex: 10000 }} PaperProps={{ sx: { borderRadius: '16px', minWidth: '320px', maxWidth: '520px' } }}>
+                    <DialogTitle sx={{ fontWeight: 'black', pb: 1, color: dialogConfig.type === 'alert' ? '#dc2626' : '#1E293B' }}>
+                        {dialogConfig.title}
+                    </DialogTitle>
                     <DialogContent sx={{ pb: dialogConfig.type === 'prompt' ? 1 : 2 }}>
                         <DialogContentText sx={{ whiteSpace: 'pre-line', fontSize: '14px', color: '#64748B', fontWeight: 600 }}>
                             {dialogConfig.message}
@@ -1179,17 +1686,23 @@ const PendingExpenses = () => {
                         )}
                     </DialogContent>
                     <DialogActions sx={{ px: 3, pb: 2 }}>
-                        <Button onClick={dialogConfig.onCancel} sx={{ fontWeight: 'bold', color: '#64748B' }}>
-                            Cancel
-                        </Button>
+                        {dialogConfig.type !== 'alert' && (
+                            <Button onClick={dialogConfig.onCancel} sx={{ fontWeight: 'bold', color: '#64748B' }}>
+                                Cancel
+                            </Button>
+                        )}
                         <Button
                             onClick={() => dialogConfig.onConfirm(dialogConfig.inputValue)}
                             variant="contained"
                             disableElevation
                             disabled={dialogConfig.type === 'prompt' && dialogConfig.required && !dialogConfig.inputValue.trim()}
-                            sx={{ fontWeight: 'bold', borderRadius: '8px', backgroundColor: '#0085db', '&:hover': { backgroundColor: '#0070ba' } }}
+                            sx={{
+                                fontWeight: 'bold', borderRadius: '8px',
+                                backgroundColor: dialogConfig.type === 'alert' ? '#dc2626' : '#0085db',
+                                '&:hover': { backgroundColor: dialogConfig.type === 'alert' ? '#b91c1c' : '#0070ba' }
+                            }}
                         >
-                            {dialogConfig.type === 'prompt' ? 'Submit' : 'Confirm'}
+                            {dialogConfig.type === 'prompt' ? 'Submit' : dialogConfig.type === 'alert' ? 'Understood' : 'Confirm'}
                         </Button>
                     </DialogActions>
                 </Dialog>

@@ -68,6 +68,7 @@ const AddStationAssets = () => {
         model: '',
         brand: '',
         status: '',
+        remarks:'',
 
         purchase_date: '',
         purchase_cost: '',
@@ -250,18 +251,19 @@ const AddStationAssets = () => {
             // Station assets should share the same sequence logic as HO assets
             const res = await api.get('/assets/next-asset-code');
             const code = res.data.nextCode;
-            if (code && code.startsWith('NMC_AST_')) {
+            if (code && code.startsWith('NMC_AST_ST_')) {
                 const seq = parseInt(code.match(/(\d+)$/)[1], 10);
                 if (!isNaN(seq)) {
                     setBaseAssetCodeSequence(seq);
                     // Initialize first entry after sequence is ready
                     setAssetEntries([{
                         assets_type: '',
-                        assets_code: `NMC_AST_${String(seq).padStart(3, '0')}`,
+                        assets_code: `NMC_AST_ST_${String(seq).padStart(3, '0')}`,
                         category: '',
                         brand: '',
                         model: '',
                         status: '',
+                        remarks:'',
                         mobile_number: '',
                         sim_name: '',
                         plan_type: '',
@@ -281,10 +283,11 @@ const AddStationAssets = () => {
             setBaseAssetCodeSequence(1);
             setAssetEntries([{
                 assets_type: '',
-                assets_code: 'NMC_AST_001',
+                assets_code: 'NMC_AST_ST_001',
                 category: '',
                 brand: '',
                 model: '',
+                remarks:'',
                 status: '',
                 mobile_number: '',
                 sim_name: '',
@@ -316,7 +319,7 @@ const AddStationAssets = () => {
         let maxLocal = base - 1;
 
         currentEntries.forEach(entry => {
-            if (entry.assets_code && entry.assets_code.startsWith('NMC_AST_')) {
+            if (entry.assets_code && entry.assets_code.startsWith('NMC_AST_ST_')) {
                 const match = entry.assets_code.match(/(\d+)$/);
                 if (match) {
                     const num = parseInt(match[1], 10);
@@ -326,7 +329,7 @@ const AddStationAssets = () => {
         });
 
         const nextNum = maxLocal + 1;
-        return `NMC_AST_${String(nextNum).padStart(3, '0')}`;
+        return `NMC_AST_ST_${String(nextNum).padStart(3, '0')}`;
     };
 
     const handleOpenAddDialog = () => {
@@ -351,6 +354,7 @@ const AddStationAssets = () => {
             validity_days: '',
             model: '',
             brand: '',
+            remarks:'',
             status: '',
             purchase_date: '',
             purchase_cost: '',
@@ -370,6 +374,7 @@ const AddStationAssets = () => {
                 brand: '',
                 model: '',
                 status: '',
+                remarks:'',
                 mobile_number: '',
                 sim_name: '',
                 plan_type: '',
@@ -468,6 +473,7 @@ const AddStationAssets = () => {
                 category: '',
                 brand: '',
                 model: '',
+                remarks:'',
                 router_name: '',
                 status: '',
                 mobile_number: '',
@@ -1314,6 +1320,22 @@ const AddStationAssets = () => {
                                                         </button>
                                                     ))}
                                                 </div>
+                                                <div className="p-2 border-t border-gray-100">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setOpenDropdown(null);
+                                                            setSearchTerms({ ...searchTerms, asset_type: '' });
+                                                            navigate('/inventory/assets_type');
+                                                        }}
+                                                        className="w-full flex items-center justify-center gap-1.5 text-sm font-semibold text-blue-600 hover:bg-blue-50 rounded-md py-2 transition-colors"
+                                                    >
+                                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                                                        </svg>
+                                                        Add Asset Type
+                                                    </button>
+                                                </div>
                                             </div>
                                         )}
                                     </div>
@@ -1508,6 +1530,29 @@ const AddStationAssets = () => {
                                         }
                                     />
                                 </Grid>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>
+                                        Remarks
+                                    </Typography>
+                                    <TextField
+                                        fullWidth
+                                        multiline
+                                        minRows={1}
+                                        size="small"
+                                        value={entry.remarks}
+                                        onChange={(e) => handleAssetDetailsChange(entry.id, 'remarks', e.target.value)}
+                                        sx={{
+                                            '& .MuiInputBase-root': {
+                                                alignItems: 'flex-start', // keeps padding aligned nicely when resized
+                                            },
+                                            '& .MuiInputBase-input': {
+                                                resize: 'vertical',   // allows drag-to-resize (use 'both' if you also want horizontal)
+                                                overflow: 'auto',
+                                            },
+                                        }}
+                                    />
+                                </Grid>
+
                             </Grid>
 
                             <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', mt: 3, mb: 1 }}>

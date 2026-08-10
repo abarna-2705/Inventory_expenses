@@ -36,7 +36,8 @@ import {
   Bell,
   User,
   X,
-  Plus
+  Plus,
+  ShoppingCart
 } from 'lucide-react';
 import { FiBell, FiSearch, FiLogOut, FiUser, FiSettings, FiCheckCircle, FiTrash2 } from 'react-icons/fi';
 import { logout, clearError } from '../store/slices/supplierAuthSlice';
@@ -154,6 +155,7 @@ const SupplierNavbar = () => {
     { text: 'Purchase Orders', icon: <BoxIcon {...iconProps} />, path: '/supplier_ordered_products' },
     { text: 'Delivered Products', icon: <BoxIcon {...iconProps} />, path: '/supplier_delivered_products' },
     { text: 'My Product Catalog', icon: <BoxIcon {...iconProps} />, path: '/supplier_catalog' },
+    { text: 'Product Cart Items', icon: <ShoppingCart {...iconProps} />, path: '/supplier_cartItems' },
     // { text: 'My Price Quotes', icon: <BoxIcon {...iconProps} />, path: '/supplier_price_quotes' },
     { text: 'Invoices', icon: <FileText {...iconProps} />, path: '/supplier_invoices' },
     { text: 'Add Invoice', icon: <FileText {...iconProps} />, path: '/supplier_addInvoices2' },

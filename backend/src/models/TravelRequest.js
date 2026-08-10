@@ -19,7 +19,7 @@ const TravelRequest = sequelize.define('TravelRequest', {
         allowNull: false,
         field: 'user_id',
     },
-    
+
     department: {
         type: DataTypes.STRING(120),
         allowNull: false,
@@ -48,6 +48,18 @@ const TravelRequest = sequelize.define('TravelRequest', {
         type: DataTypes.DATEONLY,
         allowNull: false,
         field: 'end_date',
+    },
+
+    from: {
+        type: DataTypes.STRING(150),
+        allowNull: false,
+        field: 'from',
+    },
+
+    to: {
+        type: DataTypes.STRING(150),
+        allowNull: false,
+        field: 'to',
     },
 
     requiredDate: {
@@ -97,7 +109,8 @@ const TravelRequest = sequelize.define('TravelRequest', {
             'pending_ticket_send',
             'approved',
             'returned',
-            'rejected'
+            'rejected',
+            'cancelled'
         ),
         allowNull: false,
         defaultValue: 'draft',
@@ -157,22 +170,40 @@ const TravelRequest = sequelize.define('TravelRequest', {
         field: 'returned_at',
     },
 
-    rejected_by:{
+    rejected_by: {
         type: DataTypes.INTEGER,
         allowNull: true,
         field: 'rejected_by',
     },
 
-    rejected_at:{
+    rejected_at: {
         type: DataTypes.DATE,
         allowNull: true,
         field: 'rejected_at',
     },
 
-    rejected_comments:{
+    rejected_comments: {
         type: DataTypes.TEXT,
         allowNull: true,
         field: 'rejected_comments',
+    },
+
+    cancelReason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'cancel_reason',
+    },
+
+    cancelledBy: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        field: 'cancelled_by',
+    },
+
+    cancelledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'cancelled_at',
     },
 
     originalData: {

@@ -21,7 +21,9 @@ import {
   useMediaQuery,
   useTheme,
   Select,
-  MenuItem
+  MenuItem,
+  ToggleButton,
+  ToggleButtonGroup
 } from '@mui/material';
 import { useDispatch } from 'react-redux';
 import {
@@ -82,8 +84,43 @@ const WorkflowStatus = () => {
   const [itemFilter, setItemFilter] = useState('');
   const [unreadCounts, setUnreadCounts] = useState({});
 
+  // --- NEW filters ---
+  const [progressFilter, setProgressFilter] = useState(''); // '', 'PENDING', 'DELIVERED'
+  const [ownerFilter, setOwnerFilter] = useState('');       // '', 'MINE', 'STAFF', 'APPROVER'
+
+  // --- Selectors MUST come before anything that uses `user` ---
   const { purchaseRequests, purchaseOrders, products } = useSelector((state) => state.procurement);
   const { user } = useSelector((state) => state.auth);
+
+  const userRoleUpper = (user?.role || '').toUpperCase();
+  const userDeptUpper = (user?.department || '').toUpperCase();
+  const isAccountsUser = userDeptUpper.includes('ACCOUNTS');
+  const isElevatedRole = userRoleUpper === 'ADMIN' || userRoleUpper === 'CEO' || isAccountsUser;
+  const isManagerRole = userRoleUpper === 'MANAGER';
+
+  const isRequestApprover = (req) =>
+    Array.isArray(req.approvals) &&
+    req.approvals.some((a) => Number(a.approver?.id) === Number(user?.id));
+
+  const ownerFilterOptions = React.useMemo(() => {
+    if (!user) return [];
+    if (isElevatedRole) {
+      return [
+        { value: '', label: 'All PRs' },
+        { value: 'MINE', label: 'Created By Me' },
+        { value: 'APPROVER', label: 'Approved / Pending My Approval' },
+      ];
+    }
+    if (isManagerRole) {
+      return [
+        { value: '', label: 'All (Dept + Mine)' },
+        { value: 'MINE', label: 'Created By Me' },
+        { value: 'STAFF', label: 'My Department Staff' },
+        { value: 'APPROVER', label: 'Approved By Me' },
+      ];
+    }
+    return [];
+  }, [user, isElevatedRole, isManagerRole]);
 
   const roleScopedRequests = React.useMemo(() => {
     let requests = purchaseRequests || [];
@@ -96,13 +133,11 @@ const WorkflowStatus = () => {
       if (userRole === 'ADMIN' || userRole === 'CEO' || isAccounts) {
         // Can see all PRs - no filter needed
       } else if (userRole === 'MANAGER') {
-        // Manager can see their own PRs AND their department's PRs
-        requests = requests.filter(req => 
-          Number(req.requesterId || req.requestedBy) === Number(user.id) || 
+        requests = requests.filter(req =>
+          Number(req.requesterId || req.requestedBy) === Number(user.id) ||
           (req.department || '').toUpperCase() === userDept
         );
       } else {
-        // Staff can only see their own PRs
         requests = requests.filter(req => Number(req.requesterId || req.requestedBy) === Number(user.id));
       }
     }
@@ -183,6 +218,23 @@ const WorkflowStatus = () => {
       );
     }
 
+    if (progressFilter === 'DELIVERED') {
+      requests = requests.filter((req) => getDisplayStatusForFilter(req) === 'PRODUCT DELIVERED');
+    } else if (progressFilter === 'PENDING') {
+      requests = requests.filter((req) => getDisplayStatusForFilter(req) !== 'PRODUCT DELIVERED');
+    }
+
+    if (ownerFilter === 'MINE') {
+      requests = requests.filter((req) => Number(req.requesterId || req.requestedBy) === Number(user.id));
+    } else if (ownerFilter === 'STAFF') {
+      requests = requests.filter((req) =>
+        Number(req.requesterId || req.requestedBy) !== Number(user.id) &&
+        (req.department || '').toUpperCase() === userDeptUpper
+      );
+    } else if (ownerFilter === 'APPROVER') {
+      requests = requests.filter(isRequestApprover);
+    }
+
     return requests;
   }, [
     roleScopedRequests,
@@ -190,8 +242,11 @@ const WorkflowStatus = () => {
     prNumberFilter,
     statusFilter,
     itemFilter,
+    progressFilter,
+    ownerFilter,
     purchaseOrders,
-    products
+    products,
+    user
   ]);
 
   const fetchUnreadCounts = async () => {
@@ -222,7 +277,7 @@ const WorkflowStatus = () => {
   const handleOpen = async (request) => {
     setSelectedRequest(request);
     setOpen(true);
-    setNewMessage(''); 
+    setNewMessage('');
 
     // Mark as read immediately when opening
     try {
@@ -469,6 +524,7 @@ const WorkflowStatus = () => {
     return request.status;
   };
 
+
   const handleMessageChange = (e) => {
     const value = e.target.value;
     setNewMessage(value);
@@ -511,33 +567,73 @@ const WorkflowStatus = () => {
 
   if (!purchaseRequests.length) {
     return (
-      <Box 
-          sx={{ 
-              display: 'flex', 
-              flexDirection: 'column', 
-              alignItems: 'center', 
-              justifyContent: 'center', 
-              py: 12,
-              opacity: 0.8
-          }}
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          py: 12,
+          opacity: 0.8
+        }}
       >
-          <img 
-              src={`${process.env.PUBLIC_URL}/assets/Nodata.svg`} 
-              alt="No Data" 
-              style={{ width: '140px', height: '140px', marginBottom: '16px' }} 
-          />
-          <Typography variant="h6" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1 }}>
-              No Workflow Data
-          </Typography>
-          <Typography variant="body2" color="textSecondary">
-              Submit a purchase request to track workflow progress here.
-          </Typography>
+        <img
+          src={`${process.env.PUBLIC_URL}/assets/Nodata.svg`}
+          alt="No Data"
+          style={{ width: '140px', height: '140px', marginBottom: '16px' }}
+        />
+        <Typography variant="h6" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1 }}>
+          No Workflow Data
+        </Typography>
+        <Typography variant="body2" color="textSecondary">
+          Submit a purchase request to track workflow progress here.
+        </Typography>
       </Box>
     );
   }
 
   return (
     <>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+          gap: 1.5,
+          mb: 2
+        }}
+      >
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={progressFilter}
+          onChange={(e, val) => setProgressFilter(val ?? '')}
+          sx={{
+            width: '100%',
+            '& .MuiToggleButton-root': {
+              flex: 1,
+              borderRadius: '8px !important',
+            }
+          }}
+        >
+          <ToggleButton value="" sx={{ m: 1 }}>All</ToggleButton>
+          <ToggleButton value="PENDING" sx={{ m: 1 }}>Pending</ToggleButton>
+          <ToggleButton value="DELIVERED" sx={{ m: 1 }}>Product Received</ToggleButton>
+        </ToggleButtonGroup>
+
+        {ownerFilterOptions.length > 0 && (
+          <Select
+            size="small"
+            displayEmpty
+            value={ownerFilter}
+            onChange={(e) => setOwnerFilter(e.target.value)}
+            sx={{ width: '100%', borderRadius: '8px', backgroundColor: 'white' }}
+          >
+            {ownerFilterOptions.map((opt) => (
+              <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+            ))}
+          </Select>
+        )}
+      </Box>
       <Box
         sx={{
           mb: 3,
@@ -550,7 +646,8 @@ const WorkflowStatus = () => {
           }
         }}
       >
-        <Select 
+
+        <Select
           size="small"
           displayEmpty
           value={departmentFilter}
@@ -617,149 +714,151 @@ const WorkflowStatus = () => {
             <MenuItem key={name} value={name}>{name}</MenuItem>
           ))}
         </Select>
+
+
       </Box>
 
       {filteredRequests.length === 0 ? (
-        <Box 
-            sx={{ 
-                display: 'flex', 
-                flexDirection: 'column', 
-                alignItems: 'center', 
-                justifyContent: 'center', 
-                py: 12,
-                opacity: 0.8
-            }}
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            py: 12,
+            opacity: 0.8
+          }}
         >
-            <img 
-                src={`${process.env.PUBLIC_URL}/assets/Nodata.svg`} 
-                alt="No Data" 
-                style={{ width: '140px', height: '140px', marginBottom: '16px' }} 
-            />
-            <Typography variant="h6" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1 }}>
-                No Results Found
-            </Typography>
-            <Typography variant="body2" color="textSecondary">
-                No workflow items match your search criteria.
-            </Typography>
+          <img
+            src={`${process.env.PUBLIC_URL}/assets/Nodata.svg`}
+            alt="No Data"
+            style={{ width: '140px', height: '140px', marginBottom: '16px' }}
+          />
+          <Typography variant="h6" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1 }}>
+            No Results Found
+          </Typography>
+          <Typography variant="body2" color="textSecondary">
+            No workflow items match your search criteria.
+          </Typography>
         </Box>
       ) : (
         <Grid container spacing={2}>
           {filteredRequests.map((request) => (
             <Grid item xs={12} sm={12} md={6} key={request.id}>
-              <Paper 
-                className="mesh-surface" 
-                sx={{ 
-                    p: 2, 
-                    cursor: 'pointer',
-                    '&:hover': { transform: 'translateY(-2px)', transition: 'all 0.2s' }
+              <Paper
+                className="mesh-surface"
+                sx={{
+                  p: 2,
+                  cursor: 'pointer',
+                  '&:hover': { transform: 'translateY(-2px)', transition: 'all 0.2s' }
                 }}
                 onClick={() => handleOpen(request)}
-            >
-              <Box sx={{ 
-                  borderBottom: '1px solid #eee', 
-                  pb: 1, 
-                  mb: 2, 
-                  display: 'flex', 
+              >
+                <Box sx={{
+                  borderBottom: '1px solid #eee',
+                  pb: 1,
+                  mb: 2,
+                  display: 'flex',
                   flexDirection: isUltraCompact ? 'column' : 'row',
                   alignItems: isUltraCompact ? 'flex-start' : 'center',
                   justifyContent: 'space-between',
                   gap: isUltraCompact ? 1.5 : 0
-              }}>
-                <Box>
-                <Typography variant="subtitle2" fontWeight={700} color="primary" sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>
-                  {request.prNumber} ({request.createdByName})
-                </Typography>
-                <Typography variant="caption" color="textSecondary" sx={{ fontSize: isUltraCompact ? '0.7rem' : undefined }}>
-                  Dept:{request.department},
-                  
-                </Typography>
-                <Typography variant="caption" color="textSecondary" sx={{ fontSize: isUltraCompact ? '0.7rem' : undefined }}>
-                  Items: {request.items[0]?.itemDescription}
-                </Typography>
-                </Box>
-                <Chip 
-                  size="small" 
-                  label={getDisplayStatus(request)} 
-                  color={getDisplayStatus(request) === 'ORDERED' || getDisplayStatus(request) === 'PRODUCT DELIVERED' ? 'success' : 'warning'}
-                  sx={{ 
-                    alignSelf: isUltraCompact ? 'flex-start' : 'center',
-                    fontSize: isUltraCompact ? '0.65rem' : undefined
-                  }}
-                />
-              </Box>
+                }}>
+                  <Box>
+                    <Typography variant="subtitle2" fontWeight={700} color="primary" sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>
+                      {request.prNumber} ({request.createdByName})
+                    </Typography>
+                    <Typography variant="caption" color="textSecondary" sx={{ fontSize: isUltraCompact ? '0.7rem' : undefined }}>
+                      Dept:{request.department},
 
-              <Stepper
-                activeStep={getActiveStep(getDisplayStatus(request))}
-                orientation={isUltraCompact ? 'vertical' : 'horizontal'}
-                alternativeLabel={!isUltraCompact}
-                sx={{ 
-                  '& .MuiStepLabel-label': { 
-                    fontSize: isUltraCompact ? '0.75rem' : '0.65rem',
-                    whiteSpace: 'normal',
-                    wordBreak: 'break-word',
-                    textAlign: 'center'
-                  },
-                  '& .MuiStep-root': {
-                    flex: isUltraCompact ? 'none' : '1 1 0px !important',
-                    minWidth: isUltraCompact ? 'auto' : '0 !important',
-                  },
-                  ...(isUltraCompact && {
-                    alignItems: 'stretch',
-                    '& .MuiStep-root': { pb: 1 },
-                    '& .MuiStepConnector-line': {
-                      minHeight: '12px'
-                    },
-                    '& .MuiStepContent-root': {
-                      borderLeft: '1px solid #bdbdbd',
-                      marginLeft: '12px',
-                      paddingLeft: '10px'
-                    }
-                  })
-                }}
-              >
-                {workflowSteps.map((label) => (
-                  <Step key={label}>
-                    <StepLabel>{label}</StepLabel>
-                  </Step>
-                ))}
-              </Stepper>
-
-              <Box sx={{ mt: 2, display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
-                <Badge 
-                  badgeContent={unreadCounts[request.id] || 0} 
-                  color="error"
-                  sx={{ '& .MuiBadge-badge': { top: 5, right: 5 } }}
-                >
-                  <Button 
-                    size="small" 
-                    variant="text" 
-                    startIcon={<ChatIcon fontSize="small" />}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleOpen(request);
+                    </Typography>
+                    <Typography variant="caption" color="textSecondary" sx={{ fontSize: isUltraCompact ? '0.7rem' : undefined }}>
+                      Items: {request.items[0]?.itemDescription}
+                    </Typography>
+                  </Box>
+                  <Chip
+                    size="small"
+                    label={getDisplayStatus(request)}
+                    color={getDisplayStatus(request) === 'ORDERED' || getDisplayStatus(request) === 'PRODUCT DELIVERED' ? 'success' : 'warning'}
+                    sx={{
+                      alignSelf: isUltraCompact ? 'flex-start' : 'center',
+                      fontSize: isUltraCompact ? '0.65rem' : undefined
                     }}
+                  />
+                </Box>
+
+                <Stepper
+                  activeStep={getActiveStep(getDisplayStatus(request))}
+                  orientation={isUltraCompact ? 'vertical' : 'horizontal'}
+                  alternativeLabel={!isUltraCompact}
+                  sx={{
+                    '& .MuiStepLabel-label': {
+                      fontSize: isUltraCompact ? '0.75rem' : '0.65rem',
+                      whiteSpace: 'normal',
+                      wordBreak: 'break-word',
+                      textAlign: 'center'
+                    },
+                    '& .MuiStep-root': {
+                      flex: isUltraCompact ? 'none' : '1 1 0px !important',
+                      minWidth: isUltraCompact ? 'auto' : '0 !important',
+                    },
+                    ...(isUltraCompact && {
+                      alignItems: 'stretch',
+                      '& .MuiStep-root': { pb: 1 },
+                      '& .MuiStepConnector-line': {
+                        minHeight: '12px'
+                      },
+                      '& .MuiStepContent-root': {
+                        borderLeft: '1px solid #bdbdbd',
+                        marginLeft: '12px',
+                        paddingLeft: '10px'
+                      }
+                    })
+                  }}
+                >
+                  {workflowSteps.map((label) => (
+                    <Step key={label}>
+                      <StepLabel>{label}</StepLabel>
+                    </Step>
+                  ))}
+                </Stepper>
+
+                <Box sx={{ mt: 2, display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+                  <Badge
+                    badgeContent={unreadCounts[request.id] || 0}
+                    color="error"
+                    sx={{ '& .MuiBadge-badge': { top: 5, right: 5 } }}
                   >
-                    Workflow Trace
-                  </Button>
-                </Badge>
-              </Box>
-            </Paper>
-          </Grid>
-        ))}
-      </Grid>
+                    <Button
+                      size="small"
+                      variant="text"
+                      startIcon={<ChatIcon fontSize="small" />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpen(request);
+                      }}
+                    >
+                      Workflow Trace
+                    </Button>
+                  </Badge>
+                </Box>
+              </Paper>
+            </Grid>
+          ))}
+        </Grid>
       )}
 
-      <Dialog 
-          open={open} 
-          onClose={handleClose} 
-          maxWidth="md" 
-          fullWidth 
-          
-          fullScreen={isMobile}
-          scroll="paper"
-          PaperProps={{
-              className: 'mesh-surface',
-            sx: {
+      <Dialog
+        open={open}
+        onClose={handleClose}
+        maxWidth="md"
+        fullWidth
+
+        fullScreen={isMobile}
+        scroll="paper"
+        PaperProps={{
+          className: 'mesh-surface',
+          sx: {
             backgroundColor: 'transparent',
             borderRadius: isMobile ? '0px' : '16px',
             m: isMobile ? 0 : 2,
@@ -767,15 +866,15 @@ const WorkflowStatus = () => {
             maxHeight: isMobile ? '80%' : undefined,
             marginTop: isMobile ? 5 : 5,
             // marginBottom: isMobile ? 5 : 5,
-            }
-          }}
+          }
+        }}
       >
-        <DialogTitle sx={{ 
-          pb: 1, 
-          display: 'flex', 
-          justifyContent: 'space-between', 
+        <DialogTitle sx={{
+          pb: 1,
+          display: 'flex',
+          justifyContent: 'space-between',
           alignItems: 'center',
-          pr: 2 
+          pr: 2
         }}>
           <Typography variant="h6" sx={{ fontWeight: 800 }}>
             Full Workflow - {selectedRequest?.prNumber}
@@ -798,14 +897,14 @@ const WorkflowStatus = () => {
           {selectedRequest && (
             <>
               {/* LEFT SIDE: WORKFLOW TRACE */}
-              <Box sx={{ 
+              <Box sx={{
                 flex: { xs: '0 0 52%', md: 1 },
                 minHeight: { xs: 0, md: 'auto' },
-                overflowY: 'auto', 
-                p: { xs: 2, md: 3 }, 
+                overflowY: 'auto',
+                p: { xs: 2, md: 3 },
                 borderRight: { xs: 'none', md: '1px solid #eee' },
                 borderBottom: { xs: '1px solid #eee', md: 'none' },
-                bgcolor: '#fff' 
+                bgcolor: '#fff'
               }}>
                 <Typography variant="subtitle2" sx={{ mb: 2, fontWeight: 800, color: 'primary.main', textTransform: 'uppercase', letterSpacing: '1px' }}>
                   Workflow Timeline
@@ -1011,29 +1110,29 @@ const WorkflowStatus = () => {
               </Box>
 
               {/* RIGHT SIDE: CHAT AREA */}
-              <Box sx={{ 
+              <Box sx={{
                 flex: { xs: '1 1 auto', md: 1 },
                 minHeight: { xs: 0, md: 'auto' },
-                display: 'flex', 
-                flexDirection: 'column', 
-                bgcolor: '#fafafa' 
+                display: 'flex',
+                flexDirection: 'column',
+                bgcolor: '#fafafa'
               }}>
                 <Box sx={{ p: 2, borderBottom: '1px solid #eee' }}>
                   <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'primary.main', textTransform: 'uppercase', letterSpacing: '1px' }}>
                     Purchase Workflow Chat
                   </Typography>
                 </Box>
-                
+
                 <Box sx={{ flexGrow: 1, overflowY: 'auto', p: 3 }}>
                   {chatMessages.map((msg) => (
                     <Box key={msg.id} sx={{ mb: 2 }}>
                       <Typography variant="caption" fontWeight={800} color="primary" sx={{ display: 'block', mb: 0.5 }}>
                         {msg.sender?.firstName} {msg.sender?.lastName}
                       </Typography>
-                      <Box sx={{ 
-                        bgcolor: 'white', 
-                        p: 1.5, 
-                        borderRadius: '12px', 
+                      <Box sx={{
+                        bgcolor: 'white',
+                        p: 1.5,
+                        borderRadius: '12px',
                         boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
                         border: '1px solid #f1f5f9',
                         display: 'inline-block',
@@ -1056,12 +1155,12 @@ const WorkflowStatus = () => {
 
                 <Box sx={{ p: 2, bgcolor: 'white', borderTop: '1px solid #eee' }}>
                   <Box sx={{ display: 'flex', gap: 1, position: 'relative' }}>
-                    <TextField 
-                      size="small" 
-                      fullWidth 
-                      value={newMessage} 
-                      onChange={handleMessageChange} 
-                      placeholder="Type your message..." 
+                    <TextField
+                      size="small"
+                      fullWidth
+                      value={newMessage}
+                      onChange={handleMessageChange}
+                      placeholder="Type your message..."
                       autoComplete="off"
                       sx={{ '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
                     />
@@ -1072,9 +1171,9 @@ const WorkflowStatus = () => {
                         ))}
                       </Box>
                     )}
-                    <Button 
-                      variant="contained" 
-                      onClick={handleSendMessage} 
+                    <Button
+                      variant="contained"
+                      onClick={handleSendMessage}
                       size="small"
                       sx={{ borderRadius: '10px', px: 3 }}
                     >

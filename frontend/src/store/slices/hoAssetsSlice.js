@@ -7,8 +7,9 @@ export const fetchHoAssets = createAsyncThunk(
     'hoAssets/fetchHoAssets',
     async (_, { rejectWithValue }) => {
         try {
-            const response = await api.get('/hoAssets'); // Check endpoint
-            console.log('Thunk response:', response.data);
+            const response = await api.get('/hoAssets', {
+                params: { limit: 1000 } // pull everything; component does its own pagination/filtering
+            });
             return response.data;
         } catch (error) {
             console.error('Thunk error:', error);

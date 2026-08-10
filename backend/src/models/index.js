@@ -37,8 +37,17 @@ const TravelRequest = require('./TravelRequest');
 const AdvanceRequest = require('./AdvanceRequest');
 const AccommodationRequest = require('./AccommodationRequest');
 const RailwayLetter = require('./RailwayLetter');
+const ApprovalFlowSetting = require('./ApprovalFlowSetting');
 const MakeMyTripAccountDetail = require('./MakeMyTripAccountDetail');
 const RefillSubscription = require('./RefillSubscription');
+const AssetAssignmentHistory = require('./AssetAssignmentHistory');
+const HOAssetAssignmentHistory = require('./HOAssetAssignmentHistory');
+const AssetRepairHistory = require('./AssetRepairHistory');
+const HOAssetRepairHistory = require('./HOAssetRepairHistory');
+const AssetLocationTransferHistory = require('./AssetLocationTransferHistory');
+const ExpensePermissionRequest = require('./ExpensePermissionRequest');
+
+
 
 // --- User Associations ---
 NewUser.belongsTo(NewUser, { as: 'manager', foreignKey: 'managerId' });
@@ -297,6 +306,29 @@ HOAssets.belongsTo(Category, {
   as: 'category'
 });
 
+// ✅ One asset -> many history entries
+HOAssets.hasMany(HOAssetAssignmentHistory, {
+  foreignKey: 'asset_id',
+  as: 'assignmentHistory'
+});
+HOAssetAssignmentHistory.belongsTo(HOAssets, {
+  foreignKey: 'asset_id',
+  as: 'hoAsset'
+});
+
+HOAssetAssignmentHistory.belongsTo(NewUser, {
+  foreignKey: 'old_assigned_to',
+  as: 'oldUser'
+});
+HOAssetAssignmentHistory.belongsTo(NewUser, {
+  foreignKey: 'new_assigned_to',
+  as: 'newUser'
+});
+HOAssetAssignmentHistory.belongsTo(NewUser, {
+  foreignKey: 'changed_by',
+  as: 'changedByUser'
+});
+
 NewUser.hasMany(HOAssets, {
   foreignKey: 'createdBy',
   as: 'hoAssets'
@@ -312,6 +344,17 @@ Department.hasMany(HOAssets, {
   as: 'assets'
 });
 
+Asset.hasMany(AssetAssignmentHistory, { foreignKey: 'asset_id', as: 'AssetsassignmentHistory' });
+AssetAssignmentHistory.belongsTo(Asset, { foreignKey: 'asset_id', as: 'STasset' });
+
+Asset.hasMany(AssetLocationTransferHistory, { foreignKey: 'asset_id', as: 'locationTransferHistory' });
+AssetLocationTransferHistory.belongsTo(Asset, { foreignKey: 'asset_id', as: 'LTasset' });
+AssetLocationTransferHistory.belongsTo(NewUser, { foreignKey: 'changed_by', as: 'LTchangedByUser' });
+
+
+AssetAssignmentHistory.belongsTo(NewUser, { foreignKey: 'old_assigned_to', as: 'SToldUser' });
+AssetAssignmentHistory.belongsTo(NewUser, { foreignKey: 'new_assigned_to', as: 'STnewUser' });
+AssetAssignmentHistory.belongsTo(NewUser, { foreignKey: 'changed_by', as: 'STchangedByUser' });
 
 RenewalPlan.belongsTo(Asset, {
   foreignKey: 'asset_id',
@@ -327,6 +370,16 @@ Asset.hasMany(RenewalPlan, {
   foreignKey: 'asset_id',
   as: 'renewalPlans'
 });
+
+Asset.hasMany(AssetRepairHistory, { foreignKey: 'asset_id', as: 'repairHistory' });
+AssetRepairHistory.belongsTo(Asset, { foreignKey: 'asset_id', as: 'asset' });
+AssetRepairHistory.belongsTo(NewUser, { foreignKey: 'created_by', as: 'createdByUser' });
+AssetRepairHistory.belongsTo(NewUser, { foreignKey: 'rejected_by', as: 'rejectedByUser' });
+
+HOAssets.hasMany(HOAssetRepairHistory, { foreignKey: 'asset_id', as: 'repairHistory' });
+HOAssetRepairHistory.belongsTo(HOAssets, { foreignKey: 'asset_id', as: 'hoAsset' });
+HOAssetRepairHistory.belongsTo(NewUser, { foreignKey: 'created_by', as: 'createdByUser' });
+HOAssetRepairHistory.belongsTo(NewUser, { foreignKey: 'rejected_by', as: 'rejectedByUser' });
 
 HOAssets.hasMany(RenewalPlan, {
   foreignKey: 'ho_asset_id',
@@ -539,6 +592,7 @@ NewUser.hasMany(TravelRequest, { foreignKey: 'userId', as: 'travelRequests' });
 // --- Advance Request Associations ---
 AdvanceRequest.belongsTo(NewUser, { foreignKey: 'userId', as: 'requester' });
 NewUser.hasMany(AdvanceRequest, { foreignKey: 'userId', as: 'advanceRequests' });
+AdvanceRequest.belongsTo(NewUser, { as: 'deleter', foreignKey: 'deletedBy' });
 
 // --- Accommodation Request Associations ---
 AccommodationRequest.belongsTo(NewUser, { foreignKey: 'userId', as: 'requester' });
@@ -559,14 +613,21 @@ AssetsType.belongsTo(NewUser, { foreignKey: 'createdBy', as: 'creator' });
 NewUser.hasMany(AssetsType, { foreignKey: 'createdBy', as: 'assetsTypes' });
 
 Category.hasMany(AssetsType, {
-    foreignKey: 'categoryId',
-    as: 'assetsTypes'
+  foreignKey: 'categoryId',
+  as: 'assetsTypes'
 });
 
 AssetsType.belongsTo(Category, {
-    foreignKey: 'categoryId',
-    as: 'category'
+  foreignKey: 'categoryId',
+  as: 'category'
 });
+
+// --- Expense Permission Request Associations ---
+ExpensePermissionRequest.belongsTo(NewUser, { foreignKey: 'userId', as: 'requester' });
+ExpensePermissionRequest.belongsTo(NewUser, { foreignKey: 'approvedBy', as: 'approver' });
+NewUser.hasMany(ExpensePermissionRequest, { foreignKey: 'userId', as: 'expensePermissionRequests' });
+
+const FcmToken = require('./FcmToken');
 
 module.exports = {
   PurchaseOrder,
@@ -614,8 +675,15 @@ module.exports = {
   AssetWarrantyHistory,
   TravelRequest,
   AdvanceRequest,
+  AssetAssignmentHistory,
   AccommodationRequest,
   RailwayLetter,
+  ApprovalFlowSetting,
   MakeMyTripAccountDetail,
-  RefillSubscription
+  RefillSubscription,
+  AssetRepairHistory,
+  AssetLocationTransferHistory,
+  ExpensePermissionRequest,
+  FcmToken
 };
+

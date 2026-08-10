@@ -2,7 +2,7 @@ import React from "react";
 import { useState, useEffect, useCallback } from 'react';
 import { pettyCashAPI } from '../../services/api';
 import { format } from 'date-fns';
-import { FiPlus, FiDollarSign, FiTrendingUp, FiTrendingDown, FiList, FiFilter, FiRefreshCw, FiEye, FiEdit, FiCheck, FiX, FiTrash2, FiSearch, FiFileText, FiDownload, FiArrowLeft, FiChevronDown, FiChevronUp, FiAlertCircle } from 'react-icons/fi';
+import { FiPlus, FiDollarSign, FiTrendingUp, FiTrendingDown, FiList, FiFilter, FiRefreshCw, FiEye, FiEdit, FiCheck, FiX, FiTrash2, FiSearch, FiFileText, FiDownload, FiArrowLeft, FiChevronDown, FiChevronUp, FiAlertCircle, FiRepeat } from 'react-icons/fi';
 import { useSelector } from "react-redux";
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
 import { Snackbar, Alert, useMediaQuery } from '@mui/material';
@@ -137,6 +137,22 @@ const PettyCash = () => {
         endDate: '',
     });
 
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'date' | 'amount' | 'category' | 'status'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
     };
@@ -181,8 +197,19 @@ const PettyCash = () => {
         }
     }, [filters, itemsPerPage]);
 
-    const handleRecalculate = async () => {
-        if (!window.confirm('This will recalculate all historical running balances. Proceed?')) return;
+    const [recalculateConfirmOpen, setRecalculateConfirmOpen] = useState(false);
+    const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+    const [pendingApproveId, setPendingApproveId] = useState(null);
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [isProcessingAction, setIsProcessingAction] = useState(false);
+
+    const handleRecalculate = () => {
+        setRecalculateConfirmOpen(true);
+    };
+
+    const handleConfirmRecalculate = async () => {
+        setIsProcessingAction(true);
         try {
             setLoading(true);
             await pettyCashAPI.recalculateBalances();
@@ -193,9 +220,10 @@ const PettyCash = () => {
             setSnackbar({ open: true, message: 'Failed to recalculate balances: ' + (e.response?.data?.message || e.message), severity: 'error' });
         } finally {
             setLoading(false);
+            setIsProcessingAction(false);
+            setRecalculateConfirmOpen(false);
         }
     };
-
 
     useEffect(() => {
         fetchSummary();
@@ -273,14 +301,26 @@ const PettyCash = () => {
     };
 
     // ── Approve ────────────────────────────────────────────────────────────────
-    const handleApprove = async (id) => {
-        if (!window.confirm('Approve this petty cash entry?')) return;
+    const handleApprove = (id) => {
+        setPendingApproveId(id);
+        setApproveConfirmOpen(true);
+    };
+
+    const handleConfirmApprove = async () => {
+        if (!pendingApproveId) return;
+        setIsProcessingAction(true);
         try {
-            await pettyCashAPI.approve(id);
+            await pettyCashAPI.approve(pendingApproveId);
             fetchSummary();
             fetchEntries(page);
+            setSnackbar({ open: true, message: 'Petty cash entry approved!', severity: 'success' });
         } catch (e) {
             console.error('Approve error', e);
+            setSnackbar({ open: true, message: e.response?.data?.message || 'Failed to approve entry', severity: 'error' });
+        } finally {
+            setIsProcessingAction(false);
+            setApproveConfirmOpen(false);
+            setPendingApproveId(null);
         }
     };
 
@@ -298,14 +338,26 @@ const PettyCash = () => {
     };
 
     // ── Delete ─────────────────────────────────────────────────────────────────
-    const handleDelete = async (id) => {
-        if (!window.confirm('Delete this entry? This cannot be undone.')) return;
+    const handleDelete = (id) => {
+        setPendingDeleteId(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteId) return;
+        setIsProcessingAction(true);
         try {
-            await pettyCashAPI.remove(id);
+            await pettyCashAPI.remove(pendingDeleteId);
             fetchSummary();
             fetchEntries(page);
+            setSnackbar({ open: true, message: 'Entry deleted successfully.', severity: 'success' });
         } catch (e) {
             console.error('Delete error', e);
+            setSnackbar({ open: true, message: e.response?.data?.message || 'Failed to delete entry', severity: 'error' });
+        } finally {
+            setIsProcessingAction(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteId(null);
         }
     };
 
@@ -317,6 +369,24 @@ const PettyCash = () => {
     };
 
     const totalPages = Math.ceil(total / itemsPerPage);
+
+    const sortedEntries = React.useMemo(() => {
+        const arr = [...entries];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'amount') {
+                cmp = (Number(a.amount) || 0) - (Number(b.amount) || 0);
+            } else if (sortBy === 'category') {
+                cmp = String(a.category || '').localeCompare(String(b.category || ''));
+            } else if (sortBy === 'status') {
+                cmp = String(a.approvalStatus || '').localeCompare(String(b.approvalStatus || ''));
+            } else { // 'date'
+                cmp = new Date(a.date || 0) - new Date(b.date || 0);
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [entries, sortBy, sortOrder]);
 
     return (
         <div className="min-h-screen bg-page p-4 md:p-8 font-sans" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -440,6 +510,59 @@ const PettyCash = () => {
                                 </div>
 
                                 <div className="flex items-center gap-3">
+                                    {/* Sort dropdown */}
+                                    <div className="relative shrink-0" ref={sortMenuRef}>
+                                        <button
+                                            onClick={() => setSortMenuOpen(prev => !prev)}
+                                            className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-white border border-eef0f8 text-[#334155] px-6 h-[64px] rounded-2xl font-black text-xs uppercase tracking-widest hover:border-brand hover:text-brand transition-all active:scale-95"
+                                        >
+                                            <FiRepeat className="rotate-90" size={18} />
+                                            <span>Sort</span>
+                                            <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                        </button>
+
+                                        {sortMenuOpen && (
+                                            <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                                <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                                {[
+                                                    { key: 'date', label: 'Date' },
+                                                    { key: 'amount', label: 'Amount' },
+                                                    { key: 'category', label: 'Category' },
+                                                    { key: 'status', label: 'Review Status' },
+                                                ].map(opt => (
+                                                    <button
+                                                        key={opt.key}
+                                                        onClick={() => setSortBy(opt.key)}
+                                                        className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                    >
+                                                        <span className="w-4 flex justify-center">
+                                                            {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                        </span>
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+
+                                                <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                                {[
+                                                    { key: 'asc', label: 'Ascending' },
+                                                    { key: 'desc', label: 'Descending' },
+                                                ].map(opt => (
+                                                    <button
+                                                        key={opt.key}
+                                                        onClick={() => setSortOrder(opt.key)}
+                                                        className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                    >
+                                                        <span className="w-4 flex justify-center">
+                                                            {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                        </span>
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
                                     <button
                                         onClick={() => {
                                             setFilters({ type: '', category: '', approvalStatus: '', startDate: '', endDate: '' });
@@ -491,7 +614,7 @@ const PettyCash = () => {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-eef0f8">
-                                    {entries.map(entry => {
+                                    {sortedEntries.map(entry => {
                                         const isExpanded = expandedRow === entry.id;
                                         return (
                                             <React.Fragment key={entry.id}>
@@ -1081,7 +1204,32 @@ const PettyCash = () => {
                                         step="0.01"
                                         min="0.01"
                                         value={form.amount}
-                                        onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
+                                        onKeyDown={(e) => {
+                                            // Block -, +, e and E
+                                            if (["-", "+", "e", "E"].includes(e.key)) {
+                                                e.preventDefault();
+                                            }
+                                        }}
+                                        onChange={(e) => {
+                                            const value = e.target.value;
+
+                                            // Allow empty value while editing
+                                            if (value === "") {
+                                                setForm((f) => ({
+                                                    ...f,
+                                                    amount: ""
+                                                }));
+                                                return;
+                                            }
+
+                                            // Allow only positive values
+                                            if (Number(value) >= 0) {
+                                                setForm((f) => ({
+                                                    ...f,
+                                                    amount: value
+                                                }));
+                                            }
+                                        }}
                                         className="w-full h-14 px-6 bg-brand/5 border-2 border-brand/10 focus:border-brand rounded-2xl text-[16px] font-black text-brand outline-none transition-all"
                                         required
                                     />
@@ -1277,6 +1425,105 @@ const PettyCash = () => {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
+
+            {/* Recalculate Confirmation Modal */}
+            {recalculateConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
+                                <FiRefreshCw className="text-amber-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Recalculate Balances?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">This will recalculate all historical running balances.</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => setRecalculateConfirmOpen(false)}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmRecalculate}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#0085db] text-white rounded-xl font-bold text-[13px] hover:bg-blue-600 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Processing...' : 'Proceed'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Approve Confirmation Modal */}
+            {approveConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
+                                <FiCheck className="text-emerald-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Approve Entry?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">Are you sure you want to approve this petty cash entry?</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => { setApproveConfirmOpen(false); setPendingApproveId(null); }}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmApprove}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-[13px] hover:bg-emerald-700 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Approving...' : 'Approve'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Delete Confirmation Modal */}
+            {deleteConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center shrink-0">
+                                <FiTrash2 className="text-red-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Delete Entry?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">This entry will be removed permanently.</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => { setDeleteConfirmOpen(false); setPendingDeleteId(null); }}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-red-600 text-white rounded-xl font-bold text-[13px] hover:bg-red-700 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Deleting...' : 'Delete'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div >
     );
 };

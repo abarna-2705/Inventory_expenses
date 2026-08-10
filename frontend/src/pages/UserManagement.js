@@ -46,6 +46,12 @@ const ROLE_OPTIONS = [
   { value: 'STAFF', label: 'Staff' }
 ];
 
+const MODULE_PERMISSION_OPTIONS = [
+  { value: 'INVENTORY', label: 'Inventory' },
+  { value: 'EXPENSES', label: 'Expenses' },
+  { value: 'BOTH', label: 'Inventory & Expenses' },
+];
+
 const STATUS_FILTERS = [
   { value: 'active', label: 'Active' },
   { value: 'inactive', label: 'Inactive' },
@@ -59,7 +65,8 @@ const initialFormState = {
   email: '',
   username: '',
   password: '',
-  role: 'staff',
+  role: 'STAFF',
+  modulePermission: 'INVENTORY',
   department: '',
   location: '',
   managerType: '',
@@ -318,6 +325,17 @@ const UserManagement = () => {
   const [openDropdown, setOpenDropdown] = useState(null); // 'role', 'department', 'status', 'managerType', 'managerId'
   const [searchTerms, setSearchTerms] = useState({ role: '', department: '', status: '', managerType: '', managerId: '' });
 
+  const [sortBy, setSortBy] = useState('name');
+  const [sortOrder, setSortOrder] = useState('asc');
+
+  const SORT_OPTIONS = [
+    { value: 'name', label: 'Name' },
+    { value: 'role', label: 'Role' },
+    { value: 'department', label: 'Department' },
+    { value: 'status', label: 'Status' },
+    { value: 'lastLogin', label: 'Last Login' },
+  ];
+
   // Styles for Tailwind Dropdowns
   const dropdownPanelStyle = "absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-[8px] shadow-2xl z-[100] overflow-hidden";
   const dropdownTriggerStyle = "w-full flex items-center justify-between px-3 py-1.5 border border-black/20 rounded-[8px] bg-[#F8FAFC] text-gray-700 hover:border-gray-400 focus:outline-none focus:border-[#0085db] focus:ring-2 focus:ring-[#0085db]/10 transition-all duration-200 h-[40px] text-sm";
@@ -333,6 +351,7 @@ const UserManagement = () => {
   const currentUserDepartment = currentUser?.department || '';
   const isCEO = currentUser?.role === "CEO";
   const isStaff = currentUser?.role === 'STAFF';
+  const isManager = currentUser?.role === 'MANAGER';
 
   const loadUsers = useCallback(() => {
     const params = {
@@ -341,20 +360,18 @@ const UserManagement = () => {
       status: filters.status || 'all',
     };
 
-    if (filters.search) {
-      params.search = filters.search;
-    }
+    if (filters.search) params.search = filters.search;
+    if (filters.role) params.role = filters.role;
 
-    if (filters.role) {
-      params.role = filters.role;
-    }
-
-    if (filters.department) {
+    // Managers are always scoped to their own department; only admin/CEO can pick freely
+    if (isManager) {
+      params.department = currentUserDepartment;
+    } else if (filters.department) {
       params.department = filters.department;
     }
 
     dispatch(fetchUsers(params));
-  }, [dispatch, page, rowsPerPage, filters]);
+  }, [dispatch, page, rowsPerPage, filters, isManager, currentUserDepartment]);
 
   useEffect(() => {
     loadUsers();
@@ -401,6 +418,10 @@ const UserManagement = () => {
     dispatch(setFilters({ department: event.target.value }));
     setPage(0);
   };
+
+  useEffect(() => {
+    setPage(0);
+  }, [sortBy, sortOrder]);
 
   const handleChangePage = (event, newPage) => {
     setPage(newPage);
@@ -498,7 +519,8 @@ const UserManagement = () => {
         email: user.email || '',
         username: user.username || '',
         password: '',
-        role: user.role || 'staff',
+        role: user.role || 'STAFF',
+        modulePermission: user.role === 'CEO' ? 'BOTH' : (user.modulePermission || 'INVENTORY'),
         department: user.department || '',
         phone: user.phone || '',
         isActive: Boolean(user.isActive),
@@ -588,9 +610,27 @@ const UserManagement = () => {
 
         if (isAdmin) {
           payload.role = formData.role;
+          payload.modulePermission = formData.role === 'CEO' ? 'BOTH' : formData.modulePermission;
           payload.isActive = formData.isActive ? true : false;
           payload.managerId = formData.managerId ? Number(formData.managerId) : null;
         }
+
+        const isBeingActivated = editingUser.isActive === false && formData.isActive === true;
+
+        if (
+          isAdmin &&
+          isBeingActivated &&
+          formData.role !== 'CEO' &&
+          formData.modulePermission === 'INVENTORY'
+        ) {
+          setSnackbar({
+            open: true,
+            message:
+              "This user’s module permission is set to Inventory by default. Should it be changed?",
+            severity: 'warning',
+          });
+        }
+
 
         const updatedUser = await dispatch(updateUser({ id: editingUser.id, data: payload })).unwrap();
         // If editing own profile, keep auth state in sync so sidebar reflects changes
@@ -605,6 +645,7 @@ const UserManagement = () => {
           firstName: formData.firstName.trim(),
           lastName: formData.lastName.trim(),
           role: formData.role,
+          modulePermission: formData.role === 'CEO' ? 'BOTH' : formData.modulePermission,
           location: formData.location || null,
           managerType: formData.managerType || null,
           managerId: formData.managerId ? Number(formData.managerId) : null,
@@ -623,46 +664,57 @@ const UserManagement = () => {
     }
   };
 
-  const handleDeactivateUser = async (userId) => {
-    const target = users.find((item) => item.id === userId);
-    if (!target) {
-      return;
-    }
+  const [confirmDialog, setConfirmDialog] = useState({
+    open: false,
+    type: '', // 'deactivate' | 'permanentDelete'
+    user: null
+  });
+  const [actionProcessing, setActionProcessing] = useState(false);
 
+  const handleDeactivateUser = (userId) => {
+    const target = users.find((item) => item.id === userId || item._id === userId);
+    if (!target) return;
     if (target.id === currentUser?.id) {
       setFormError('You cannot deactivate your own account.');
       return;
     }
-
-    const confirmDeactivate = window.confirm('Deactivate this user? They will no longer be able to sign in.');
-    if (!confirmDeactivate) {
-      return;
-    }
-
-    try {
-      await dispatch(deactivateUser(userId)).unwrap();
-      await refreshAfterMutation();
-    } catch (err) {
-      setFormError(typeof err === 'string' ? err : 'Failed to deactivate user.');
-    }
+    setConfirmDialog({ open: true, type: 'deactivate', user: target });
   };
 
-  const handlePermanentDeleteUser = async (userId) => {
-    const target = users.find((item) => item.id === userId);
+  const handlePermanentDeleteUser = (userId) => {
+    const target = users.find((item) => item.id === userId || item._id === userId);
     if (!target) return;
     if (target.id === currentUser?.id) {
       setFormError('You cannot permanently delete your own account.');
       return;
     }
-    const confirmDelete = window.confirm(`PERMANENTLY DELETE "${target.firstName} ${target.lastName}"?\n\nThis will remove the user from the database and CANNOT be undone.`);
-    if (!confirmDelete) return;
+    setConfirmDialog({ open: true, type: 'permanentDelete', user: target });
+  };
+
+  const handleConfirmAction = async () => {
+    const { type, user } = confirmDialog;
+    if (!user) return;
+    setActionProcessing(true);
     try {
-      await dispatch(permanentDeleteUser(userId)).unwrap();
+      if (type === 'deactivate') {
+        await dispatch(deactivateUser(user.id)).unwrap();
+        setSnackbar({ open: true, message: 'User deactivated successfully', severity: 'success' });
+      } else if (type === 'permanentDelete') {
+        await dispatch(permanentDeleteUser(user.id)).unwrap();
+        setSnackbar({ open: true, message: 'User permanently deleted', severity: 'success' });
+      }
       await refreshAfterMutation();
     } catch (err) {
-      const msg = typeof err === 'string' ? err : 'Failed to permanently delete user.';
+      const msg = typeof err === 'string' ? err : 'Failed to complete action.';
       setSnackbar({ open: true, message: msg, severity: 'error' });
+    } finally {
+      setActionProcessing(false);
+      setConfirmDialog({ open: false, type: '', user: null });
     }
+  };
+
+  const handleCancelAction = () => {
+    setConfirmDialog({ open: false, type: '', user: null });
   };
 
   const handleResetPassword = async () => {
@@ -712,7 +764,53 @@ const UserManagement = () => {
     }
   };
 
-  const usersList = useMemo(() => (Array.isArray(users) ? users : []), [users]);
+  const usersList = useMemo(() => {
+    const arr = Array.isArray(users) ? [...users] : [];
+    arr.sort((a, b) => {
+      let valA, valB;
+      switch (sortBy) {
+        case 'role':
+          valA = (a.role || '').toLowerCase();
+          valB = (b.role || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'department':
+          valA = (a.department || '').toLowerCase();
+          valB = (b.department || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'status': {
+          const rank = (u) => (!u.isApproved ? 0 : u.isActive ? 2 : 1);
+          valA = rank(a);
+          valB = rank(b);
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        }
+        case 'lastLogin':
+          valA = a.lastLogin ? new Date(a.lastLogin).getTime() : 0;
+          valB = b.lastLogin ? new Date(b.lastLogin).getTime() : 0;
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        case 'name':
+        default:
+          valA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+          valB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+    });
+    return arr;
+  }, [users, sortBy, sortOrder]);
+
+  const visibleUsers = useMemo(() => {
+    if (isStaff) {
+      return usersList.filter((user) => user.id === currentUser?.id);
+    }
+    if (isManager) {
+      return usersList.filter(
+        (user) =>
+          user.id === currentUser?.id ||
+          (user.department && user.department === currentUserDepartment)
+      );
+    }
+    // ADMIN / CEO see everyone
+    return usersList;
+  }, [usersList, isStaff, isManager, currentUser?.id, currentUserDepartment]);
 
   const ceoProfile = useMemo(() => (
     usersList.find((user) => {
@@ -738,7 +836,7 @@ const UserManagement = () => {
   }, [dialogOpen, editingUser, departments, filters.department, currentUserDepartment, formData.department]);
 
   const statusSummary = useMemo(() => (
-    usersList.reduce(
+    visibleUsers.reduce(
       (acc, user) => {
         acc.total += 1;
         if (user.approvalStatus === 'pending') {
@@ -752,9 +850,9 @@ const UserManagement = () => {
       },
       { total: 0, active: 0, pending: 0, inactive: 0 }
     )
-  ), [usersList]);
+  ), [visibleUsers]);
 
-  const totalUsers = pagination?.totalUsers ?? statusSummary.total;
+  const totalUsers = isStaff ? statusSummary.total : pagination?.totalUsers ?? statusSummary.total;
 
   const metricCards = useMemo(() => ([
     {
@@ -1102,6 +1200,56 @@ const UserManagement = () => {
                 </div>
               )}
             </div>
+
+            <div className="relative flex-1 min-w-[140px] sm:w-[170px] sm:flex-none custom-dropdown">
+              <button
+                type="button"
+                onClick={() => setOpenDropdown(openDropdown === 'sort-by' ? null : 'sort-by')}
+                className={dropdownTriggerStyle}
+              >
+                <span className="text-gray-800 font-medium">
+                  Sort: {SORT_OPTIONS.find(s => s.value === sortBy)?.label}
+                </span>
+                <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'sort-by' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+              {openDropdown === 'sort-by' && (
+                <div className={dropdownPanelStyle}>
+                  <div className="max-h-40 overflow-y-auto py-1">
+                    {SORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={dropdownItemStyle}
+                        onClick={() => {
+                          setSortBy(opt.value);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        {sortBy === opt.value ? '✓ ' : ''}{opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="border-t border-gray-100 max-h-40 overflow-y-auto py-1">
+                    <button
+                      type="button"
+                      className={dropdownItemStyle}
+                      onClick={() => { setSortOrder('asc'); setOpenDropdown(null); }}
+                    >
+                      {sortOrder === 'asc' ? '✓ ' : ''}Ascending
+                    </button>
+                    <button
+                      type="button"
+                      className={dropdownItemStyle}
+                      onClick={() => { setSortOrder('desc'); setOpenDropdown(null); }}
+                    >
+                      {sortOrder === 'desc' ? '✓ ' : ''}Descending
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </Stack>
         </Stack>
       </Paper>
@@ -1156,7 +1304,7 @@ const UserManagement = () => {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && usersList.length === 0 && (
+            {loading && visibleUsers.length === 0 && (
               <TableRow>
                 <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                   Loading users...
@@ -1164,7 +1312,7 @@ const UserManagement = () => {
               </TableRow>
             )}
 
-            {!loading && usersList.length === 0 && (
+            {!loading && visibleUsers.length === 0 && (
               <TableRow>
                 <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                   No users found.
@@ -1172,7 +1320,7 @@ const UserManagement = () => {
               </TableRow>
             )}
 
-            {usersList.map((user, index) => {
+            {visibleUsers.map((user, index) => {
               const isSelf = user.id === currentUser?.id;
               const isExpanded = expandedId === user.id;
               const roleLabel = ROLE_OPTIONS.find((role) => role.value === user.role)?.label || user.role;
@@ -1420,13 +1568,13 @@ const UserManagement = () => {
             </select>
           </Box>
           <span style={{ fontSize: 14, color: '#475569' }}>
-            {page * rowsPerPage + 1}–{Math.min((page + 1) * rowsPerPage, pagination.totalUsers ?? usersList.length)} of {pagination.totalUsers ?? usersList.length}
+            {page * rowsPerPage + 1}–{Math.min((page + 1) * rowsPerPage, pagination.totalUsers ?? visibleUsers.length)} of {pagination.totalUsers ?? visibleUsers.length}
           </span>
           <Box sx={{ display: 'flex', gap: 0.5 }}>
             <IconButton size="small" onClick={(e) => handleChangePage(e, page - 1)} disabled={page === 0}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6" /></svg>
             </IconButton>
-            <IconButton size="small" onClick={(e) => handleChangePage(e, page + 1)} disabled={(page + 1) * rowsPerPage >= (pagination.totalUsers ?? usersList.length)}>
+            <IconButton size="small" onClick={(e) => handleChangePage(e, page + 1)} disabled={(page + 1) * rowsPerPage >= (pagination.totalUsers ?? visibleUsers.length)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
             </IconButton>
           </Box>
@@ -1572,6 +1720,7 @@ const UserManagement = () => {
                             setFormData((prev) => ({
                               ...prev,
                               role: role.value,
+                              modulePermission: role.value === 'CEO' ? 'BOTH' : prev.modulePermission,
                               managerType: '',
                               managerId: ''
                             }));
@@ -1585,6 +1734,30 @@ const UserManagement = () => {
                   </div>
                 )}
               </div>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Module Permission *</Typography>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                value={formData.role === 'CEO' ? 'BOTH' : formData.modulePermission}
+                onChange={(event) => setFormData((prev) => ({ ...prev, modulePermission: event.target.value }))}
+                disabled={formData.role === 'CEO'}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: '8px',
+                    backgroundColor: '#F8FAFC',
+                    '& fieldset': { borderColor: 'rgba(0,0,0,0.2)' }
+                  }
+                }}
+              >
+                {MODULE_PERMISSION_OPTIONS.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
             {formData.role !== "CEO" && formData.role !== "ADMIN" && (
               <>
@@ -1980,6 +2153,48 @@ const UserManagement = () => {
             disabled={!resetTarget || resettingUserId === resetTarget.id}
           >
             {resettingUserId === resetTarget?.id ? 'Resetting…' : 'Reset Password'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Confirmation Dialog for Deactivate / Permanent Delete */}
+      <Dialog
+        open={confirmDialog.open}
+        onClose={handleCancelAction}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+          {confirmDialog.type === 'permanentDelete' ? 'Permanently Delete User?' : 'Deactivate User?'}
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            {confirmDialog.type === 'permanentDelete'
+              ? `Are you sure you want to PERMANENTLY delete "${confirmDialog.user?.firstName || ''} ${confirmDialog.user?.lastName || ''}"? This will remove the user from the database and CANNOT be undone.`
+              : `Are you sure you want to deactivate "${confirmDialog.user?.firstName || ''} ${confirmDialog.user?.lastName || ''}"? They will no longer be able to sign in.`}
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <Button
+            onClick={handleCancelAction}
+            disabled={actionProcessing}
+            sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmAction}
+            disabled={actionProcessing}
+            sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+          >
+            {actionProcessing
+              ? 'Processing...'
+              : confirmDialog.type === 'permanentDelete'
+                ? 'Permanently Delete'
+                : 'Deactivate'}
           </Button>
         </DialogActions>
       </Dialog>

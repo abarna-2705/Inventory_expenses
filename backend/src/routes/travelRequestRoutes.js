@@ -10,6 +10,7 @@ const { auth } = require('../middleware/auth');
 const { notifyFinanceStaff, notifyNextStep } = require('../utils/requestNotificationService');
 const { STATUS, getInitialStatus, getNextStatus } = require('../utils/requestWorkflowService');
 const { sendEmail } = require('../utils/emailService');
+const { sendPushNotification } = require('../services/fcmService');
 
 const travelRequestUploadDir = path.join(process.cwd(), 'uploads', 'TravelRequestImg');
 if (!fs.existsSync(travelRequestUploadDir)) {
@@ -156,6 +157,8 @@ router.post(
             tripPurpose,
             startDate,
             endDate,
+            from,
+            to,
             requiredDate,
             justification,
             specification,
@@ -173,6 +176,8 @@ router.post(
         if (!tripPurpose) errors.push('Trip purpose is required');
         if (!startDate) errors.push('Start date is required');
         if (!endDate) errors.push('End date is required');
+        if (!from) errors.push('From is required');
+        if (!to) errors.push('To is required');
         if (!lineItemsWithTickets || !Array.isArray(lineItemsWithTickets) || lineItemsWithTickets.length === 0) {
             errors.push('At least one line item is required');
         }
@@ -189,7 +194,11 @@ router.post(
             const trNumber = await generateTRNumber();
 
             // Determine initial status based on user role & department
-            const initialStatus = getInitialStatus(req.user);
+            const initialStatus = await getInitialStatus(req.user, 'Travel', {
+                lineItems: lineItemsWithTickets,
+                totalAmount,
+            });
+
 
             // Create travel request record
             const travelRequest = await TravelRequest.create({
@@ -201,6 +210,8 @@ router.post(
                 travelCity: null,
                 startDate,
                 endDate,
+                from,
+                to,
                 requiredDate: requiredDate || null,
                 justification: justification || null,
                 specification: specification || null,
@@ -224,18 +235,7 @@ router.post(
                 status: travelRequest.status,
             });
 
-            // Send notifications to Finance Staff
-            try {
-                const creator = await NewUser.findByPk(req.user.id);
-                // For Travel, we can use tripPurpose as the category or the first booking type
-                const category = travelRequest.tripPurpose || 'Travel';
-                await notifyFinanceStaff(travelRequest, 'Travel Request', category, creator);
-                await notifyNextStep(travelRequest, 'Travel Request', travelRequest.status);
-            } catch (notifErr) {
-                console.error('[Notification] Error triggering Travel Request notifications:', notifErr);
-            }
-
-            return res.status(201).json({
+            const responseData = {
                 success: true,
                 message: 'Travel request submitted successfully',
                 data: {
@@ -245,7 +245,26 @@ router.post(
                     totalAmount: travelRequest.totalAmount,
                     ticketDetailsPath: travelRequest.ticketDetailsPath,
                 },
-            });
+            };
+
+            res.status(201).json(responseData);
+
+            (async () => {
+                try {
+                    const creator = await NewUser.findByPk(req.user.id);
+                    const category = travelRequest.tripPurpose || 'Travel';
+                    notifyFinanceStaff(travelRequest, 'Travel Request', category, creator).catch((notifErr) => {
+                        console.error('[Notification] Error triggering Travel Request notifications:', notifErr);
+                    });
+                    notifyNextStep(travelRequest, 'Travel Request', travelRequest.status).catch((notifErr) => {
+                        console.error('[Notification] Error triggering Travel Request next-step notifications:', notifErr);
+                    });
+                } catch (notifErr) {
+                    console.error('[Notification] Error preparing Travel Request notifications:', notifErr);
+                }
+            })();
+
+            return;
         } catch (error) {
             console.error('? Error creating travel request:', error);
             return res.status(500).json({
@@ -305,8 +324,10 @@ router.get(
             const role = (req.user.role || '').toUpperCase();
             const dept = (req.user.department || '').toLowerCase();
             const isAccounts = dept === 'accounts' || dept === 'finance';
+            const isCeo = role === 'CEO';
 
-            let where = { isDeleted: false };
+            // CEO sees ALL records (including soft-deleted); others only see non-deleted
+            let where = isCeo ? {} : { isDeleted: false };
 
             if (role === 'CEO' || role === 'ADMIN' || isAccounts) {
                 // See all
@@ -400,7 +421,7 @@ router.put(
             // CEO-rejected/returned requests can be updated by Finance for price revision
             const isFinance = (req.user.department || '').toLowerCase() === 'accounts' || (req.user.department || '').toLowerCase() === 'finance';
             const forbiddenStatuses = isFinance ? ['approved', 'confirmed'] : ['approved', 'confirmed', 'rejected'];
-            
+
             if (forbiddenStatuses.includes(request.status)) {
                 return res.status(403).json({
                     success: false,
@@ -413,7 +434,7 @@ router.put(
             const hasOwn = (key) => Object.prototype.hasOwnProperty.call(body, key);
             const uploadedFiles = Array.isArray(req.files) ? req.files : [];
             const updatedFields = {};
-            const allowedFields = ['priority', 'tripPurpose', 'startDate', 'endDate', 'requiredDate', 'justification', 'specification', 'lineItems', 'totalAmount'];
+            const allowedFields = ['priority', 'tripPurpose', 'startDate', 'endDate','from','to', 'requiredDate', 'justification', 'specification', 'lineItems', 'totalAmount'];
 
             for (const field of allowedFields) {
                 if (hasOwn(field)) {
@@ -437,7 +458,7 @@ router.put(
             // Transition status if updated by Finance after rejection/return
             if (isFinance && (request.status === STATUS.REJECTED || request.status === STATUS.RETURNED)) {
                 updatedFields.status = STATUS.PENDING_CEO;
-                
+
                 // Fetch requester for email
                 const requester = await NewUser.findByPk(request.userId);
 
@@ -450,6 +471,9 @@ router.put(
                         type: 'Travel Request',
                         title: 'Request Updated & Resubmitted',
                         message,
+                        entityType: 'TravelRequest',
+                        entityId: request.id,
+                        metadata: { status: request.status },
                         isRead: false
                     });
 
@@ -512,7 +536,7 @@ router.post(
                 return res.status(404).json({ success: false, message: 'Travel request not found' });
             }
 
-            const nextStatus = getNextStatus(request.status, req.user, 'APPROVE');
+            const nextStatus = await getNextStatus(request.status, req.user, 'APPROVE', 'Travel', request);
 
             if (nextStatus === request.status) {
                 return res.status(403).json({ success: false, message: 'You do not have permission to approve this request in its current state' });
@@ -541,9 +565,13 @@ router.post(
                 const message = `Your Travel Request ${request.TRnumber} has been approved by ${req.user.firstName} ${req.user.lastName} and moved to ${nextStatus.replace('_', ' ')}.`;
 
                 await Notification.create({
-                    userId: request.userId,
+                    recipientId: request.userId,
+                    actorId: req.user.id,
                     type: 'Travel Request',
-                    message: message,
+                    title: 'Travel Request Approved',
+                    message,
+                    entityType: 'TravelRequest',
+                    entityId: request.id,
                     isRead: false
                 });
 
@@ -573,7 +601,7 @@ router.post(
     auth,
     asyncHandler(async (req, res) => {
         const { id } = req.params;
-        const { lineItems, totalAmount, reason, startDate, endDate } = req.body;
+        const { lineItems, totalAmount, reason, startDate, endDate, from, to } = req.body;
 
         try {
             const request = await TravelRequest.findOne({
@@ -601,16 +629,22 @@ router.post(
                     lineItems: request.lineItems,
                     totalAmount: request.totalAmount,
                     startDate: request.startDate,
-                    endDate: request.endDate
+                    endDate: request.endDate,
+                    from: request.from,
+                    to: request.to
                 };
             }
 
+            const nextStatus = await getNextStatus(request.status, req.user, 'PRICE_CHECK', 'Travel', request);
+
             const updateData = {
-                status: STATUS.PENDING_CEO,
+                status: nextStatus,
                 lineItems: lineItems || request.lineItems,
                 totalAmount: totalAmount || request.totalAmount,
                 startDate: startDate || request.startDate,
                 endDate: endDate || request.endDate,
+                from: from || request.from,
+                to: to || request.to,
                 financeApproval: {
                     checkedBy: req.user.id,
                     approverName: `${req.user.firstName} ${req.user.lastName}`,
@@ -623,21 +657,21 @@ router.post(
 
             await request.update(updateData);
 
-            // Notify CEO
+            // Notify next step
             try {
-                await notifyNextStep(request, 'Travel Request', STATUS.PENDING_CEO);
+                await notifyNextStep(request, 'Travel Request', nextStatus);
             } catch (err) { console.error('Notification error:', err); }
 
-            // Notify requester that their request is back to CEO approval
+            // Notify requester that their request has progressed
             try {
                 const financeActorName = `${req.user.firstName} ${req.user.lastName}`;
-                const requesterMsg = `Your Travel Request ${request.TRnumber} has been reviewed by Finance (${financeActorName}) and is now pending CEO approval again.`;
+                const requesterMsg = `Your Travel Request ${request.TRnumber} has been reviewed by Finance (${financeActorName}) and is now in status: ${nextStatus.replace(/_/g, ' ')}.`;
 
                 await Notification.create({
                     recipientId: request.userId,
                     actorId: req.user.id,
                     type: 'Travel Request',
-                    title: 'Request Back to CEO Approval',
+                    title: 'Price Check Review Completed',
                     message: requesterMsg,
                     isRead: false
                 });
@@ -645,12 +679,12 @@ router.post(
                 if (request.requester?.email) {
                     await sendEmail({
                         to: request.requester.email,
-                        subject: `Travel Request Updated & Sent to CEO - ${request.TRnumber}`,
+                        subject: `Travel Request Price Checked - ${request.TRnumber}`,
                         html: `
                             <h3>Travel Request Updated</h3>
                             <p>Hi ${request.requester.firstName || 'User'},</p>
                             <p>Your Travel Request <b>${request.TRnumber}</b> has been reviewed and price-checked by Finance (<b>${financeActorName}</b>).</p>
-                            <p>It has been resubmitted to the <b>CEO for final approval</b>. You will be notified once the CEO takes action.</p>
+                            <p>It has been advanced to status <b>${nextStatus.replace(/_/g, ' ')}</b>.</p>
                             <p>Regards,<br/>Inventory System</p>
                         `
                     });
@@ -687,8 +721,8 @@ router.post(
 
             if (isCeoAction) {
                 // CEO rejection → status becomes REJECTED, but Finance can still update for revision
-                await request.update({ 
-                    status: STATUS.REJECTED, 
+                await request.update({
+                    status: STATUS.REJECTED,
                     approvalComments: reason,
                     rejected_by: req.user.id,
                     rejected_at: new Date(),
@@ -727,8 +761,8 @@ router.post(
                 return res.status(200).json({ success: true, message: 'Request sent back to Finance for revision' });
             } else {
                 // Manager / Admin rejection → final rejected status
-                await request.update({ 
-                    status: STATUS.REJECTED, 
+                await request.update({
+                    status: STATUS.REJECTED,
                     approvalComments: reason,
                     rejected_by: req.user.id,
                     rejected_at: new Date(),
@@ -789,8 +823,8 @@ router.post(
 
             if (isCeoAction) {
                 // CEO return → status becomes RETURNED, but Finance can still update for revision
-                await request.update({ 
-                    status: STATUS.RETURNED, 
+                await request.update({
+                    status: STATUS.RETURNED,
                     approvalComments: reason,
                     returned_by: req.user.id,
                     returned_at: new Date(),
@@ -829,8 +863,8 @@ router.post(
                 return res.status(200).json({ success: true, message: 'Request returned to Finance for revision' });
             } else {
                 // Manager / Admin return → standard returned status
-                await request.update({ 
-                    status: STATUS.RETURNED, 
+                await request.update({
+                    status: STATUS.RETURNED,
                     returnComments: reason,
                     returned_by: req.user.id,
                     returned_at: new Date(),
@@ -1034,6 +1068,141 @@ router.post(
     })
 );
 
+router.post(
+    '/cancel/:id',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { id } = req.params;
+        const { reason } = req.body;
+
+        const request = await TravelRequest.findOne({
+            where: { id },
+            include: [{ model: NewUser, as: 'requester' }]
+        });
+
+        if (!request) {
+            return res.status(404).json({ success: false, message: 'Travel request not found' });
+        }
+
+        // Only the creator can cancel their own request
+        if (request.userId !== req.user.id) {
+            return res.status(403).json({ success: false, message: 'You can only cancel your own request' });
+        }
+
+        if (['approved', 'rejected', 'cancelled'].includes(request.status)) {
+            return res.status(409).json({ success: false, message: `Request is already ${request.status} and cannot be cancelled` });
+        }
+
+        if (!reason || !reason.trim()) {
+            return res.status(400).json({ success: false, message: 'Cancellation reason is required' });
+        }
+
+        await request.update({
+            status: 'cancelled',
+            cancelReason: reason.trim(),
+            cancelledBy: req.user.id,
+            cancelledAt: new Date(),
+        });
+
+        // ── Determine notification recipients based on who cancelled ──
+        try {
+            const actorRole = (req.user.role || '').toUpperCase();
+            const actorDept = (req.user.department || '').toLowerCase();
+            const actorName = `${req.user.firstName} ${req.user.lastName}`;
+            const isAccountsDept = actorDept === 'accounts' || actorDept === 'finance';
+            const isCeoOrAdmin = actorRole === 'CEO' || actorRole === 'ADMIN';
+            const isManager = actorRole === 'MANAGER';
+
+            let recipients = [];
+
+            if (isCeoOrAdmin) {
+                // Admin/CEO cancelled their own request → notify CEO(s) + Accounts department
+                const ceoAndAccounts = await NewUser.findAll({
+                    where: {
+                        isActive: true,
+                        [Op.or]: [
+                            { role: 'CEO' },
+                            { department: { [Op.iLike]: '%accounts%' } },
+                            { department: { [Op.iLike]: '%finance%' } },
+                        ],
+                    },
+                });
+                recipients = ceoAndAccounts.filter((u) => u.id !== req.user.id);
+            } else if (isManager && isAccountsDept) {
+                // Accounts Manager cancelled → notify Accounts department staff + CEO
+                const accountsAndCeo = await NewUser.findAll({
+                    where: {
+                        isActive: true,
+                        [Op.or]: [
+                            { department: { [Op.iLike]: '%accounts%' } },
+                            { department: { [Op.iLike]: '%finance%' } },
+                            { role: 'CEO' },
+                        ],
+                    },
+                });
+                recipients = accountsAndCeo.filter((u) => u.id !== req.user.id);
+            } else {
+                // Regular staff (or any other manager) cancelled their own request
+                // → notify their department Manager + Accounts department + CEO
+                const deptManagersAccountsCeo = await NewUser.findAll({
+                    where: {
+                        isActive: true,
+                        [Op.or]: [
+                            { role: 'MANAGER', department: { [Op.iLike]: `%${req.user.department || ''}%` } },
+                            { department: { [Op.iLike]: '%accounts%' } },
+                            { department: { [Op.iLike]: '%finance%' } },
+                            { role: 'CEO' },
+                        ],
+                    },
+                });
+                recipients = deptManagersAccountsCeo.filter((u) => u.id !== req.user.id);
+            }
+
+            // De-duplicate by id
+            const uniqueRecipients = Array.from(new Map(recipients.map((u) => [u.id, u])).values());
+
+            const message = `Travel Request ${request.requestCode || request.id} has been cancelled by ${actorName}. Reason: ${reason.trim()}`;
+
+            for (const recipient of uniqueRecipients) {
+                await Notification.create({
+                    recipientId: recipient.id,
+                    actorId: req.user.id,
+                    type: 'Travel Request',
+                    title: 'Request Cancelled',
+                    message,
+                    entityType: 'TravelRequest',
+                    entityId: request.id,
+                    metadata: { status: 'cancelled' },
+                    isRead: false,
+                });
+
+                if (recipient.email) {
+                    await sendEmail({
+                        to: recipient.email,
+                        subject: `Travel Request Cancelled - ${request.requestCode || request.id}`,
+                        html: `<h3>Travel Request Cancelled</h3><p>Hi ${recipient.firstName || 'User'},</p><p>Travel Request <b>${request.requestCode || request.id}</b> has been cancelled by <b>${actorName}</b>.</p><p><b>Reason:</b> ${reason.trim()}</p>`,
+                    });
+                }
+            }
+
+            // FCM Push for all recipients
+            const cancelPushIds = uniqueRecipients.map(u => u.id).filter(Boolean);
+            if (cancelPushIds.length > 0) {
+                sendPushNotification({
+                    userIds: cancelPushIds,
+                    title: '🚫 Travel Request Cancelled',
+                    body: message,
+                    data: { type: 'TRAVEL_REQUEST_CANCELLED', entityType: 'TravelRequest', entityId: String(request.id), requestId: String(request.id), requestCode: String(request.requestCode || '') }
+                }).catch(err => console.error('[FCM] Cancel push error:', err.message));
+            }
+        } catch (err) {
+            console.error('Cancellation notification error:', err);
+        }
+
+        res.json({ success: true, message: 'Request cancelled successfully', data: { request } });
+    })
+);
+
 // -- DELETE: Soft-delete travel request --
 router.delete(
     '/:id',
@@ -1064,12 +1233,76 @@ router.delete(
                 return res.status(403).json({ success: false, message: 'You do not have permission to delete this request' });
             }
 
+            const isCeo = role === 'CEO';
+            const reason = req.body?.reason || req.query?.reason || null;
+            const actorName = `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim();
+
+            if (isCeo) {
+                // Notify soft-deleted owner before permanent delete
+                const deleteOwner = await NewUser.findByPk(request.userId);
+                if (deleteOwner) {
+                    await Notification.create({
+                        recipientId: deleteOwner.id,
+                        actorId: req.user.id,
+                        type: 'Travel Request',
+                        title: '❌ Travel Request Permanently Deleted',
+                        message: `Your Travel Request ${request.TRnumber || request.id} has been permanently deleted by ${actorName}.`,
+                        entityType: 'TravelRequest',
+                        entityId: request.id,
+                        metadata: { status: 'deleted' },
+                        isRead: false,
+                    }).catch(() => {});
+                    sendPushNotification({
+                        userIds: [deleteOwner.id],
+                        title: '❌ Travel Request Deleted',
+                        body: `Your Travel Request ${request.TRnumber || request.id} has been permanently deleted by ${actorName}.`,
+                        data: { type: 'TRAVEL_REQUEST_DELETED', requestId: String(request.id) }
+                    }).catch(err => console.error('[FCM] Delete push error:', err.message));
+                }
+                await request.destroy();
+                return res.status(200).json({
+                    success: true,
+                    message: 'Travel request permanently deleted',
+                });
+            }
+
             await request.update({
                 isDeleted: true,
                 deletedBy: req.user.id,
                 deletedAt: new Date(),
-                deletedReason: req.body?.reason || null,
+                deletedReason: reason,
             });
+1
+            // Notify CEO(s) and Finance about soft delete
+            try {
+                const notifyOnDelete = await NewUser.findAll({
+                    where: { isActive: true, [Op.or]: [{ role: 'CEO' }, { department: { [Op.iLike]: '%finance%' } }, { department: { [Op.iLike]: '%accounts%' } }] }
+                });
+                const filteredDelete = notifyOnDelete.filter(u => u.id !== req.user.id);
+                const deleteMsg = `Travel Request ${request.TRnumber || request.id} has been deleted by ${actorName}.`;
+                await Promise.all(filteredDelete.map(u => Notification.create({
+                    recipientId: u.id,
+                    actorId: req.user.id,
+                    type: 'Travel Request',
+                    title: '❌ Travel Request Deleted',
+                    message: deleteMsg,
+                    entityType: 'TravelRequest',
+                    entityId: request.id,
+                    metadata: { status: 'deleted' },
+                    isRead: false,
+                }).catch(() => {})));
+                const deletePushIds = filteredDelete.map(u => u.id).filter(Boolean);
+                if (deletePushIds.length > 0) {
+                    sendPushNotification({
+                        userIds: deletePushIds,
+                        title: '❌ Travel Request Deleted',
+                        body: deleteMsg,
+                        data: { type: 'TRAVEL_REQUEST_DELETED', requestId: String(request.id) }
+                    }).catch(err => console.error('[FCM] Delete push error:', err.message));
+                }
+            } catch (notifErr) {
+                console.error('[FCM] Delete notification error:', notifErr.message);
+            }
 
             return res.status(200).json({
                 success: true,

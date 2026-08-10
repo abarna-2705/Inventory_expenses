@@ -2219,7 +2219,14 @@ router.post(
 
       quotes = quotes.map(q => {
         if (!quoteNumber || q.quoteNumber == quoteNumber) {
-          const baselinePrice = q.accountsApprovedPrice || q.managerApprovedPrice || q.approverApprovedPrice || q.price;
+          const baselinePrice = incomingPrice
+              || q.accountsApprovedPrice
+              || pr.accountsNegotiatedAmount
+              || q.managerApprovedPrice
+              || pr.managerNegotiatedAmount
+              || q.approverApprovedPrice
+              || pr.approverNegotiatedAmount
+              || q.price;
           return {
             ...q,
             status: 'CEO_APPROVED',
@@ -2236,14 +2243,21 @@ router.post(
         };
       });
 
-      let finalPriceToSave = incomingPrice || pr.accountsNegotiatedAmount || pr.approverNegotiatedAmount || pr.quotePrice;
+      // Build final price: prefer the most downstream negotiated amount in the chain.
+      // Chain: accounts > manager > approver (admin-level negotiation) > original quote price.
+      // CEO's own incoming price overrides all.
+      let finalPriceToSave = incomingPrice
+        || pr.accountsNegotiatedAmount
+        || pr.managerNegotiatedAmount
+        || pr.approverNegotiatedAmount
+        || pr.quotePrice;
 
       if (finalPriceToSave) {
         pr.ceoNegotiatedAmount = parseFloat(finalPriceToSave);
         pr.finalApprovedAmount = parseFloat(finalPriceToSave);
 
         await PurchaseRequestItem.update(
-          { finalQuotePrice: parseFloat(finalPriceToSave) },
+          { finalQuotePrice: parseFloat(finalPriceToSave), totalPrice: parseFloat(finalPriceToSave) },
           { where: { prId: pr.id } }
         );
       }
@@ -2773,10 +2787,23 @@ router.get('/purchase-orders',
   })
 );
 
-router.put('/purchase-orders/:id/status', async (req, res) => {
+router.put('/purchase-orders/:id/status', auth, async (req, res) => {
   const { status } = req.body;
 
-  const po = await PurchaseOrder.findByPk(req.params.id);
+  const po = await PurchaseOrder.findByPk(req.params.id, {
+    include: [
+      {
+        model: PurchaseOrderApproval,
+        as: "approvals",
+        include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+      },
+      {
+        model: NewUser,
+        as: "requester",
+        attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role']
+      }
+    ]
+  });
 
   if (!po) {
     return res.status(404).json({ message: 'Purchase Order not found' });
@@ -2785,7 +2812,126 @@ router.put('/purchase-orders/:id/status', async (req, res) => {
   po.status = status;
   await po.save();
 
+  // Send status change notifications
+  try {
+    const actorLabel = resolveActorLabel(req.user);
+    let notifType;
+    let notifTitle = `Purchase Order status updated to ${status}`;
+    let notifBody = `Purchase Order ${po.poNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+    if (status === 'CANCELLED') {
+      notifType = NotificationTypes.PURCHASE_ORDER_CANCELLED;
+      notifTitle = '🚫 Purchase Order Cancelled';
+    } else if (status === 'ON_HOLD') {
+      notifType = NotificationTypes.PURCHASE_ORDER_ON_HOLD;
+      notifTitle = '⏳ Purchase Order On Hold';
+    } else if (status === 'RETURNED') {
+      notifType = NotificationTypes.PURCHASE_ORDER_RETURNED;
+      notifTitle = '↩️ Purchase Order Returned';
+    } else if (status === 'APPROVED') {
+       notifType = NotificationTypes.PURCHASE_ORDER_FULLY_APPROVED;
+       notifTitle = '✅ Purchase Order Approved';
+    } else if (status === 'REJECTED') {
+       notifType = NotificationTypes.PURCHASE_ORDER_REJECTED;
+       notifTitle = '❌ Purchase Order Rejected';
+    }
+
+    if (notifType) {
+      await notifyPOStakeholders({
+        purchaseOrder: po,
+        approvers: po.approvals?.map(a => a.approver) || [],
+        creator: po.requester,
+        type: notifType,
+        title: notifTitle,
+        message: notifBody,
+        metadata: { poNumber: po.poNumber, status, changedBy: actorLabel },
+        actorId: req.user.id
+      });
+    }
+  } catch (err) {
+    logger.error('Failed to notify PO status change', { error: err.message });
+  }
+
   res.json({ success: true, data: po });
+});
+
+router.put('/purchase-requests/:id/status', auth, async (req, res) => {
+  const { status } = req.body;
+
+  const pr = await PurchaseRequest.findByPk(req.params.id, {
+    include: [
+      {
+        model: PurchaseRequestApproval,
+        as: "approvals",
+        include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+      },
+      {
+        model: NewUser,
+        as: "requester",
+        attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role']
+      }
+    ]
+  });
+
+  if (!pr) {
+    return res.status(404).json({ message: 'Purchase Request not found' });
+  }
+
+  pr.status = status;
+  await pr.save();
+
+  // Send status change notifications
+  try {
+    const actorLabel = resolveActorLabel(req.user);
+    let notifType;
+    let notifTitle = `Purchase Request status updated to ${status}`;
+    let notifBody = `Purchase Request ${pr.prNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+    if (status === 'CANCELLED') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_CANCELLED;
+      notifTitle = '🚫 Purchase Request Cancelled';
+    } else if (status === 'ON_HOLD') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_ON_HOLD;
+      notifTitle = '⏳ Purchase Request On Hold';
+    } else if (status === 'RETURNED') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_RETURNED;
+      notifTitle = '↩️ Purchase Request Returned';
+    } else if (status === 'APPROVED') {
+       notifType = NotificationTypes.PURCHASE_REQUEST_APPROVED;
+       notifTitle = '✅ Purchase Request Approved';
+    } else if (status === 'REJECTED') {
+       notifType = NotificationTypes.PURCHASE_REQUEST_REJECTED;
+       notifTitle = '❌ Purchase Request Rejected';
+    }
+
+    if (notifType) {
+      await Promise.all([
+        notifyRequestOwner({
+          requester: pr.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'purchaseRequest',
+          entityId: pr.id,
+          metadata: { prNumber: pr.prNumber, status, changedBy: actorLabel },
+          actorId: req.user.id
+        }),
+        notifyManagersAndCeo({
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'purchaseRequest',
+          entityId: pr.id,
+          metadata: { prNumber: pr.prNumber, status, changedBy: actorLabel },
+          actorId: req.user.id
+        })
+      ]);
+    }
+  } catch (err) {
+    logger.error('Failed to notify PR status change', { error: err.message });
+  }
+
+  res.json({ success: true, data: pr });
 });
 
 /**
@@ -3423,7 +3569,7 @@ router.get(
     const usedPrIds = existingPOs.map(po => po.prId).filter(id => id !== null);
 
     // ≡ƒöÑ Step 2: Fetch only QUOTE_APPROVED PRs not used in PO
-    const purchaseReq = await PurchaseRequest.findAll({
+    const purchaseReqs = await PurchaseRequest.findAll({
       attributes: ['id', 'pr_number', 'status', 'created_at', 'quoteDocument', 'adminSelectedQuoteIndex'],
       where: {
         status: 'QUOTE_APPROVED',
@@ -3451,7 +3597,62 @@ router.get(
       order: [['created_at', 'DESC']],
     });
 
-    res.status(200).json(purchaseReq);
+    // 🔍 Step 3: Enrich each PR item with matching SupplierCatalog product data
+    const { SupplierCatalog } = require('../models');
+
+    const enrichedPRs = await Promise.all(
+      purchaseReqs.map(async (pr) => {
+        const prJson = pr.toJSON();
+
+        const enrichedItems = await Promise.all(
+          (prJson.items || []).map(async (item) => {
+            const desc = (item.item_description || '').trim().toLowerCase();
+            if (!desc) return { ...item, catalogProduct: null };
+
+            // Build keyword search terms from item description
+            const keywords = desc.split(/[^a-zA-Z0-9]+/).filter(w => w.length >= 3);
+            const searchTerms = Array.from(new Set([desc, ...keywords]));
+
+            try {
+              const matchedProduct = await SupplierCatalog.findOne({
+                where: {
+                  [Op.or]: searchTerms.flatMap(term => [
+                    sequelize.where(
+                      sequelize.fn('LOWER', sequelize.col('SupplierCatalog.product_name')),
+                      { [Op.like]: `%${term}%` }
+                    ),
+                  ])
+                },
+                include: [{
+                  model: Supplier,
+                  as: 'supplier',
+                  attributes: ['id', 'name', 'payment_terms']
+                }],
+                attributes: [
+                  'id', 'productName', 'supplierId',
+                  'warranty', 'warrantyValue', 'warrantyUnit',
+                  'returnPolicy', 'returnPolicyDays',
+                  'cashOnDelivery', 'expectedDeliveryDays',
+                  'termsAndConditions', 'paymentTerms'
+                ],
+                order: [['created_at', 'DESC']]
+              });
+
+              return {
+                ...item,
+                catalogProduct: matchedProduct ? matchedProduct.toJSON() : null
+              };
+            } catch (e) {
+              return { ...item, catalogProduct: null };
+            }
+          })
+        );
+
+        return { ...prJson, items: enrichedItems };
+      })
+    );
+
+    res.status(200).json(enrichedPRs);
   })
 );
 
@@ -3551,6 +3752,9 @@ router.post(
     const paymentTermsData = req.body.paymentTermsData ? JSON.parse(req.body.paymentTermsData) : null;
     const advancedOptions = req.body.advancedOptions ? JSON.parse(req.body.advancedOptions) : null;
     const currency = req.body.currency ? JSON.parse(req.body.currency) : null;
+    const catalogProductInfo = req.body.catalogProductInfo
+      ? JSON.parse(req.body.catalogProductInfo)
+      : null;
     const totalInWords = req.body.totalInWords ? JSON.parse(req.body.totalInWords) : null;
 
     const {
@@ -3686,7 +3890,8 @@ router.post(
       additionalInfo: additionalInfo.length ? additionalInfo : null,
       termsAndConditions,
       paymentTerms: paymentTermsData,
-      advancedOptions
+      advancedOptions,
+      catalogProductInfo,
     });
 
     await purchaseOrder.update({ extraTableId: purchaseOrderExtra.id });
@@ -3697,23 +3902,24 @@ router.post(
     const approvalRecords = approvedBy
       .map(uid => ({ poId: purchaseOrder.id, approverId: uid, approvalLevel: 1, status: 'PENDING' }));
 
-    if (!approvalRecords.length && req.user.department?.toLowerCase().includes('accounts')) {
-      // Accounts Manager created PO without assigning → ORDERED
-      await purchaseOrder.update({
-        status: 'ORDERED',
-        approvedBy: req.user.id,
-        approvedAt: new Date()
-      });
-      await sendFinalApprovalEmail(purchaseOrder);
-    } else if (approvalRecords.length) {
-      let approverUsers = [];
+    // Resolve CEO (prefer configured CEO; fallback to creator if CEO)
+    let finalCeoId = null;
+    try {
+      const ceoSearch = await resolveManagerAndCeoApprovers({ exclude: [req.user.id] });
+      finalCeoId = ceoSearch?.ceoId || null;
+    } catch (err) {
+      finalCeoId = null;
+    }
+    if (!finalCeoId && isCeoUser(req.user)) finalCeoId = req.user.id;
 
-      // Bulk create all approvers at level 1 first
+    // Create level-1 approvers if any
+    if (approvalRecords.length > 0) {
       await PurchaseOrderApproval.bulkCreate(approvalRecords);
 
-      // Promote CEO to level 2 so they approve last
-      approverUsers = await NewUser.findAll({
-        where: { id: approvalRecords.map(r => r.approverId) },
+      // If any selected approver is CEO, promote them to level 2
+      const approverIds = approvalRecords.map(r => r.approverId);
+      const approverUsers = await NewUser.findAll({
+        where: { id: approverIds },
         attributes: ['id', 'role', 'username', 'email', 'department']
       });
       for (const approverUser of approverUsers) {
@@ -3724,7 +3930,24 @@ router.post(
           );
         }
       }
+    }
 
+    // Ensure CEO final approver exists (even if CEO created the PO)
+    if (finalCeoId) {
+      const existing = await PurchaseOrderApproval.findOne({ where: { poId: purchaseOrder.id, approverId: finalCeoId } });
+      if (!existing) {
+        await PurchaseOrderApproval.create({ poId: purchaseOrder.id, approverId: finalCeoId, approvalLevel: 2, status: 'PENDING' });
+      } else if (existing.approvalLevel !== 2) {
+        await existing.update({ approvalLevel: 2 });
+      }
+    }
+
+    // If there are no approvals at all and creator is Accounts and no CEO available -> ORDERED
+    const approvalsCount = await PurchaseOrderApproval.count({ where: { poId: purchaseOrder.id } });
+    if (approvalsCount === 0 && req.user.department?.toLowerCase().includes('accounts')) {
+      await purchaseOrder.update({ status: 'ORDERED', approvedBy: req.user.id, approvedAt: new Date() });
+      await sendFinalApprovalEmail(purchaseOrder);
+    } else {
       await purchaseOrder.update({ status: 'PENDING' });
     }
 
@@ -3848,6 +4071,9 @@ router.put(
     const paymentTermsData = req.body.paymentTermsData ? JSON.parse(req.body.paymentTermsData) : null;
     const advancedOptions = req.body.advancedOptions ? JSON.parse(req.body.advancedOptions) : null;
     const currency = req.body.currency ? JSON.parse(req.body.currency) : null;
+    const catalogProductInfo = req.body.catalogProductInfo
+      ? JSON.parse(req.body.catalogProductInfo)
+      : null;
     const totalInWords = req.body.totalInWords ? JSON.parse(req.body.totalInWords) : null;
 
     const {
@@ -3941,6 +4167,7 @@ router.put(
         termsAndConditions,
         paymentTerms: paymentTermsData,
         advancedOptions,
+        catalogProductInfo,
         notes: notesContent ? { title: notesTitle, content: notesContent } : extra.notes,
       };
 
@@ -4638,6 +4865,182 @@ router.get("/products", auth, async (req, res) => {
     });
   }
 });
+
+router.put("/products/:id/status", auth, async (req, res) => {
+  const { status, rejected_reason } = req.body;
+  try {
+    const product = await Products.findByPk(req.params.id, {
+      include: [
+        {
+          model: PurchaseRequest,
+          as: "purchaseRequest",
+          include: [{ model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+        },
+        {
+          model: PurchaseOrder,
+          as: "purchaseOrder",
+          include: [
+            { model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] },
+            { model: PurchaseOrderApproval, as: "approvals", include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }] }
+          ]
+        }
+      ]
+    });
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+    product.status = status;
+    if (status === 'REJECTED') {
+      product.rejected_by = req.user.id;
+      product.rejected_at = new Date();
+      product.rejected_reason = rejected_reason || "No reason provided";
+    }
+    await product.save();
+
+    // Trigger push notification standardizing
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      let notifType;
+      let notifTitle = `Product status updated to ${status}`;
+      let notifBody = `Product ${product.prdNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+      if (status === 'RECEIVED') {
+        notifType = NotificationTypes.PRODUCT_APPROVED;
+        notifTitle = '✅ Product Received & Approved';
+      } else if (status === 'REJECTED') {
+        notifType = NotificationTypes.PRODUCT_REJECTED;
+        notifTitle = '❌ Product Rejected';
+        notifBody = `Product ${product.prdNumber} was rejected by ${actorLabel}. Reason: ${rejected_reason || "None"}`;
+      } else if (status === 'CANCELLED') {
+        notifType = NotificationTypes.PRODUCT_CANCELLED;
+        notifTitle = '🚫 Product Cancelled';
+      } else if (status === 'ON_HOLD') {
+        notifType = NotificationTypes.PRODUCT_ON_HOLD;
+        notifTitle = '⏳ Product On Hold';
+      } else if (status === 'DELIVERED') {
+        notifType = NotificationTypes.PRODUCT_CREATED;
+        notifTitle = '📦 Product Delivered';
+      }
+
+      if (notifType) {
+        // Notify PR Requester
+        if (product.purchaseRequest?.requester) {
+          await notifyRequestOwner({
+            requester: product.purchaseRequest.requester,
+            type: notifType,
+            title: notifTitle,
+            message: notifBody,
+            entityType: 'product',
+            entityId: product.id,
+            metadata: { prdNumber: product.prdNumber, status, changedBy: actorLabel },
+            actorId: req.user.id
+          });
+        }
+
+        // Notify PO Stakeholders
+        if (product.purchaseOrder) {
+          await notifyPOStakeholders({
+            purchaseOrder: product.purchaseOrder,
+            approvers: product.purchaseOrder.approvals?.map(a => a.approver) || [],
+            creator: product.purchaseOrder.requester,
+            type: notifType,
+            title: notifTitle,
+            message: notifBody,
+            metadata: { prdNumber: product.prdNumber, status, changedBy: actorLabel },
+            actorId: req.user.id
+          });
+        }
+      }
+    } catch (err) {
+      logger.error('Failed to notify product status change', { error: err.message });
+    }
+
+    res.json({ success: true, data: product });
+  } catch (error) {
+    logger.error('Product status update error', { error: error.message });
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.delete("/products/:id", auth, async (req, res) => {
+  try {
+    const product = await Products.findByPk(req.params.id, {
+      include: [
+        {
+          model: PurchaseRequest,
+          as: "purchaseRequest",
+          include: [{ model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+        },
+        {
+          model: PurchaseOrder,
+          as: "purchaseOrder",
+          include: [
+            { model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] },
+            { model: PurchaseOrderApproval, as: "approvals", include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }] }
+          ]
+        }
+      ]
+    });
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+    const prdNumber = product.prdNumber;
+    
+    // CEO can permanently delete or soft delete
+    const isCEO = req.user.role === 'CEO';
+    if (isCEO) {
+      await product.destroy({ force: true });
+    } else {
+      product.status = 'REJECTED'; 
+      await product.destroy(); 
+    }
+
+    // Trigger push notification
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      const notifType = NotificationTypes.PRODUCT_DELETED;
+      const notifTitle = '❌ Product Deleted';
+      const notifBody = `Product ${prdNumber} has been deleted by ${actorLabel}.`;
+
+      if (product.purchaseRequest?.requester) {
+        await notifyRequestOwner({
+          requester: product.purchaseRequest.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'product',
+          entityId: product.id,
+          metadata: { prdNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        });
+      }
+
+      if (product.purchaseOrder) {
+        await notifyPOStakeholders({
+          purchaseOrder: product.purchaseOrder,
+          approvers: product.purchaseOrder.approvals?.map(a => a.approver) || [],
+          creator: product.purchaseOrder.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          metadata: { prdNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        });
+      }
+    } catch (err) {
+      logger.error('Failed to notify product deletion', { error: err.message });
+    }
+
+    res.json({ success: true, message: "Product deleted successfully" });
+  } catch (error) {
+    logger.error('Product deletion error', { error: error.message });
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
 /**
  * @swagger
  * /api/procurement/purchase-orders/{id}/reject:
@@ -5050,6 +5453,34 @@ router.delete('/purchase-requests/:id',
     purchaseRequest.deletedBy = req.user.id;
 
     await purchaseRequest.save();
+
+    // Send notifications for PR deletion
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      await Promise.all([
+        notifyManagersAndCeo({
+          type: NotificationTypes.PURCHASE_REQUEST_DELETED,
+          title: '❌ Purchase Request Deleted',
+          message: `${actorLabel} deleted purchase request ${prNumber}.`,
+          entityType: 'purchaseRequest',
+          entityId: purchaseRequest.id,
+          metadata: { prNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        }),
+        notifyRequestOwner({
+          requester: purchaseRequest.requester,
+          type: NotificationTypes.PURCHASE_REQUEST_DELETED,
+          title: '❌ Purchase Request Deleted',
+          message: `Your purchase request ${prNumber} has been deleted by ${actorLabel}.`,
+          entityType: 'purchaseRequest',
+          entityId: purchaseRequest.id,
+          metadata: { prNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        })
+      ]);
+    } catch (notifErr) {
+      logger.error('Failed to dispatch PR delete notifications', { error: notifErr.message });
+    }
 
     logger.info('Purchase request deleted', {
       prNumber,

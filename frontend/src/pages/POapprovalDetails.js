@@ -38,6 +38,7 @@ import {
     Pagination,
     MenuItem,
     Select,
+    Menu,
 } from '@mui/material';
 import {
     Edit as EditIcon,
@@ -52,6 +53,7 @@ import {
     PlayArrow as PlayIcon,
     GraphicEq as VoiceNoteIcon,
     Search as SearchIcon,
+    Sort as SortIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
     KeyboardArrowUp as KeyboardArrowUpIcon,
 } from '@mui/icons-material';
@@ -91,6 +93,18 @@ const POapprovalDetails = () => {
     const [expandedPoId, setExpandedPoId] = useState(null);
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortOrder, setSortOrder] = useState('desc');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => setSortBy(field);
+    const handleOrderSelect = (order) => setSortOrder(order);
+
+    const [deletePoDialogOpen, setDeletePoDialogOpen] = useState(false);
+    const [poToDelete, setPoToDelete] = useState(null);
 
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -161,7 +175,7 @@ const POapprovalDetails = () => {
                 return purchaseOrders.filter(po => ['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'].includes(po.status)).length;
             case 'Rejected':
                 return purchaseOrders.filter(po => po.status === 'REJECTED').length;
-            case 'Received':
+            case 'Issued PO':
                 return purchaseOrders.filter(po => ['PRODUCT', 'PRODUCT_RECEIVED', 'PRODUCT DELIVERED', 'RECEIVED'].includes(po.status)).length;
             default:
                 return 0;
@@ -183,7 +197,7 @@ const POapprovalDetails = () => {
     const visiblePurchaseOrders = React.useMemo(() => {
         let result = purchaseOrders.filter((po) => !hiddenStatuses.includes(po.status));
 
-        if (statusFilter === 'Received') {
+        if (statusFilter === 'Issued PO') {
             result = purchaseOrders.filter((po) => {
                 const s = po.status || '';
                 return s === 'PRODUCT' || s === 'PRODUCT_RECEIVED' || s === 'PRODUCT DELIVERED' || s === 'RECEIVED';
@@ -213,8 +227,35 @@ const POapprovalDetails = () => {
             );
         }
 
-        return result;
-    }, [purchaseOrders, searchQuery, statusFilter, itemNameFilter, supplierFilter]);
+        const sorted = [...result].sort((a, b) => {
+            let valA, valB;
+            switch (sortBy) {
+                case 'status':
+                    valA = a.status || '';
+                    valB = b.status || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'requestedBy':
+                    valA = `${a.requester?.firstName || ''} ${a.requester?.lastName || ''}`.trim();
+                    valB = `${b.requester?.firstName || ''} ${b.requester?.lastName || ''}`.trim();
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'approvalLevel':
+                    valA = (a.approvals || []).length;
+                    valB = (b.approvals || []).length;
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'createdAt':
+                default:
+                    valA = new Date(a.createdAt || 0).getTime();
+                    valB = new Date(b.createdAt || 0).getTime();
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+            }
+        });
+
+        return sorted;
+    }, [purchaseOrders, searchQuery, statusFilter, itemNameFilter, supplierFilter, sortBy, sortOrder]);
 
     // Reset page when filter or search changes
     React.useEffect(() => {
@@ -336,6 +377,18 @@ const POapprovalDetails = () => {
                 severity: 'error'
             });
         }
+    };
+
+    const handleAskDeletePO = (po) => {
+        setPoToDelete(po);
+        setDeletePoDialogOpen(true);
+    };
+
+    const handleConfirmDeletePO = async () => {
+        if (!poToDelete) return;
+        await handleDeletePO(poToDelete);
+        setDeletePoDialogOpen(false);
+        setPoToDelete(null);
     };
 
     const handleOpenPO = (poId) => {
@@ -486,7 +539,7 @@ const POapprovalDetails = () => {
                             width: { xs: '100%', md: 'auto' }
                         }}
                     >
-                        {['All', 'Pending', 'Approved', 'Rejected', 'Received'].map((status, index, arr) => {
+                        {['All', 'Pending', 'Approved', 'Rejected', 'Issued PO'].map((status, index, arr) => {
                             const isActive = statusFilter === status;
                             return (
                                 <Box
@@ -641,6 +694,51 @@ const POapprovalDetails = () => {
                             ))}
                         </Select>
                     </Box>
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        startIcon={<SortIcon fontSize="small" />}
+                        onClick={handleSortMenuOpen}
+                        sx={{
+                            whiteSpace: 'nowrap',
+                            borderColor: '#cbd5e1',
+                            color: '#334155',
+                            bgcolor: 'white',
+                            textTransform: 'none',
+                            borderRadius: '8px'
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Menu
+                        anchorEl={sortAnchorEl}
+                        open={Boolean(sortAnchorEl)}
+                        onClose={handleSortMenuClose}
+                    >
+                        <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                            Sort By
+                        </Typography>
+                        {[
+                            { key: 'createdAt', label: 'Date Created' },
+                            { key: 'status', label: 'Status' },
+                            { key: 'requestedBy', label: 'Requested By (User)' },
+                            { key: 'approvalLevel', label: 'Approval Level (Progress)' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                        <Divider />
+                        {[
+                            { key: 'asc', label: 'Ascending' },
+                            { key: 'desc', label: 'Descending' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                                {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                    </Menu>
                 </Box>
             </Paper>
 
@@ -706,7 +804,7 @@ const POapprovalDetails = () => {
                                             <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Items</TableCell>
 
                                             {/* Total Amount — always */}
-                                            <TableCell sx={{  display: isPOTableCompact ? 'none' : 'table-cell',  bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, textTransform: 'uppercase', fontSize: { xs: '11px', md: '13px' }, letterSpacing: '0.05em', borderBottom: 'none' }}>Total Amount</TableCell>
+                                            <TableCell sx={{ display: isPOTableCompact ? 'none' : 'table-cell', bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, textTransform: 'uppercase', fontSize: { xs: '11px', md: '13px' }, letterSpacing: '0.05em', borderBottom: 'none' }}>Total Amount</TableCell>
 
                                             {/* Actions — desktop only */}
                                             <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Actions</TableCell>
@@ -804,7 +902,7 @@ const POapprovalDetails = () => {
                                                                         <VisibilityIcon sx={{ fontSize: 18 }} />
                                                                     </IconButton>
                                                                 </Tooltip>
-                                                                {canUpdatePO(po) && statusFilter !== 'Received' && (
+                                                                {canUpdatePO(po) && statusFilter !== 'Issued PO' && (
                                                                     <>
                                                                         <Tooltip title="Update/Edit">
                                                                             <IconButton size="small" sx={{ color: '#0085db' }} onClick={() => navigate(`/update_po/${po.id}`)}>
@@ -812,7 +910,7 @@ const POapprovalDetails = () => {
                                                                             </IconButton>
                                                                         </Tooltip>
                                                                         <Tooltip title="Delete">
-                                                                            <IconButton size="small" color="error" onClick={() => { if (window.confirm('Are you sure you want to delete this PO?')) handleDeletePO(po); }}>
+                                                                            <IconButton size="small" color="error" onClick={() => handleDeletePO(po.id)}>
                                                                                 <DeleteIcon sx={{ fontSize: 18 }} />
                                                                             </IconButton>
                                                                         </Tooltip>
@@ -905,7 +1003,7 @@ const POapprovalDetails = () => {
                                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 800, textTransform: 'uppercase' }}>Actions</Typography>
                                                                             <Stack direction="row" spacing={1} flexWrap="wrap">
                                                                                 <Button size="small" variant="outlined" sx={{ textTransform: 'none', borderColor: '#0085db', color: '#0085db' }} onClick={() => handleViewDetails(po)} startIcon={<VisibilityIcon sx={{ fontSize: 14 }} />}>View</Button>
-                                                                                {canUpdatePO(po) && statusFilter !== 'Received' && (
+                                                                                {canUpdatePO(po) && statusFilter !== 'Issued PO' && (
                                                                                     <Button size="small" variant="outlined" sx={{ color: '#0085db', borderColor: '#0085db', textTransform: 'none' }} onClick={() => navigate(`/update_po/${po.id}`)} startIcon={<EditIcon sx={{ fontSize: 14 }} />}>Edit</Button>
                                                                                 )}
                                                                                 <Button size="small" variant="outlined" sx={{ color: '#475569', borderColor: '#475569', textTransform: 'none' }} onClick={() => handleOpenPO(po.id)} startIcon={<DescriptionIcon sx={{ fontSize: 14 }} />}>Design</Button>
@@ -1445,6 +1543,20 @@ const POapprovalDetails = () => {
                             <Button onClick={handleCloseDetails}>Close</Button>
                         </DialogActions>
                     </Dialog>
+
+                    <Dialog open={deletePoDialogOpen} onClose={() => setDeletePoDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+                        <DialogTitle sx={{ fontWeight: 700 }}>Delete Purchase Order</DialogTitle>
+                        <DialogContent>
+                            <Typography>
+                                Delete <strong>{poToDelete?.poNumber || `PO-${poToDelete?.id}`}</strong>? This action cannot be undone.
+                            </Typography>
+                        </DialogContent>
+                        <DialogActions sx={{ p: 2 }}>
+                            <Button onClick={() => setDeletePoDialogOpen(false)}>Cancel</Button>
+                            <Button variant="contained" color="error" onClick={handleConfirmDeletePO}>Delete</Button>
+                        </DialogActions>
+                    </Dialog>
+
                 </>
             )}
 

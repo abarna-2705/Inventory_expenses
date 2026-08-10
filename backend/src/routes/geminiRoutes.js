@@ -130,8 +130,8 @@ router.post('/extract', auth, upload.single('file'), async (req, res) => {
         const prompt = `
             Extract expense details from this document (image or PDF). 
             Return the data in STRICT JSON format with the following keys:
-            - Category: (Transportation, Lodging, Food, Local Travel, Miscellaneous, Others)
-            - Type: (Specific type, e.g., Air Travel, Train Travel, Bus Travel, Lunch, Dinner, Petrol, etc.)
+            - Category: (Travel, Local Travel, Food, Refreshment, Accommodation, Entertainment, Gift, Others, Document Services)
+            - Type: (Specific type matching the category, e.g., Air Travel/Bus/Train for Travel; Cab/Taxi/Auto/Metro/Local Train/Local Bus for Local Travel; Breakfast/Lunch/Dinner for Food; Juice/Tea-Coffee/Water Bottle/Snacks for Refreshment; Hotel Room for Accommodation; Petrol/Parking/Toll/Internet Charges/Other for Others; Printing/Stationery/Courier for Document Services)
             - Date: (YYYY-MM-DD format)
             - Time: (HH:MM AM/PM format)
             - Total Amount: (Number as string)
@@ -140,7 +140,7 @@ router.post('/extract', auth, upload.single('file'), async (req, res) => {
 
             STRICT EXTRACTION RULES BY CATEGORY:
 
-            1. IF CATEGORY IS "Lodging":
+            1. IF CATEGORY IS "Accommodation":
                Extract: Hotel Name (as merchant), Location, Check In Date, Check Out Date, Check In Time, Check Out Time, Number of Person, Rent Per Day, Room No, Total Amount, Description.
 
             2. IF CATEGORY IS "Transportation" AND TYPE IS "Air Travel":

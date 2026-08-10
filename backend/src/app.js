@@ -19,7 +19,7 @@ app.use('/public', express.static(path.join(__dirname, '../public')));
 // Configuration constants
 const DEMO_MODE = process.env.DEMO_MODE === 'true';
 const IS_DEV = process.env.NODE_ENV === 'development';
-const PORT = process.env.PORT || 2707;
+const PORT = process.env.PORT || 5000;
 
 // Initialize database and routes lazily
 let sequelize, errorHandler, notFound;
@@ -41,8 +41,9 @@ const loadProductionDependencies = () => {
       'notificationContactRoutes', 'departmentRoutes', 'locationRoutes', 'assetsRoutes', 'assetsTypeRoutes', 'purchaseOrderFieldRoutes', 'HoAssetsRoutes',
       'chatRoutes', 'supplierAuthRoutes', 'supplierDashboard', 'supplierNotificationRoutes','expenseRoutes','pettyCashRoutes','expensesDashboardRoutes',
       'poDesignRoutes', 'renewalPlanRoutes', 'serverPlanRoutes', 'parseBillRoutes','travelRequestRoutes','advRequestRoutes','accomdationReqRoutes',
-      'geminiRoutes','railwayLetterRoutes'
+      'approvalFlowSettingsRoutes','geminiRoutes','railwayLetterRoutes','fcmRoutes', 'expensePermissionRoutes'
     ];
+
 
     routesList.forEach(routeName => {
       const routePath = routeName.replace(/Routes$/, 'Routes');
@@ -126,7 +127,7 @@ app.use(express.static(frontendBuildPath));
 // Rate limiting
 const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
-  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || 2707), // Increased for testing
+  max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || 5000), // Increased for testing
   message: { success: false, message: 'Too many requests, please try again later.' }
 });
 app.use('/api/', limiter);
@@ -437,6 +438,7 @@ if (DEMO_MODE) {
     '/api/travelReq': 'travelRequestRoutes',
     '/api/advanceReq': 'advRequestRoutes',
     '/api/accommodationReq': 'accomdationReqRoutes',
+    '/api/approval-flow-settings': 'approvalFlowSettingsRoutes',
     '/api/railwayLetter': 'railwayLetterRoutes',
     '/api/pettyCash': 'pettyCashRoutes',
     '/api/expensesDashboard': 'expensesDashboardRoutes',
@@ -444,8 +446,11 @@ if (DEMO_MODE) {
     '/api/renewal-plans': 'renewalPlanRoutes',
     '/api/server-plans': 'serverPlanRoutes',
     '/api/parse-bill': 'parseBillRoutes',
-    '/api/gemini': 'geminiRoutes'
+    '/api/gemini': 'geminiRoutes',
+    '/api/fcm': 'fcmRoutes',
+    '/api/expense-permission': 'expensePermissionRoutes'
     };
+
 
   Object.entries(routeMappings).forEach(([path, routeKey]) => {
     if (routeKey.includes('require')) {
@@ -459,7 +464,9 @@ if (DEMO_MODE) {
   app.use('/api/procurement', require('./routes/invoiceRoutes'));
 
   app.use('/api/purchaseOrderField', require('./routes/purchaseOrderFieldRoutes'));
+  app.use('/api/expense-permission', require('./routes/expensePermissionRoutes'));
 }
+
 
 app.get('/api/health', (req, res) => {
   res.status(200).json({

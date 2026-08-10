@@ -8,6 +8,8 @@ export const login = createAsyncThunk(
     try {
       const response = await authAPI.login(credentials);
       const { token, user } = response.data.data;
+      localStorage.removeItem('supplierToken');
+      localStorage.removeItem('token');
       localStorage.setItem('userToken', token);
       return { token, user };
     } catch (error) {
@@ -72,6 +74,9 @@ export const updateProfile = createAsyncThunk(
 
 export const logout = createAsyncThunk('auth/logout', async () => {
   localStorage.removeItem('userToken');
+  localStorage.removeItem('supplierToken');
+  localStorage.removeItem('token');
+  localStorage.removeItem('fcmToken');
   return null;
 });
 

@@ -4,8 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import { formatDistanceToNow, format } from "date-fns";
 
-import { FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight, FiCalendar, FiTrash2, FiDollarSign, FiRefreshCw, FiAlertCircle, FiX, FiChevronDown, FiChevronUp } from 'react-icons/fi';
-
+import { FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight, FiCalendar, FiTrash2, FiDollarSign, FiRefreshCw, FiAlertCircle, FiX, FiChevronDown, FiChevronUp, FiRepeat, FiCheck } from 'react-icons/fi';
 import { expensesAPI } from "../../services/api";
 
 import { Snackbar, Alert, useMediaQuery } from '@mui/material';
@@ -102,7 +101,20 @@ const DeletedExpenses = () => {
 
     const user = useSelector(state => state.auth.user);
 
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount' | 'status'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
 
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const toggleRow = (id) => {
 
@@ -164,7 +176,25 @@ const DeletedExpenses = () => {
 
     const getExpenseAmount = (expense) => Number(expense?.totalAmount) || Number(expense?.total_amount) || Number(expense?.totalClaim) || 0;
 
-
+    const sortedExpenses = useMemo(() => {
+        const arr = [...filteredExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                cmp = String(a.title || '').localeCompare(String(b.title || ''));
+            } else if (sortBy === 'amount') {
+                cmp = getExpenseAmount(a) - getExpenseAmount(b);
+            } else if (sortBy === 'status') {
+                cmp = String(a.status || '').localeCompare(String(b.status || ''));
+            } else { // 'date' — sorts by deletion date, falling back to created date
+                const dateA = new Date(a.deletedAt || a.deleted_at || a.createdAt || a.created_at || 0);
+                const dateB = new Date(b.deletedAt || b.deleted_at || b.createdAt || b.created_at || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredExpenses, sortBy, sortOrder]);
 
     const monthlyDeletedTrend = useMemo(() => {
 
@@ -483,6 +513,59 @@ const DeletedExpenses = () => {
                                 className="w-full h-[60px] pl-14 pr-6 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[16px] text-[15px] font-bold text-card-text placeholder:text-[#94A3B8]/60 focus:ring-4 focus:ring-[#0085db]/5 focus:border-[#0085db] focus:bg-white transition-all outline-none"
                             />
                         </div>
+
+                        {/* Sort dropdown */}
+                        <div className="relative shrink-0" ref={sortMenuRef}>
+                            <button
+                                onClick={() => setSortMenuOpen(prev => !prev)}
+                                className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                            >
+                                <FiRepeat className="rotate-90" size={16} />
+                                Sort
+                                <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                            </button>
+
+                            {sortMenuOpen && (
+                                <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                    <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                    {[
+                                        { key: 'name', label: 'Title' },
+                                        { key: 'date', label: 'Deleted Date' },
+                                        { key: 'amount', label: 'Amount' },
+                                        { key: 'status', label: 'Original Status' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => setSortBy(opt.key)}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+
+                                    <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                    {[
+                                        { key: 'asc', label: 'Ascending' },
+                                        { key: 'desc', label: 'Descending' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => setSortOrder(opt.key)}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     {/* Table Section */}
@@ -517,7 +600,7 @@ const DeletedExpenses = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredExpenses.map((expense) => {
+                                    {sortedExpenses.map((expense) => {
                                         const isExpanded = expandedRow === expense.id;
                                         return (
                                             <React.Fragment key={expense.id}>
@@ -592,13 +675,15 @@ const DeletedExpenses = () => {
                                                             >
                                                                 <FiEye size={16} />
                                                             </button>
-                                                            <button
-                                                                onClick={(e) => { e.stopPropagation(); setSelectedExpense(expense); setShowRestoreModal(true); }}
-                                                                className="w-10 h-10 bg-green-50 text-green-600 hover:bg-green-600 hover:text-white rounded-xl flex items-center justify-center shadow-sm transition-all active:scale-95"
-                                                                title="Restore"
-                                                            >
-                                                                <FiRefreshCw size={16} />
-                                                            </button>
+                                                            {user?.role === 'CEO' &&
+                                                                <button
+                                                                    onClick={(e) => { e.stopPropagation(); setSelectedExpense(expense); setShowRestoreModal(true); }}
+                                                                    className="w-10 h-10 bg-green-50 text-green-600 hover:bg-green-600 hover:text-white rounded-xl flex items-center justify-center shadow-sm transition-all active:scale-95"
+                                                                    title="Restore"
+                                                                >
+                                                                    <FiRefreshCw size={16} />
+                                                                </button>
+                                                            }
                                                             {user?.role === 'CEO' &&
                                                                 <button
                                                                     onClick={(e) => { e.stopPropagation(); setSelectedExpense(expense); setShowConfirmModal(true); }}
@@ -689,18 +774,19 @@ const DeletedExpenses = () => {
                                                                         <FiEye size={14} /> View
 
                                                                     </button>
+                                                                    {user?.role === 'CEO' && (
+                                                                        <button
 
-                                                                    <button
+                                                                            onClick={() => { setSelectedExpense(expense); setShowRestoreModal(true); }}
 
-                                                                        onClick={() => { setSelectedExpense(expense); setShowRestoreModal(true); }}
+                                                                            className="flex flex-1 items-center justify-center gap-2 px-4 py-3 bg-green-50 text-green-600 border border-green-100 rounded-xl text-xs font-bold shadow-sm transition-all"
 
-                                                                        className="flex flex-1 items-center justify-center gap-2 px-4 py-3 bg-green-50 text-green-600 border border-green-100 rounded-xl text-xs font-bold shadow-sm transition-all"
+                                                                        >
 
-                                                                    >
+                                                                            <FiRefreshCw size={14} /> Restore
 
-                                                                        <FiRefreshCw size={14} /> Restore
-
-                                                                    </button>
+                                                                        </button>
+                                                                    )}
 
                                                                     {user?.role === 'CEO' && (
 

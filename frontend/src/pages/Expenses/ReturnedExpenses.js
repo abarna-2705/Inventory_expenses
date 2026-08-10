@@ -4,8 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import { useSelector } from "react-redux";
 
-import { FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight, FiDollarSign, FiTrendingUp, FiChevronDown, FiChevronUp } from 'react-icons/fi';
-
+import { FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight, FiDollarSign, FiTrendingUp, FiChevronDown, FiChevronUp, FiRepeat, FiCheck } from 'react-icons/fi';
 import { expensesAPI } from '../../services/api';
 
 import { useMemo } from 'react';
@@ -91,6 +90,22 @@ const ReturnedExpenses = () => {
 
     const isTableCompact = useMediaQuery('(max-width:301px)');
 
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
 
 
     const toggleRow = (id) => {
@@ -161,15 +176,29 @@ const ReturnedExpenses = () => {
 
 
 
+    const sortedExpenses = useMemo(() => {
+        const arr = [...filteredExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                cmp = String(a.title || '').localeCompare(String(b.title || ''));
+            } else if (sortBy === 'amount') {
+                cmp = (Number(a.totalAmount) || Number(a.total_amount) || 0) - (Number(b.totalAmount) || Number(b.total_amount) || 0);
+            } else { // 'date' — sorts by returned date, falling back to start date
+                const dateA = new Date(a.returnedAt || a.returned_at || a.startDate || 0);
+                const dateB = new Date(b.returnedAt || b.returned_at || b.startDate || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredExpenses, sortBy, sortOrder]);
+
     const paginatedExpenses = useMemo(() => {
+        return sortedExpenses.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+    }, [sortedExpenses, page, itemsPerPage]);
 
-        return filteredExpenses.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-
-    }, [filteredExpenses, page, itemsPerPage]);
-
-
-
-    const totalPages = Math.ceil(filteredExpenses.length / itemsPerPage);
+    const totalPages = Math.ceil(sortedExpenses.length / itemsPerPage);
 
 
 
@@ -302,27 +331,68 @@ const ReturnedExpenses = () => {
                     {/* Toolbar */}
 
                     <div className="p-8 border-b border-[#E2E8F0] flex flex-col lg:flex-row justify-between gap-6 bg-[#F8FAFC]/50 backdrop-blur-sm">
-
                         <div className="relative flex-1 max-w-md group">
-
                             <FiSearch className="absolute left-5 top-1/2 -translate-y-1/2 text-[#64748B] group-focus-within:text-[#0085db] transition-colors" />
-
                             <input
-
                                 type="text"
-
                                 placeholder="Search by title or purpose..."
-
                                 value={searchTerm}
-
                                 onChange={(e) => setSearchTerm(e.target.value)}
-
                                 className="w-full h-[60px] pl-14 pr-6 bg-[#F8FAFC] border border-[#E2E8F0] rounded-[16px] text-[15px] font-bold text-card-text placeholder:text-[#94A3B8]/60 focus:ring-4 focus:ring-[#0085db]/5 focus:border-[#0085db] focus:bg-white transition-all outline-none"
-
                             />
-
                         </div>
 
+                        {/* Sort dropdown */}
+                        <div className="relative shrink-0" ref={sortMenuRef}>
+                            <button
+                                onClick={() => setSortMenuOpen(prev => !prev)}
+                                className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                            >
+                                <FiRepeat className="rotate-90" size={16} />
+                                Sort
+                                <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                            </button>
+
+                            {sortMenuOpen && (
+                                <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                    <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                    {[
+                                        { key: 'name', label: 'Title' },
+                                        { key: 'date', label: 'Returned Date' },
+                                        { key: 'amount', label: 'Amount' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => setSortBy(opt.key)}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+
+                                    <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                    {[
+                                        { key: 'asc', label: 'Ascending' },
+                                        { key: 'desc', label: 'Descending' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => setSortOrder(opt.key)}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
 
 

@@ -15,7 +15,7 @@ const Asset = sequelize.define('Asset', {
   categoryId: {
     type: DataTypes.INTEGER,
     allowNull: false,
-    field:'category_id',
+    field: 'category_id',
     // references: {
     //   model: 'categories',
     //   key: 'id'
@@ -40,6 +40,11 @@ const Asset = sequelize.define('Asset', {
     type: DataTypes.STRING(200),
     allowNull: true,
     field: 'sim_name'
+  },
+  remarks: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    field:'remarks'
   },
   assets_document: {
     type: DataTypes.STRING(255),
@@ -80,7 +85,7 @@ const Asset = sequelize.define('Asset', {
     //   key: 'id'
     // }
   },
-  department:{
+  department: {
     type: DataTypes.INTEGER,
     allowNull: false,
     field: 'department',
@@ -89,7 +94,7 @@ const Asset = sequelize.define('Asset', {
     //   key: 'id'
     // }
   },
-  location:{
+  location: {
     type: DataTypes.STRING(200),
     allowNull: false,
     field: 'location'

@@ -1480,6 +1480,39 @@ router.get(
       ? fn('strftime', '%m', fn('COALESCE', col('order_date'), col('created_at')))
       : fn('DATE_FORMAT', fn('COALESCE', col('order_date'), col('created_at')), '%m');
 
+    const isStaff = req.user.role === 'STAFF';
+    const isUnrestricted = ['ADMIN', 'CEO'].includes(req.user.role) ||
+                           ['ACCOUNTS', 'FINANCE', 'ACCOUNT', 'ACCOUNT MANAGER', 'ACCOUNTS MANAGER'].includes(String(req.user.department).toUpperCase()) ||
+                           ['ACCOUNTS MANAGER', 'ACCOUNT MANAGER'].includes(String(req.user.role).toUpperCase());
+    const isDeptManager = req.user.role === 'MANAGER' && !isUnrestricted;
+
+    let managerUserIds = [];
+    if (isDeptManager) {
+      const { NewUser } = require('../models');
+      const deptUsers = await NewUser.findAll({
+        attributes: ['id'],
+        where: { department: req.user.department },
+        raw: true
+      });
+      managerUserIds = [req.user.id, ...deptUsers.map(u => u.id)];
+    }
+
+    const whereConditions = [
+      whereFn(fn('LOWER', col('status')), {
+        [Op.in]: ['ordered', 'partially_received', 'received', 'closed'],
+      }),
+      whereFn(fn('COALESCE', col('order_date'), col('created_at')), {
+        [Op.gte]: yearStart,
+        [Op.lt]: nextYearStart,
+      }),
+    ];
+
+    if (isStaff) {
+      whereConditions.push({ createdBy: req.user.id });
+    } else if (isDeptManager) {
+      whereConditions.push({ createdBy: { [Op.in]: managerUserIds } });
+    }
+
     const data = await PurchaseOrder.findAll({
       attributes: [
         [monthExpr, 'month'],
@@ -1487,15 +1520,7 @@ router.get(
         [fn('SUM', poItemsAmountSubquery), 'totalValue'],
       ],
       where: {
-        [Op.and]: [
-          whereFn(fn('LOWER', col('status')), {
-            [Op.in]: ['ordered', 'partially_received', 'received', 'closed'],
-          }),
-          whereFn(fn('COALESCE', col('order_date'), col('created_at')), {
-            [Op.gte]: yearStart,
-            [Op.lt]: nextYearStart,
-          }),
-        ],
+        [Op.and]: whereConditions,
       },
       group: [monthExpr],
       order: [[monthExpr, 'ASC']],
@@ -1654,14 +1679,39 @@ router.get(
       ? fn('strftime', '%m', col('created_at'))
       : fn('DATE_FORMAT', col('created_at'), '%m');
 
+    const isStaff = req.user.role === 'STAFF';
+    const isUnrestricted = ['ADMIN', 'CEO'].includes(req.user.role) ||
+                           ['ACCOUNTS', 'FINANCE', 'ACCOUNT', 'ACCOUNT MANAGER', 'ACCOUNTS MANAGER'].includes(String(req.user.department).toUpperCase()) ||
+                           ['ACCOUNTS MANAGER', 'ACCOUNT MANAGER'].includes(String(req.user.role).toUpperCase());
+    const isDeptManager = req.user.role === 'MANAGER' && !isUnrestricted;
+
+    let managerUserIds = [];
+    if (isDeptManager) {
+      const { NewUser } = require('../models');
+      const deptUsers = await NewUser.findAll({
+        attributes: ['id'],
+        where: { department: req.user.department },
+        raw: true
+      });
+      managerUserIds = [req.user.id, ...deptUsers.map(u => u.id)];
+    }
+
+    const where = {
+      created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
+    };
+
+    if (isStaff) {
+      where.requestedBy = req.user.id;
+    } else if (isDeptManager) {
+      where.requestedBy = { [Op.in]: managerUserIds };
+    }
+
     const data = await PurchaseRequest.findAll({
       attributes: [
         [monthExpr, 'month'],
         [fn('COUNT', col('id')), 'count'],
       ],
-      where: {
-        created_at: { [Op.gte]: yearStart, [Op.lt]: nextYearStart },
-      },
+      where,
       group: [monthExpr],
       order: [[monthExpr, 'ASC']],
       raw: true,
@@ -1687,6 +1737,33 @@ router.get(
         ? "strftime('%m', pr.created_at)"
         : "DATE_FORMAT(pr.created_at, '%m')";
 
+    const isStaff = req.user.role === 'STAFF';
+    const isUnrestricted = ['ADMIN', 'CEO'].includes(req.user.role) ||
+                           ['ACCOUNTS', 'FINANCE', 'ACCOUNT', 'ACCOUNT MANAGER', 'ACCOUNTS MANAGER'].includes(String(req.user.department).toUpperCase()) ||
+                           ['ACCOUNTS MANAGER', 'ACCOUNT MANAGER'].includes(String(req.user.role).toUpperCase());
+    const isDeptManager = req.user.role === 'MANAGER' && !isUnrestricted;
+
+    let managerUserIds = [];
+    if (isDeptManager) {
+      const { NewUser } = require('../models');
+      const deptUsers = await NewUser.findAll({
+        attributes: ['id'],
+        where: { department: req.user.department },
+        raw: true
+      });
+      managerUserIds = [req.user.id, ...deptUsers.map(u => u.id)];
+    }
+
+    let filterSqlPr = "";
+    const filterReplacements = {};
+    if (isStaff) {
+      filterSqlPr = " AND pr.requested_by = :userId ";
+      filterReplacements.userId = req.user.id;
+    } else if (isDeptManager) {
+      filterSqlPr = " AND pr.requested_by IN (:userIds) ";
+      filterReplacements.userIds = managerUserIds;
+    }
+
     const [approvedMonthlyUserwise, statusWise, departmentWise, quoteStatusWise] = await Promise.all([
       db.query(
         `
@@ -1703,11 +1780,12 @@ router.get(
             pr.status IN ('APPROVED', 'QUOTE_APPROVED')
             AND pr.created_at >= :yearStart
             AND pr.created_at < :nextYearStart
+            ${filterSqlPr}
           GROUP BY ${monthExprSql}, pr.requested_by, nu.first_name, nu.last_name
           ORDER BY month ASC, requestedBy ASC
         `,
         {
-          replacements: { yearStart, nextYearStart },
+          replacements: { yearStart, nextYearStart, ...filterReplacements },
           type: QueryTypes.SELECT,
         }
       ),
@@ -1721,11 +1799,12 @@ router.get(
             pr.status IN ('SUBMITTED','APPROVED', 'REJECTED', 'CONVERTED', 'QUOTE_PENDING', 'QUOTE_SUBMITTED', 'QUOTE_APPROVED')
             AND pr.created_at >= :yearStart
             AND pr.created_at < :nextYearStart
+            ${filterSqlPr}
           GROUP BY CASE WHEN pr.status = 'QUOTE_APPROVED' THEN 'APPROVED' ELSE pr.status END
           ORDER BY status ASC
         `,
         {
-          replacements: { yearStart, nextYearStart },
+          replacements: { yearStart, nextYearStart, ...filterReplacements },
           type: QueryTypes.SELECT,
         }
       ),
@@ -1738,11 +1817,12 @@ router.get(
           WHERE
             pr.created_at >= :yearStart
             AND pr.created_at < :nextYearStart
+            ${filterSqlPr}
           GROUP BY pr.department
           ORDER BY count DESC
         `,
         {
-          replacements: { yearStart, nextYearStart },
+          replacements: { yearStart, nextYearStart, ...filterReplacements },
           type: QueryTypes.SELECT,
         }
       ),
@@ -1757,11 +1837,12 @@ router.get(
             pr.status IN ('QUOTE_APPROVED', 'QUOTE_PENDING', 'QUOTE_SUBMITTED')
             AND pr.created_at >= :yearStart
             AND pr.created_at < :nextYearStart
+            ${filterSqlPr}
           GROUP BY pr.status
           ORDER BY pr.status ASC
         `,
         {
-          replacements: { yearStart, nextYearStart },
+          replacements: { yearStart, nextYearStart, ...filterReplacements },
           type: QueryTypes.SELECT,
         }
       ),
@@ -1795,6 +1876,33 @@ router.get(
         ? "strftime('%m', po.created_at)"
         : "DATE_FORMAT(po.created_at, '%m')";
 
+    const isStaff = req.user.role === 'STAFF';
+    const isUnrestricted = ['ADMIN', 'CEO'].includes(req.user.role) ||
+                           ['ACCOUNTS', 'FINANCE', 'ACCOUNT', 'ACCOUNT MANAGER', 'ACCOUNTS MANAGER'].includes(String(req.user.department).toUpperCase()) ||
+                           ['ACCOUNTS MANAGER', 'ACCOUNT MANAGER'].includes(String(req.user.role).toUpperCase());
+    const isDeptManager = req.user.role === 'MANAGER' && !isUnrestricted;
+
+    let managerUserIds = [];
+    if (isDeptManager) {
+      const { NewUser } = require('../models');
+      const deptUsers = await NewUser.findAll({
+        attributes: ['id'],
+        where: { department: req.user.department },
+        raw: true
+      });
+      managerUserIds = [req.user.id, ...deptUsers.map(u => u.id)];
+    }
+
+    let filterSqlPo = "";
+    const filterReplacements = {};
+    if (isStaff) {
+      filterSqlPo = " AND po.created_by = :userId ";
+      filterReplacements.userId = req.user.id;
+    } else if (isDeptManager) {
+      filterSqlPo = " AND po.created_by IN (:userIds) ";
+      filterReplacements.userIds = managerUserIds;
+    }
+
     const [approvedMonthlyUserwise, supplierWise] = await Promise.all([
       // Monthly user-wise approved POs with amount from purchase_order_items
       db.query(
@@ -1812,10 +1920,11 @@ router.get(
             po.status IN ('APPROVED', 'RECEIVED', 'CLOSED', 'ORDERED', 'PARTIALLY_RECEIVED')
             AND po.created_at >= :yearStart
             AND po.created_at < :nextYearStart
+            ${filterSqlPo}
           GROUP BY ${monthExprSql}, po.created_by, nu.first_name, nu.last_name
           ORDER BY month ASC, createdBy ASC
         `,
-        { replacements: { yearStart, nextYearStart }, type: QueryTypes.SELECT }
+        { replacements: { yearStart, nextYearStart, ...filterReplacements }, type: QueryTypes.SELECT }
       ),
 
       // Supplier-wise PO breakdown: delivered vs pending with amounts
@@ -1834,11 +1943,12 @@ router.get(
           INNER JOIN purchase_orders po ON po.order_to_id = s.id
             AND po.created_at >= :yearStart
             AND po.created_at < :nextYearStart
+            ${filterSqlPo}
           LEFT JOIN purchase_order_items poi ON poi.po_id = po.id
           GROUP BY s.id, s.name
           ORDER BY totalPOs DESC
         `,
-        { replacements: { yearStart, nextYearStart }, type: QueryTypes.SELECT }
+        { replacements: { yearStart, nextYearStart, ...filterReplacements }, type: QueryTypes.SELECT }
       ),
     ]);
 

@@ -29,6 +29,7 @@ const SupplierLogin = () => {
   const [formData, setFormData] = useState({
     email: '',
     password: '',
+    rememberMe: true,
   });
   const [showPassword, setShowPassword] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'error' });
@@ -70,9 +71,10 @@ const SupplierLogin = () => {
     if (error || success) {
       dispatch(clearError());
     }
+    const { name, type, value, checked } = e.target;
     setFormData({
       ...formData,
-      [e.target.name]: e.target.value,
+      [name]: type === 'checkbox' ? checked : value,
     });
   };
 
@@ -133,6 +135,9 @@ const SupplierLogin = () => {
           <Box
             component="input"
             type="checkbox"
+            name="rememberMe"
+            checked={formData.rememberMe}
+            onChange={handleChange}
             sx={{
               width: '18px',
               height: '18px',
@@ -142,7 +147,7 @@ const SupplierLogin = () => {
             }}
           />
           <Typography variant="body2" sx={{ color: '#6B7280', fontWeight: 500 }}>
-            Remember password
+            Keep me signed in
           </Typography>
         </Box>
 

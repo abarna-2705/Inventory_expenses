@@ -8,11 +8,11 @@ import {
    Bar, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer,
    PieChart, Pie, Cell, ComposedChart, AreaChart, Area
 } from 'recharts';
-import { FiUsers, FiAlertTriangle, FiShoppingBag, FiMoreHorizontal, FiCheckCircle, FiDollarSign, FiClock, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { FiUsers, FiAlertTriangle, FiShoppingBag, FiMoreHorizontal, FiCheckCircle, FiDollarSign, FiClock, FiChevronDown, FiChevronUp, FiX } from 'react-icons/fi';
 import { getInitials } from '../utils/avatar';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import hiAnimationVideo from '../assets/HiAnimationVideo.mp4';
+import { createPortal } from 'react-dom';
 
 const STAT_CARD_THEMES = [
    { gradient: 'linear-gradient(135deg, #0056b3 0%, #0085db 60%, #00a3ff 100%)', glow: 'rgba(0,133,219,0.35)' },
@@ -144,6 +144,10 @@ const Dashboard = () => {
    const [searchDept, setSearchDept] = useState('');
    const [selectedReceivedMonth, setSelectedReceivedMonth] = useState('');
    const [expandedRow, setExpandedRow] = useState(null);
+   const [pdfModalOpen, setPdfModalOpen] = useState(false);
+   const [pdfUrl, setPdfUrl] = useState(null);
+   const [pdfLoading, setPdfLoading] = useState(false);
+   const [pdfFileName, setPdfFileName] = useState('');
 
    // Force mockMode to false to only show live data as requested
    const effectiveMockMode = false;
@@ -199,6 +203,147 @@ const Dashboard = () => {
       return Object.values(monthGroups).sort((a, b) => a.month.localeCompare(b.month));
    }, [monthlyReceivedProducts]);
 
+
+   const openAssetPdf = (asset) => {
+      setPdfModalOpen(true);
+      setPdfLoading(true);
+
+      try {
+         const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+         const pageWidth = doc.internal.pageSize.getWidth();
+         const pageHeight = doc.internal.pageSize.getHeight();
+         const marginX = 40;
+         const colGap = 20;
+         const colWidth = (pageWidth - marginX * 2 - colGap) / 2;
+         let y = 40;
+
+         const checkPageBreak = (needed) => {
+            if (y + needed > pageHeight - 40) {
+               doc.addPage();
+               y = 40;
+            }
+         };
+
+         const sectionTitle = (title) => {
+            checkPageBreak(40);
+            doc.setFillColor(0, 86, 179);
+            doc.rect(marginX, y, 4, 18, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(13);
+            doc.setTextColor(20, 20, 20);
+            doc.text(title, marginX + 14, y + 14);
+            y += 34;
+         };
+
+         // Returns the number of lines a field will take (for row height calc)
+         const measureField = (x, value, opts = {}) => {
+            if (opts.badge || opts.link) return 1;
+            const lines = doc.splitTextToSize(String(value ?? 'N/A'), colWidth - 4);
+            return lines.length;
+         };
+
+         const drawField = (x, label, value, opts = {}) => {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.setTextColor(140, 140, 140);
+            doc.text(label.toUpperCase(), x, y);
+
+            if (opts.badge) {
+               const text = String(value ?? 'N/A');
+               doc.setFont('helvetica', 'bold');
+               doc.setFontSize(10);
+               const badgeW = doc.getTextWidth(text) + 16;
+               doc.setFillColor(255, 236, 200);
+               doc.roundedRect(x, y + 6, badgeW, 18, 4, 4, 'F');
+               doc.setTextColor(180, 120, 0);
+               doc.text(text, x + 8, y + 19);
+            } else if (opts.link) {
+               doc.setFont('helvetica', 'normal');
+               doc.setFontSize(11);
+               doc.setTextColor(0, 86, 179);
+               doc.textWithLink('View', x, y + 18, { url: opts.link });
+               doc.setDrawColor(0, 86, 179);
+               const w = doc.getTextWidth('View');
+               doc.line(x, y + 20, x + w, y + 20);
+            } else {
+               doc.setFont('helvetica', 'normal');
+               doc.setFontSize(11);
+               doc.setTextColor(30, 30, 30);
+               const lines = doc.splitTextToSize(String(value ?? 'N/A'), colWidth - 4);
+               doc.text(lines, x, y + 18);
+            }
+         };
+
+         // Draws a row of 1-2 fields, sizing row height to the taller of the two
+         const fieldRow = (left, right) => {
+            const leftLines = measureField(marginX, left[1], left[2] || {});
+            const rightLines = right ? measureField(marginX + colWidth + colGap, right[1], right[2] || {}) : 1;
+            const maxLines = Math.max(leftLines, rightLines);
+            const rowHeight = 30 + (maxLines - 1) * 13; // base height + extra per wrapped line
+
+            checkPageBreak(rowHeight);
+            drawField(marginX, left[0], left[1], left[2] || {});
+            if (right) drawField(marginX + colWidth + colGap, right[0], right[1], right[2] || {});
+            y += rowHeight;
+         };
+
+         const docLink = (val) => (val ? val : null);
+
+         sectionTitle('Asset Details');
+         fieldRow(['Asset Type', asset.assets_type], ['Asset Code', asset.assets_code]);
+         fieldRow(
+            ['Category', asset.category_name || asset.category_id],
+            ['Asset Document', docLink(asset.assets_document) || 'N/A', { link: docLink(asset.assets_document) }]
+         );
+         fieldRow(['Model', asset.model], ['Brand', asset.brand]);
+         fieldRow(['Status', asset.status, { badge: true }]);
+         y += 10;
+
+         sectionTitle('Users Details');
+         fieldRow(
+            ['Assigned To', asset.assigned_to_name || asset.assigned_to],
+            ['Department', asset.department_name || asset.department]
+         );
+         fieldRow(['Assigned By', asset.assigned_by], ['Location', asset.station_name || asset.location]);
+         y += 10;
+
+         sectionTitle('Purchasing & Warranty');
+         fieldRow(
+            ['Purchase Date', asset.purchase_date ? new Date(asset.purchase_date).toLocaleDateString('en-GB') : 'N/A'],
+            ['Purchase Cost', `Rs. ${Number(asset.purchase_cost || 0).toLocaleString('en-IN')}`]
+         );
+         fieldRow(['Purchased By', asset.purchased_by], ['Vendor & Suppliers', asset.vendor_supplier]);
+         fieldRow(
+            ['Billing Document', docLink(asset.billing_document) || 'N/A', { link: docLink(asset.billing_document) }],
+            ['Warranty Document', docLink(asset.warranty_document) || 'N/A', { link: docLink(asset.warranty_document) }]
+         );
+         fieldRow(['Has Warranty?', asset.warranty_details || 'No']);
+
+         const pageCount = doc.internal.getNumberOfPages();
+         for (let i = 1; i <= pageCount; i++) {
+            doc.setPage(i);
+            doc.setFontSize(8);
+            doc.setTextColor(160, 160, 160);
+            doc.text(`Generated on ${new Date().toLocaleString()} • Page ${i} of ${pageCount}`, marginX, pageHeight - 20);
+         }
+
+         const blob = doc.output('blob');
+         setPdfUrl(URL.createObjectURL(blob));
+         setPdfFileName(`asset-${asset.assets_code || asset.id}.pdf`);
+      } catch (err) {
+         console.error('Failed to generate asset PDF', err);
+      } finally {
+         setPdfLoading(false);
+      }
+   };
+
+   const closePdfModal = () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+      setPdfUrl(null);
+      setPdfModalOpen(false);
+   };
+
+
    useEffect(() => {
       if (receivedProductsByMonth.length === 0) {
          if (selectedReceivedMonth) setSelectedReceivedMonth('');
@@ -240,18 +385,19 @@ const Dashboard = () => {
    }, [monthlyAnalytics]);
 
    const recentPRs = useMemo(() => {
-      const raw = procurementData.recentPRs || procurementData.pendingPRs || [];
-      return raw.slice(0, 5).map(pr => ({
-         id: pr.id,
-         // Sequelize returns camelCase: prNumber (from field pr_number)
-         prNumber: pr.prNumber || pr.pr_number || `#${pr.id}`,
-         deptName: pr.department || pr.requester?.department || 'N/A',
-         // Try all possible amount fields in priority order
-         amount: pr.finalApprovedAmount || pr.quotePrice || pr.totalAmount || pr.total_amount || 0,
-         desc: pr.title || pr.justification || pr.description || 'Purchase Request',
-         status: pr.status || 'DRAFT',
-         createdAt: pr.created_at || pr.createdAt
-      }));
+         const raw = procurementData.recentPRs || procurementData.pendingPRs || [];
+         return raw.slice(0, 5).map(pr => ({
+            id: pr.id,
+            // Sequelize returns camelCase: prNumber (from field pr_number)
+            prNumber: pr.prNumber || pr.pr_number || `#${pr.id}`,
+            deptName: pr.department || pr.requester?.department || 'N/A',
+            // Try all possible amount fields in priority order
+            amount: pr.finalApprovedAmount || pr.quotePrice || pr.totalAmount || pr.total_amount || 0,
+            desc: pr.title || pr.justification || pr.description || 'Purchase Request',
+            status: pr.status || 'DRAFT',
+            createdAt: pr.created_at || pr.createdAt,
+            _raw: pr
+         }));
    }, [procurementData]);
 
    const orderedPOs = useMemo(() => {
@@ -311,6 +457,80 @@ const Dashboard = () => {
          });
    }, [procurementData]);
 
+      // Role-based helpers
+      const roleStr = (user?.role || '').toUpperCase();
+      const isStaff = roleStr === 'STAFF';
+      const isManager = roleStr === 'MANAGER';
+      const isAdminOrCeo = roleStr === 'ADMIN' || roleStr === 'CEO';
+      const isAccountsManager = isManager && ((user?.department || '').toUpperCase().includes('ACCOUNT') || (user?.department || '').toUpperCase().includes('FINANCE'));
+
+      const getRequesterId = (obj) => {
+         return Number(obj?.requester?.id || obj?.requester_id || obj?.created_by || obj?.createdBy || obj?.created_by_id || obj?.requesterId || 0) || 0;
+      };
+
+      const getRequesterDepartment = (obj) => {
+         return (obj?.department || obj?.requester?.department || obj?.department_name || '').toString();
+      };
+
+      // Filter recent PRs according to role
+      const filteredRecentPRs = useMemo(() => {
+         const raw = procurementData.recentPRs || procurementData.pendingPRs || [];
+         const mapped = raw.map(pr => ({
+            id: pr.id,
+            prNumber: pr.prNumber || pr.pr_number || `#${pr.id}`,
+            deptName: pr.department || pr.requester?.department || 'N/A',
+            amount: pr.finalApprovedAmount || pr.quotePrice || pr.totalAmount || pr.total_amount || 0,
+            desc: pr.title || pr.justification || pr.description || 'Purchase Request',
+            status: pr.status || 'DRAFT',
+            createdAt: pr.created_at || pr.createdAt,
+            _raw: pr
+         }));
+
+         if (isAdminOrCeo || isAccountsManager) return mapped.slice(0, 5);
+
+         if (isStaff) {
+            return mapped.filter(p => getRequesterId(p._raw) === Number(user?.id)).slice(0, 5);
+         }
+
+         if (isManager) {
+            // manager: own PRs + PRs from same department
+            return mapped.filter(p => {
+               const rid = getRequesterId(p._raw);
+               const dept = (getRequesterDepartment(p._raw) || '').toLowerCase();
+               return rid === Number(user?.id) || (dept && dept === (user?.department || '').toLowerCase());
+            }).slice(0, 5);
+         }
+
+         return mapped.slice(0, 5);
+      }, [procurementData, user, isStaff, isManager, isAdminOrCeo, isAccountsManager]);
+
+      // Filter recent assets according to role
+      const filteredRecentAssets = useMemo(() => {
+         const rawAssets = (recentAssets?.data || []);
+         if (isAdminOrCeo || isAccountsManager) return rawAssets;
+
+         if (isStaff) {
+            return rawAssets.filter(a => Number(a.created_by || a.added_by || a.createdBy || a.assigned_by) === Number(user?.id));
+         }
+
+         if (isManager) {
+            return rawAssets.filter(a => {
+               const dept = (a.department_name || a.department || (a.assigned_to_department) || '').toString().toLowerCase();
+               return dept === (user?.department || '').toLowerCase() || Number(a.created_by || a.added_by || a.createdBy || a.assigned_by) === Number(user?.id);
+            });
+         }
+
+         return rawAssets;
+      }, [recentAssets, user, isAdminOrCeo, isAccountsManager, isStaff, isManager]);
+
+      // Filter ordered POs for charts/reports
+      const filteredOrderedPOs = useMemo(() => {
+         if (isAdminOrCeo || isAccountsManager) return orderedPOs;
+         if (isStaff) return orderedPOs.filter(po => Number(po.requester?.id || 0) === Number(user?.id) || Number(po.requesterId || 0) === Number(user?.id));
+         if (isManager) return orderedPOs.filter(po => (po.department || '').toLowerCase() === (user?.department || '').toLowerCase() || Number(po.requester?.id || 0) === Number(user?.id));
+         return orderedPOs;
+      }, [orderedPOs, user, isAdminOrCeo, isAccountsManager, isStaff, isManager]);
+
    const openOrderedPOPdfPreview = () => {
       const previewWindow = window.open('', '_blank');
       if (!previewWindow) return;
@@ -318,7 +538,7 @@ const Dashboard = () => {
       previewWindow.document.title = 'Ordered PO Report';
       previewWindow.document.body.innerHTML = '<p style="font-family: sans-serif; padding: 16px;">Preparing ordered PO report...</p>';
 
-      const rows = [...orderedPOs].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+      const rows = [...filteredOrderedPOs].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
       const total = rows.reduce((sum, po) => sum + Number(po.amount || 0), 0);
 
       const doc = new jsPDF('p', 'mm', 'a4');
@@ -677,11 +897,11 @@ const Dashboard = () => {
          {/* ROW 3: Connected KPI Stat Cards */}
          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5 mb-6">
             <ConnectedStatCard
-               title="Total Suppliers"
-               value={formatNumber(supplierCount)}
-               subtitle="Active Network"
-               icon={FiUsers}
-               onClick={() => navigate('/all-suppliers')}
+               title={user?.role === 'STAFF' ? "Approved Products" : "Total Suppliers"}
+               value={user?.role === 'STAFF' ? formatNumber(overviewKpis.approvedProductsCount || 0) : formatNumber(supplierCount)}
+               subtitle={user?.role === 'STAFF' ? "Your Approved Items" : "Active Network"}
+               icon={user?.role === 'STAFF' ? FiCheckCircle : FiUsers}
+               onClick={() => navigate(user?.role === 'STAFF' ? '/procurement?status=approved' : '/all-suppliers')}
                themeIndex={0}
             />
             <ConnectedStatCard
@@ -707,11 +927,13 @@ const Dashboard = () => {
             {/* PR List */}
             <div className="bg-white rounded-card shadow-card overflow-hidden flex flex-col transition-all hover:shadow-card-hover">
                <div className="p-3 sm:p-6 flex justify-between items-center border-b border-eef0f8">
-                  <h3 className="font-bold text-card-text text-[15px]">RECENT PURCHASE REQUESTS</h3>
+                  <h3 className="font-bold text-card-text text-[15px]">
+                     {user?.role === 'STAFF' ? 'MY RECENT PURCHASE REQUESTS' : 'RECENT PURCHASE REQUESTS'}
+                  </h3>
                   <button onClick={() => navigate('/procurement')} className="text-xs font-bold text-brand hover:text-brand-light transition-colors">View All &rarr;</button>
                </div>
                <div className="divide-y divide-eef0f8">
-                  {recentPRs.length > 0 ? recentPRs.map((pr, idx) => (
+                  {filteredRecentPRs.length > 0 ? filteredRecentPRs.map((pr, idx) => (
                      <div key={idx} className="p-3 sm:p-5 hover:bg-page transition-colors cursor-pointer flex items-center justify-between group" onClick={() => navigate(`/procurement/purchase-requests/${pr.id}`)}>
                         <div className="flex items-center gap-4">
                            <div className="w-10 h-10 rounded-full bg-brand-pale flex items-center justify-center overflow-hidden ring-2 ring-white shadow-sm">
@@ -759,14 +981,17 @@ const Dashboard = () => {
                         </tr>
                      </thead>
                      <tbody className="divide-y divide-eef0f8">
-                        {(recentAssets?.data || []).filter(asset =>
+                        {(filteredRecentAssets || []).filter(asset =>
                            (asset.assets_type || '').toLowerCase().includes(searchDept.toLowerCase()) ||
                            (asset.station_name || '').toLowerCase().includes(searchDept.toLowerCase())
                         ).map((asset, index) => {
                            const isExpanded = expandedRow === index;
                            return (
                               <React.Fragment key={index}>
-                                 <tr className="hover:bg-page transition-colors cursor-pointer group" onClick={() => handleRowClick(index)}>
+                                 <tr
+                                    className="hover:bg-page transition-colors cursor-pointer group"
+                                    onClick={() => openAssetPdf(asset)}
+                                 >
                                     <td className="px-4 py-3 md:px-6 md:py-4">
                                        <p className="text-[13px] font-bold text-card-text">{asset.assets_type}</p>
                                        <p className="text-[10px] text-muted font-bold uppercase">{asset.assets_code}</p>
@@ -780,7 +1005,13 @@ const Dashboard = () => {
                                     <td className="px-4 py-3 md:px-6 md:py-4 text-[13px] font-bold text-card-text text-right">
                                        {formatCurrencyCompact(Number(asset.purchase_cost) || 0)}
                                     </td>
-                                    <td className="table-cell md:hidden px-2 py-3 text-center text-muted group-hover:text-brand transition-colors">
+                                    <td
+                                       className="table-cell md:hidden px-2 py-3 text-center text-muted group-hover:text-brand transition-colors"
+                                       onClick={(e) => {
+                                          e.stopPropagation();
+                                          setExpandedRow(isExpanded ? null : index);
+                                       }}
+                                    >
                                        {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
                                     </td>
                                  </tr>
@@ -797,10 +1028,10 @@ const Dashboard = () => {
                                                 <span className="font-semibold text-card-text">{asset.assets_code}</span>
                                              </div>
                                              <div className="flex justify-end pt-1">
-                                                <button 
+                                                <button
                                                    onClick={(e) => {
                                                       e.stopPropagation();
-                                                      navigate('/assets');
+                                                      openAssetPdf(asset);
                                                    }}
                                                    className="text-white px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all shadow-sm"
                                                    style={{
@@ -815,15 +1046,99 @@ const Dashboard = () => {
                                     </tr>
                                  )}
                               </React.Fragment>
-                           );
+                           );  
                         })}
                      </tbody>
                   </table>
                </div>
-            </div>
-         </div>
-      </div>
+
+               {pdfModalOpen && createPortal(
+                  <div
+                     className="fixed inset-0 z-[9999] bg-black/50 flex items-center justify-center p-0 sm:p-4"
+                     onClick={closePdfModal}
+                  >
+                     <div
+                        className="bg-white w-full h-full sm:h-[85vh] sm:max-w-4xl sm:rounded-xl flex flex-col shadow-card-hover"
+                        onClick={(e) => e.stopPropagation()}
+                     >
+                        <div className="flex justify-between items-center p-4 border-b border-eef0f8 shrink-0">
+                           <h3 className="font-bold text-card-text text-[15px]">Asset Details</h3>
+                           <div className="flex items-center gap-3">
+                              {pdfUrl && (
+                                 <a
+                                    href={pdfUrl}
+                                    download={pdfFileName}
+                                    className="text-[12px] font-bold text-brand hover:underline"
+                                 >
+                                    Download
+                                 </a>
+                              )}
+                              <button onClick={closePdfModal} className="text-muted hover:text-card-text">
+                                 <FiX size={20} />
+                              </button>
+                           </div>
+                        </div>
+
+                        <div className="flex-1 overflow-hidden">
+                           {pdfLoading ? (
+                              <div className="h-full flex items-center justify-center text-muted text-sm">
+                                 Generating PDF...
+                              </div>
+                           ) : pdfUrl ? (
+                              isIOSSafari() ? (
+                                 <div className="h-full flex flex-col items-center justify-center gap-4 text-center px-6">
+                                    <p className="text-muted text-sm">Preview isn't supported inline on Safari for iOS.</p>
+                                    <a
+                                       href={pdfUrl}
+                                       target="_blank"
+                                       rel="noopener noreferrer"
+                                       className="text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"
+                                       style={{ background: 'linear-gradient(135deg, #0056b3 0%, #0085db 60%, #00a3ff 100%)' }}
+                                    >
+                                       Open PDF
+                                    </a>
+                                 </div>
+                              ) : (
+                                 <object
+                                    data={`${pdfUrl}#toolbar=0&navpanes=0&scrollbar=1`}
+                                    type="application/pdf"
+                                    className="w-full h-full"
+                                 >
+                                    <div className="h-full flex flex-col items-center justify-center gap-4 text-center px-6">
+                                       <p className="text-muted text-sm">Preview unavailable in this browser.</p>
+                                       <a
+                                          href={pdfUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-white px-5 py-2.5 rounded-lg text-sm font-bold shadow-sm"
+                                          style={{ background: 'linear-gradient(135deg, #0056b3 0%, #0085db 60%, #00a3ff 100%)' }}
+                                       >
+                                          Open PDF
+                                       </a>
+                                    </div>
+                                 </object>
+                              )
+                           ) : (
+                              <div className="h-full flex items-center justify-center text-muted text-sm">
+                                 Failed to load PDF
+                              </div>
+                           )}
+                        </div>
+                     </div>
+                  </div >,
+                  document.body
+               )}
+            </div >
+         </div >
+      </div >
    );
+};
+
+export const isIOSSafari = () => {
+   const ua = window.navigator.userAgent;
+   const isIOS = /iPad|iPhone|iPod/.test(ua) || (ua.includes('Mac') && 'ontouchend' in document);
+   const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+   return isIOS && isSafari;
 };
 
 export default Dashboard;

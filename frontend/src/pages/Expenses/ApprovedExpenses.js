@@ -5,7 +5,7 @@ import { format } from 'date-fns';
 import { useMemo } from 'react';
 import {
     FiCheckCircle, FiDollarSign, FiClock, FiEye, FiDownload, FiSearch,
-    FiCalendar, FiUser, FiUsers, FiLayers, FiCheck, FiChevronDown, FiChevronUp
+    FiCalendar, FiUser, FiUsers, FiLayers, FiCheck, FiChevronDown, FiChevronUp, FiRepeat
 } from 'react-icons/fi';
 import { expensesAPI, userAPI } from '../../services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
@@ -539,6 +539,29 @@ const ApprovedExpenses = () => {
         return () => window.removeEventListener('resize', check);
     }, []);
 
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    useEffect(() => {
+        const check = () => setIsToggleCompact(window.innerWidth < 310);
+        check();
+        window.addEventListener('resize', check);
+        return () => window.removeEventListener('resize', check);
+    }, []);
+
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
     };
@@ -645,6 +668,28 @@ const ApprovedExpenses = () => {
         const daily = Array.isArray(expense.dailyExpenses) ? expense.dailyExpenses : [];
         return daily.reduce((sum, day) => sum + (day.dailyTotal || 0), 0);
     };
+
+    const sortedExpenses = useMemo(() => {
+        const arr = [...filteredExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                const nameA = a.user ? `${a.user.firstName} ${a.user.lastName}` : '';
+                const nameB = b.user ? `${b.user.firstName} ${b.user.lastName}` : '';
+                cmp = nameA.localeCompare(nameB);
+            } else if (sortBy === 'amount') {
+                cmp = (Number(a.totalAmount) || 0) - (Number(b.totalAmount) || 0);
+            } else if (sortBy === 'purpose') {
+                cmp = String(a.tripPurpose || '').localeCompare(String(b.tripPurpose || ''));
+            } else { // 'date' — sorts by trip start date
+                const dateA = new Date(a.startDate || 0);
+                const dateB = new Date(b.startDate || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredExpenses, sortBy, sortOrder]);
 
     const isAccountsManager = authUser?.role === 'MANAGER' && authUser?.department === 'Accounts';
     const isDeptManager = authUser?.role === 'MANAGER' && authUser?.department !== 'Accounts';
@@ -848,6 +893,59 @@ const ApprovedExpenses = () => {
                                         Clear All
                                     </button>
                                 )}
+
+                                {/* Sort dropdown */}
+                                <div className="relative shrink-0" ref={sortMenuRef}>
+                                    <button
+                                        onClick={() => setSortMenuOpen(prev => !prev)}
+                                        className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                                    >
+                                        <FiRepeat className="rotate-90" size={16} />
+                                        Sort
+                                        <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+
+                                    {sortMenuOpen && (
+                                        <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                            <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                            {[
+                                                { key: 'name', label: 'Employee Name' },
+                                                { key: 'date', label: 'Trip Start Date' },
+                                                { key: 'amount', label: 'Amount' },
+                                                { key: 'purpose', label: 'Purpose' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortBy(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+
+                                            <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                            {[
+                                                { key: 'asc', label: 'Ascending' },
+                                                { key: 'desc', label: 'Descending' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortOrder(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -882,7 +980,7 @@ const ApprovedExpenses = () => {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredExpenses.map((expense) => {
+                                    {sortedExpenses.map((expense) => {
                                         const isExpanded = expandedRow === expense.id;
                                         return (
                                             <React.Fragment key={expense.id}>

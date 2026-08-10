@@ -856,27 +856,31 @@ router.post(
   upload.single('file'),
   [
     body("invoiceNumber").notEmpty().withMessage("Invoice Number is required"),
-    body("poId").notEmpty().withMessage("PO ID is required"),
     body("invoiceDate").notEmpty().withMessage("Invoice date is required"),
+    // poId is now OPTIONAL — no .notEmpty() check
+    body("poId").optional({ checkFalsy: true }).isInt().withMessage("Invalid PO ID"),
+    // require either an existing supplierId OR a manually typed supplierName
+    body().custom((value, { req }) => {
+      if (!req.body.supplierId && !req.body.supplierName) {
+        throw new Error('Select a supplier or enter a supplier name');
+      }
+      return true;
+    }),
   ],
   asyncHandler(async (req, res) => {
-    console.log("Invoice Upload Request Received:", req.body);
     const errors = validationResult(req);
-
     if (!errors.isEmpty()) {
-      return res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: errors.array(),
-      });
+      return res.status(400).json({ success: false, message: "Validation failed", errors: errors.array() });
     }
 
     const {
       invoiceNumber,
       poId,
       supplierId,
+      supplierName,
       invoiceDate,
-      invoiceDescription
+      invoiceDescription,
+      invoiceAmount,
     } = req.body;
 
     const file = req.file;
@@ -885,127 +889,104 @@ router.post(
       const fileExt = file ? path.extname(file.originalname).substring(1) : null;
 
       const invoice = await Invoice.create({
-        invoiceNumber: invoiceNumber,
-        poId: poId,
-        supplier_id: supplierId,
-        invoiceDate: invoiceDate,
+        invoiceNumber,
+        poId: poId || null,
+        supplier_id: supplierId || null,
+        supplierName: supplierId ? null : (supplierName || null), // only store typed name when no linked supplier
+        invoiceDate,
         invoiceDescription: invoiceDescription || null,
+        invoiceAmount: poId ? null : (invoiceAmount || null),
         fileName: file ? file.filename : null,
         fileType: fileExt,
         fileSize: file ? file.size : null,
         filePath: file ? `uploads/invoices/${file.filename}` : null,
         approvedBy: req.user?.id || null,
-        status: "APPROVED", // Automatically approving for now as per original code
+        status: "APPROVED",
       });
 
-      const linkedPo = await PurchaseOrder.findByPk(poId, {
-        include: [
-          {
-            model: PurchaseOrderItem,
-            as: 'items',
-            attributes: ['id', 'itemDescription', 'quantity', 'unitPrice', 'gstRate', 'igstAmount', 'igst', 'totalAmount']
-          },
-          {
-            model: PurchaseRequest,
-            as: 'purchaseRequest',
-            attributes: ['id', 'prNumber', 'requestedBy'],
-            include: [
-              {
-                model: NewUser,
-                as: 'requester',
-                attributes: ['id', 'firstName', 'lastName', 'email', 'phone']
-              }
-            ]
-          },
-          {
-            model: Supplier,
-            as: 'supplier',
-            attributes: ['id', 'name', 'email']
-          }
-        ]
-      });
-
-      const selectedSupplier = linkedPo?.supplier || await Supplier.findByPk(supplierId);
-      const poItems = linkedPo?.items || [];
-      const prCreator = linkedPo?.purchaseRequest?.requester || null;
-      const prNumber = linkedPo?.purchaseRequest?.prNumber || '-';
-      const poNumber = linkedPo?.poNumber || '-';
-
-      if (selectedSupplier?.id) {
-        await SupplierNotification.create({
-          recipientId: selectedSupplier.id,
-          actorId: req.user?.id || null,
-          type: 'INVOICE_CREATED',
-          title: `Invoice Created - ${invoice.invoiceNumber}`,
-          message: `Invoice ${invoice.invoiceNumber} was created for PO ${poNumber}.`,
-          entityType: 'invoice',
-          entityId: invoice.id,
-          metadata: {
-            invoiceNumber: invoice.invoiceNumber,
-            poNumber,
-            prNumber,
-            poItems: buildPoItemsMetadataTable(poItems),
-          }
+      // Everything below (PO lookup, notifications, emails) only runs when there IS a linked PO
+      if (poId) {
+        const linkedPo = await PurchaseOrder.findByPk(poId, {
+          include: [
+            { model: PurchaseOrderItem, as: 'items', attributes: ['id', 'itemDescription', 'quantity', 'unitPrice', 'gstRate', 'igstAmount', 'igst', 'totalAmount'] },
+            { model: PurchaseRequest, as: 'purchaseRequest', attributes: ['id', 'prNumber', 'requestedBy'], include: [{ model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone'] }] },
+            { model: Supplier, as: 'supplier', attributes: ['id', 'name', 'email'] }
+          ]
         });
-      }
 
-      if (selectedSupplier?.email) {
-        await sendEmail({
-          to: selectedSupplier.email,
-          subject: `Invoice Created - ${invoice.invoiceNumber}`,
-          html: buildInvoiceCreatedMailHtml({
-            supplierName: selectedSupplier.name,
-            invoiceNumber: invoice.invoiceNumber,
-            poNumber,
-            prNumber,
-            invoiceDate,
-            poItems,
-          })
-        });
-      }
+        const selectedSupplier = linkedPo?.supplier || (supplierId ? await Supplier.findByPk(supplierId) : null);
+        const poItems = linkedPo?.items || [];
+        const prCreator = linkedPo?.purchaseRequest?.requester || null;
+        const prNumber = linkedPo?.purchaseRequest?.prNumber || '-';
+        const poNumber = linkedPo?.poNumber || '-';
 
-      if (prCreator?.id) {
-        const actorLabel = resolveActorLabel(req.user);
-        await notifyRequestOwner({
-          requester: prCreator,
-          type: NotificationTypes.INVOICE_CREATED,
-          title: `Invoice Created - ${invoice.invoiceNumber}`,
-          message: `${actorLabel} created invoice ${invoice.invoiceNumber} for PO ${poNumber}.`,
-          entityType: 'invoice',
-          entityId: invoice.id,
-          metadata: {
-            invoiceSummary: [{
-              'Invoice Number': invoice.invoiceNumber,
-              'PO Number': poNumber,
-              'PR Number': prNumber,
-              'Invoice Date': formatDateValue(invoice.invoiceDate),
-              'Invoice Status': invoice.status,
-              'Supplier Name': selectedSupplier?.name || '-',
-            }],
-            poItems: buildPoItemsMetadataTable(poItems),
-          },
-          actorId: req.user?.id,
-        });
-      }
+        if (selectedSupplier?.id) {
+          await SupplierNotification.create({
+            recipientId: selectedSupplier.id,
+            actorId: req.user?.id || null,
+            type: 'INVOICE_CREATED',
+            title: `Invoice Created - ${invoice.invoiceNumber}`,
+            message: `Invoice ${invoice.invoiceNumber} was created for PO ${poNumber}.`,
+            entityType: 'invoice',
+            entityId: invoice.id,
+            metadata: { invoiceNumber: invoice.invoiceNumber, poNumber, prNumber, poItems: buildPoItemsMetadataTable(poItems) }
+          });
+        }
 
-      res.status(201).json({
-        success: true,
-        message: "Invoice uploaded successfully",
-        data: invoice,
-      });
+        if (selectedSupplier?.email) {
+          await sendEmail({
+            to: selectedSupplier.email,
+            subject: `Invoice Created - ${invoice.invoiceNumber}`,
+            html: buildInvoiceCreatedMailHtml({ supplierName: selectedSupplier.name, invoiceNumber: invoice.invoiceNumber, poNumber, prNumber, invoiceDate, poItems })
+          });
+        }
+
+        if (prCreator?.id) {
+          const actorLabel = resolveActorLabel(req.user);
+          await notifyRequestOwner({
+            requester: prCreator,
+            type: NotificationTypes.INVOICE_CREATED,
+            title: `Invoice Created - ${invoice.invoiceNumber}`,
+            message: `${actorLabel} created invoice ${invoice.invoiceNumber} for PO ${poNumber}.`,
+            entityType: 'invoice',
+            entityId: invoice.id,
+            metadata: {
+              invoiceSummary: [{
+                'Invoice Number': invoice.invoiceNumber, 'PO Number': poNumber, 'PR Number': prNumber,
+                'Invoice Date': formatDateValue(invoice.invoiceDate), 'Invoice Status': invoice.status,
+                'Supplier Name': selectedSupplier?.name || '-',
+              }],
+              poItems: buildPoItemsMetadataTable(poItems),
+            },
+            actorId: req.user?.id,
+          });
+        }
+      } else if (supplierId) {
+        // No PO, but an existing supplier was picked — still notify them
+        const existingSupplier = await Supplier.findByPk(supplierId);
+        if (existingSupplier?.id) {
+          await SupplierNotification.create({
+            recipientId: existingSupplier.id,
+            actorId: req.user?.id || null,
+            type: 'INVOICE_CREATED',
+            title: `Invoice Created - ${invoice.invoiceNumber}`,
+            message: `Invoice ${invoice.invoiceNumber} was created without a linked PO.`,
+            entityType: 'invoice',
+            entityId: invoice.id,
+            metadata: { invoiceNumber: invoice.invoiceNumber, invoiceAmount: invoiceAmount || '-' }
+          });
+        }
+      }
+      // If supplierName was typed manually (no supplierId, no poId), no notification recipient exists — that's expected.
+
+      res.status(201).json({ success: true, message: "Invoice uploaded successfully", data: invoice });
 
     } catch (error) {
       console.error("Invoice Upload Error:", error);
       if (error.name === 'SequelizeUniqueConstraintError') {
-        return res.status(409).json({
-          success: false,
-          message: "Invoice number already exists"
-        });
+        return res.status(409).json({ success: false, message: "Invoice number already exists" });
       }
-      res.status(500).json({
-        success: false,
-        message: error.message || "Internal server error"
-      });
+      res.status(500).json({ success: false, message: error.message || "Internal server error" });
     }
   })
 );

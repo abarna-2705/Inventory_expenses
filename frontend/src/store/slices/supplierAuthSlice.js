@@ -9,6 +9,8 @@ export const login = createAsyncThunk(
       const response = await authAPI.supplierLogin(credentials);
       const { token, supplier } = response.data.data;
       const message = response.data.message || 'Login successful';
+      localStorage.removeItem('userToken');
+      localStorage.removeItem('token');
       localStorage.setItem('supplierToken', token);
       return { token, supplier, message };
     } catch (error) {
@@ -74,6 +76,9 @@ export const updateProfile = createAsyncThunk(
 
 export const logout = createAsyncThunk('supplierAuth/logout', async () => {
   localStorage.removeItem('supplierToken');
+  localStorage.removeItem('userToken');
+  localStorage.removeItem('token');
+  localStorage.removeItem('fcmToken');
   return null;
 });
 

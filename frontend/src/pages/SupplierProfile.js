@@ -33,6 +33,7 @@ const SupplierProfile = () => {
         category: [],
         contactPerson: '',
         phone: '',
+        temporaryPhone: '', // Alternative phone number
         email: '',
         location: '',
         address: '',
@@ -73,15 +74,15 @@ const SupplierProfile = () => {
     const parsePaymentTerms = (terms) => {
         try {
             if (!terms) return ['30 days'];
-            
+
             let resolved = terms;
-            
+
             // Handle double-encoded JSON or nested strings
             let safetyCounter = 0;
             while (typeof resolved === 'string' && safetyCounter < 5) {
                 safetyCounter++;
                 const trimmed = resolved.trim();
-                
+
                 if (trimmed.startsWith('[') || trimmed.startsWith('"')) {
                     try {
                         const parsed = JSON.parse(trimmed);
@@ -97,7 +98,7 @@ const SupplierProfile = () => {
                                 resolved = matches.map(m => m.slice(1, -1).replace(/\\"/g, '"'));
                                 break;
                             }
-                            
+
                             // If no quotes found, try splitting by comma if it looks like a list
                             const parts = trimmed.slice(1).split(',').map(p => p.trim().replace(/^"|"$/g, ''));
                             if (parts.length > 0) {
@@ -111,16 +112,16 @@ const SupplierProfile = () => {
                     break;
                 }
             }
-            
+
             if (Array.isArray(resolved)) {
                 const clean = resolved.filter(t => t && String(t).trim() !== '').map(t => String(t).trim());
                 return clean.length > 0 ? clean : ['30 days'];
             }
-            
+
             if (typeof resolved === 'string' && resolved.trim() !== '') {
                 return [resolved.trim()];
             }
-            
+
             return ['30 days'];
         } catch (err) {
             console.error("Error parsing payment terms:", err);
@@ -140,6 +141,7 @@ const SupplierProfile = () => {
                     category: Array.isArray(s.category) ? s.category : (s.category ? [s.category] : []),
                     contactPerson: s.contactPerson || '',
                     phone: s.phone || '',
+                    temporaryPhone: s.temporaryPhone || '',
                     email: s.email || '',
                     location: s.location || '',
                     address: s.address || '',
@@ -189,13 +191,14 @@ const SupplierProfile = () => {
                 const newTerms = parsePaymentTerms(supplier.paymentTerms);
                 // Only update if data is different to avoid infinite loops or overwriting user edits
                 const isTermsDifferent = JSON.stringify(newTerms) !== JSON.stringify(prev.paymentTerms);
-                
+
                 return {
                     ...prev,
                     name: supplier.name || prev.name,
                     ownerName: supplier.ownerName || prev.ownerName,
                     category: Array.isArray(supplier.category) ? supplier.category : (supplier.category ? [supplier.category] : prev.category),
                     phone: supplier.phone || prev.phone,
+                    temporaryPhone: supplier.temporaryPhone || prev.temporaryPhone,
                     email: supplier.email || prev.email,
                     location: supplier.location || prev.location,
                     address: supplier.address || prev.address,
@@ -244,6 +247,17 @@ const SupplierProfile = () => {
         return gstRegex.test(gst);
     };
 
+    const validateEmail = (email) => {
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        return emailRegex.test(email);
+    };
+
+    const validatePhone = (phone) => {
+        // Basic 10 digit Indian mobile number check
+        const phoneRegex = /^[6-9]\d{9}$/;
+        return phoneRegex.test(phone);
+    };
+
     const handleImageSelect = (event) => {
         const file = event.target.files?.[0];
         if (!file) return;
@@ -260,6 +274,21 @@ const SupplierProfile = () => {
         setFieldErrors({});
 
         const newFieldErrors = {};
+
+        // Validate email if provided
+        if (formData.email && !validateEmail(formData.email)) {
+            newFieldErrors.email = "Invalid email address";
+        }
+
+        // Validate phone if provided
+        if (formData.phone && !validatePhone(formData.phone)) {
+            newFieldErrors.phone = "Invalid phone number (10 digits, starting 6-9)";
+        }
+
+        // Validate alternate phone if provided (optional field)
+        if (formData.temporaryPhone && !validatePhone(formData.temporaryPhone)) {
+            newFieldErrors.temporaryPhone = "Invalid phone number (10 digits, starting 6-9)";
+        }
 
         // Validate PAN if provided
         if (formData.panNumber && !validatePAN(formData.panNumber)) {
@@ -430,7 +459,7 @@ const SupplierProfile = () => {
                                 <Box sx={{ textAlign: 'left' }}>
                                     <Typography variant="caption" sx={{ color: '#64748B', display: 'block', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>Location</Typography>
                                     <Typography variant="body2" sx={{ fontWeight: 600, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                                        {[formData.city, formData.state].filter(Boolean).join(', ') || 'N/A'}
+                                        {formData.location || [formData.city, formData.state].filter(Boolean).join(', ') || 'N/A'}
                                     </Typography>
                                 </Box>
                             </Box>
@@ -445,6 +474,58 @@ const SupplierProfile = () => {
                         <Grid container spacing={3}>
                             <Grid item xs={12} md={6}><TextField fullWidth label="Company Name" name="name" value={formData.name} onChange={handleChange} sx={inputStyles} /></Grid>
                             <Grid item xs={12} md={6}><TextField fullWidth label="Owner Name" name="ownerName" value={formData.ownerName} onChange={handleChange} sx={inputStyles} /></Grid>
+
+                            {/* Contact details - Email, Phone, Alternate Phone, Location */}
+                            <Grid item xs={12} md={6}>
+                                <TextField
+                                    fullWidth
+                                    label="Email Address"
+                                    name="email"
+                                    type="email"
+                                    value={formData.email}
+                                    onChange={handleChange}
+                                    sx={inputStyles}
+                                    error={!!fieldErrors.email}
+                                    helperText={fieldErrors.email}
+                                />
+                            </Grid>
+                            <Grid item xs={12} md={6}>
+                                <TextField
+                                    fullWidth
+                                    label="Location"
+                                    name="location"
+                                    placeholder="e.g., Chennai, Tamil Nadu"
+                                    value={formData.location}
+                                    onChange={handleChange}
+                                    sx={inputStyles}
+                                />
+                            </Grid>
+                            <Grid item xs={12} md={6}>
+                                <TextField
+                                    fullWidth
+                                    label="Phone Number"
+                                    name="phone"
+                                    value={formData.phone}
+                                    onChange={handleChange}
+                                    sx={inputStyles}
+                                    error={!!fieldErrors.phone}
+                                    helperText={fieldErrors.phone}
+                                    inputProps={{ maxLength: 10 }}
+                                />
+                            </Grid>
+                            <Grid item xs={12} md={6}>
+                                <TextField
+                                    fullWidth
+                                    label="Alternative Phone Number"
+                                    name="temporaryPhone"
+                                    value={formData.temporaryPhone}
+                                    onChange={handleChange}
+                                    sx={inputStyles}
+                                    error={!!fieldErrors.temporaryPhone}
+                                    helperText={fieldErrors.temporaryPhone}
+                                    inputProps={{ maxLength: 10 }}
+                                />
+                            </Grid>
 
                             {/* Custom Category Dropdown */}
                             <Grid item xs={12} md={6}>

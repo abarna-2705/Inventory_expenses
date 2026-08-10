@@ -1,16 +1,67 @@
-import api from "../../services/api";
-import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import api, {
+    expensesAPI,
+    advanceRequestAPI,
+    travelRequestAPI,
+    accommodationRequestAPI
+} from "../../services/api";
+
+import React, {
+    useState,
+    useRef,
+    useEffect,
+    useMemo,
+    useCallback
+} from "react";
+
 import ReactDOM from "react-dom";
-import { eachDayOfInterval, format, isValid } from "date-fns";
-import { useNavigate, useLocation } from "react-router-dom";
-import { Snackbar, Alert, useMediaQuery } from '@mui/material';
+
 import {
-    FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight,
-    FiCalendar, FiDownload, FiAlertCircle, FiDollarSign, FiUpload, FiX,
-    FiCheckCircle, FiTrash2, FiRefreshCw, FiLoader, FiUser, FiType, FiFileText,
-    FiDroplet, FiPlus, FiChevronLeft, FiLayers, FiSave, FiChevronDown, FiCheck
-} from 'react-icons/fi';
-import { expensesAPI } from "../../services/api";
+    eachDayOfInterval,
+    format,
+    isValid
+} from "date-fns";
+
+import {
+    useNavigate,
+    useLocation
+} from "react-router-dom";
+
+import {
+    Snackbar,
+    Alert,
+    useMediaQuery
+} from "@mui/material";
+
+import {
+    FiAlertTriangle,
+    FiEye,
+    FiEdit,
+    FiSearch,
+    FiClock,
+    FiChevronRight,
+    FiCalendar,
+    FiDownload,
+    FiAlertCircle,
+    FiDollarSign,
+    FiUpload,
+    FiX,
+    FiCheckCircle,
+    FiTrash2,
+    FiRefreshCw,
+    FiLoader,
+    FiUser,
+    FiType,
+    FiFileText,
+    FiDroplet,
+    FiPlus,
+    FiChevronLeft,
+    FiLayers,
+    FiSave,
+    FiChevronDown,
+    FiChevronUp,
+    FiCheck,
+    FiImage
+} from "react-icons/fi";
 
 const InputField = ({ icon: Icon, label, required, children }) => (
     <div className="space-y-2">
@@ -36,8 +87,13 @@ const CurrencyInput = React.memo(({ value, onChange, placeholder = '0.00' }) => 
             type="number"
             min="0"
             step="0.01"
-            value={value !== undefined && value !== null ? value : ''}
+            value={value !== undefined && value !== null ? value : ""}
             onChange={(e) => onChange && onChange(e)}
+            onKeyDown={(e) => {
+                if (["-", "+", "e", "E"].includes(e.key)) {
+                    e.preventDefault();
+                }
+            }}
             className="flex-1 h-full px-2 bg-transparent text-[13px] font-semibold text-[#1E293B] text-right outline-none placeholder:text-[#CBD5E1]"
             placeholder={placeholder}
         />
@@ -162,54 +218,66 @@ const ExpenseTypeSelect = ({ categories, usedKeys, onSelect }) => {
 
 const expenseCategories = [
     {
-        section: 'Transportation', items: [
+        section: 'Travel', items: [
             { key: 'airTravel', label: 'Air Travel', hasDetails: true },
-            { key: 'autoRickshaw', label: 'Auto Rickshaw', hasDetails: true },
-            { key: 'busTravel', label: 'Bus Travel', hasDetails: true },
-            { key: 'trainTravel', label: 'Train Travel', hasDetails: true },
-        ]
-    },
-    {
-        section: 'Lodging', items: [
-            { key: 'hotelRoomRent', label: 'Hotel Room Rent', hasDetails: false },
-        ]
-    },
-    {
-        section: 'Meals', items: [
-            { key: 'breakfast', label: 'Breakfast', hasDetails: false },
-            { key: 'dinner', label: 'Dinner', hasDetails: false },
-            { key: 'juice', label: 'Juice', hasDetails: false },
-            { key: 'lunch', label: 'Lunch', hasDetails: false },
-            { key: 'snacks', label: 'Snacks', hasDetails: false },
-            { key: 'teaCoffee', label: 'Tea/Coffee', hasDetails: false },
-            { key: 'waterBottle', label: 'Water Bottle', hasDetails: false },
+            { key: 'busTravel', label: 'Bus', hasDetails: true },
+            { key: 'trainTravel', label: 'Train', hasDetails: true },
         ]
     },
     {
         section: 'Local Travel', items: [
-            { key: 'auto', label: 'Auto', hasDetails: true },
-            { key: 'bike', label: 'Bike', hasDetails: true },
-            { key: 'bus', label: 'Bus', hasDetails: true },
-            { key: 'cab', label: 'Cab - Ola, Uber & Rapido', hasDetails: true },
+            { key: 'cab', label: 'Cab', hasDetails: true },
+            { key: 'taxi', label: 'Taxi', hasDetails: true },
             { key: 'localTrain', label: 'Local Train', hasDetails: true },
             { key: 'metro', label: 'Metro', hasDetails: true },
-            { key: 'taxi', label: 'Taxi', hasDetails: true },
+            { key: 'auto', label: 'Auto', hasDetails: true },
+            { key: 'localBus', label: 'Local Bus', hasDetails: true },
         ]
     },
     {
-        section: 'Miscellaneous', items: [
-            { key: 'courier', label: 'Courier', hasDetails: true },
-            { key: 'entertainment', label: 'Entertainment', hasDetails: true },
-            { key: 'internetCharges', label: 'Internet Charges', hasDetails: true },
-            { key: 'stationary', label: 'Stationary', hasDetails: true },
+        section: 'Food', items: [
+            { key: 'dinner', label: 'Dinner', hasDetails: false },
+            { key: 'lunch', label: 'Lunch', hasDetails: false },
+            { key: 'breakfast', label: 'Breakfast', hasDetails: false },
         ]
     },
     {
-        section: 'Other', items: [
-            { key: 'other', label: 'Other', hasDetails: true },
-            { key: 'parking', label: 'Parking', hasDetails: true },
+        section: 'Refreshment', items: [
+            { key: 'juice', label: 'Juice', hasDetails: false },
+            { key: 'teaCoffee', label: 'Tea/Coffee', hasDetails: false },
+            { key: 'waterBottle', label: 'Water Bottle', hasDetails: false },
+            { key: 'snacks', label: 'Snacks', hasDetails: false },
+        ]
+    },
+    {
+        section: 'Accommodation', items: [
+            { key: 'hotelRoom', label: 'Hotel Room', hasDetails: false },
+        ]
+    },
+    {
+        section: 'Entertainment', items: [
+            { key: 'alcohol', label: 'Alcohol', hasDetails: false },
+        ]
+    },
+    {
+        section: 'Gift', items: [
+            { key: 'gift', label: 'Gift', hasDetails: false },
+        ]
+    },
+    {
+        section: 'Others', items: [
             { key: 'petrol', label: 'Petrol', hasDetails: true },
+            { key: 'parking', label: 'Parking', hasDetails: true },
             { key: 'toll', label: 'Toll', hasDetails: true },
+            { key: 'internetCharges', label: 'Internet Charges', hasDetails: true },
+            { key: 'other', label: 'Other', hasDetails: false },
+        ]
+    },
+    {
+        section: 'Document Services', items: [
+            { key: 'printing', label: 'Printing', hasDetails: true },
+            { key: 'stationery', label: 'Stationery', hasDetails: true },
+            { key: 'courier', label: 'Courier', hasDetails: true },
         ]
     },
 ];
@@ -218,6 +286,7 @@ const expenseCategories = [
 const AddExpenses = () => {
     const isLaptop = useMediaQuery('(min-width: 900px) and (max-width: 1200px)');
     const isMobileOrTablet = useMediaQuery('(max-width: 899px)');
+    const [dateRangeError, setDateRangeError] = useState("");
 
     // Queue System States
     const [imageQueue, setImageQueue] = useState([]);
@@ -225,6 +294,7 @@ const AddExpenses = () => {
     const [resultsQueue, setResultsQueue] = useState({}); // Stores extracted results keyed by index
 
     const [preview, setPreview] = useState(null);
+    const [importedSettlement, setImportedSettlement] = useState(0);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [submitted, setSubmitted] = useState(false);
@@ -233,7 +303,8 @@ const AddExpenses = () => {
     const [extractedData, setExtractedData] = useState({ _rawText: [] });
     const [tripPurpose, setTripPurpose] = useState("");
     const [advancePaid, setAdvancePaid] = useState();
-    const [cityLocation, setCityLocation] = useState("");
+    const [from, setFrom] = useState("");
+    const [to, setTo] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
     const [error, setError] = useState(null);
@@ -242,22 +313,109 @@ const AddExpenses = () => {
     const fileInputRef = useRef(null);
     const addMoreRef = useRef(null);
     const manualImageRef = useRef(null);
+    const cameraInputRef = useRef(null);
+    const completedExtractionCount = useMemo(() => (
+        Object.values(resultsQueue).filter((item) => item?._rawText?.length > 0).length
+    ), [resultsQueue]);
+
+    const extractionPercent = useMemo(() => {
+        if (imageQueue.length === 0) return 0;
+        const inFlight = loading ? (progress / 100) : 0;
+        const pct = ((completedExtractionCount + inFlight) / imageQueue.length) * 100;
+        return Math.max(0, Math.min(100, Math.round(pct)));
+    }, [imageQueue.length, completedExtractionCount, loading, progress]);
+
+    const safeSetPreview = (file) => {
+        if (!file) {
+            setPreview(null);
+            return;
+        }
+
+        if (typeof file === "string") {
+            setPreview(file);
+            return;
+        }
+
+        if (file.previewDataUrl) {
+            setPreview(file.previewDataUrl);
+            return;
+        }
+
+        let objectUrl = "";
+
+        try {
+            objectUrl = URL.createObjectURL(file);
+            setPreview(objectUrl);
+        } catch (e) {
+            console.error(e);
+        }
+
+        const reader = new FileReader();
+
+        reader.onloadend = () => {
+            if (reader.result) {
+                setPreview(reader.result);
+
+                if (objectUrl) {
+                    URL.revokeObjectURL(objectUrl);
+                }
+            }
+        };
+
+        reader.readAsDataURL(file);
+    };
+
+    const [showLiveScanner, setShowLiveScanner] = useState(false);
+
+    const [isScanning, setIsScanning] = useState(false);
+
+    const [pendingScans, setPendingScans] = useState([]);
+
+    const [reviewingIndex, setReviewingIndex] = useState(-1);
+
+    const [manualPoints, setManualPoints] = useState([]);
+
+    const [cropImageBase64, setCropImageBase64] = useState(null);
+
+    const [cropImgNatural, setCropImgNatural] = useState({
+        w: 0,
+        h: 0
+    });
+
+    const videoRef = useRef(null);
+
+    const overlayCanvasRef = useRef(null);
+
+    const [cameraReady, setCameraReady] = useState(false);
+
+    const [scannerModalOpen, setScannerModalOpen] = useState(false);
+
+    const [cvLoaded, setCvLoaded] = useState(false);
+
+    const [isMobile, setIsMobile] = useState(false);
+
+    const [isCameraCapture, setIsCameraCapture] = useState(false);
+
+    const resultsQueueRef = useRef({});
 
     const API_BASE = 'https://inventory.indianrailwayads.com/python/extract';
 
     // Nested Categorization Options
     const EXPENSE_OPTIONS = {
-        'Transportation': ['Air Travel', 'Auto Rickshaw', 'Bus Travel', 'Train Travel'],
-        'Lodging': ['Hotel Room Rent'],
-        'Food': ['Breakfast', 'Dinner', 'Juice', 'Lunch', 'Snacks', 'Tea/Coffee', 'Water Bottle'],
-        'Local Travel': ['Auto', 'Bike', 'Bus', 'Cab - Ola, Uber & Rapido', 'Local Train', 'Metro', 'Taxi'],
-        'Miscellaneous': ['Courier', 'Entertainment', 'Internet Charges', 'Stationary'],
-        'Others': ['Other', 'Parking', 'Petrol', 'Toll']
+        'Travel': ['Air Travel', 'Bus', 'Train'],
+        'Local Travel': ['Cab', 'Taxi', 'Local Train', 'Metro', 'Auto', 'Local Bus'],
+        'Food': ['Dinner', 'Lunch', 'Breakfast'],
+        'Refreshment': ['Juice', 'Tea/Coffee', 'Water Bottle', 'Snacks'],
+        'Accommodation': ['Hotel Room'],
+        'Entertainment': ['Alcohol'],
+        'Gift': ['Gift'],
+        'Others': ['Petrol', 'Parking', 'Toll', 'Internet Charges', 'Other'],
+        'Document Services': ['Printing', 'Stationery', 'Courier']
     };
 
     const CATEGORIES = Object.keys(EXPENSE_OPTIONS);
     const ROUTE_CATS = ["Transportation", "Local Travel", "Train Travel", "Bus", "Flight", "Cab", "Auto"];
-    const MEAL_TYPES = EXPENSE_OPTIONS.Food;
+    const MEAL_TYPES = [...EXPENSE_OPTIONS.Food, ...EXPENSE_OPTIONS.Refreshment];
     const [showManualForm, setShowManualForm] = useState(false);
     const [showDailyBreakdown, setShowDailyBreakdown] = useState(false);
     const [manualEntries, setManualEntries] = useState([]);
@@ -265,13 +423,73 @@ const AddExpenses = () => {
     const [manualImagePreview, setManualImagePreview] = useState(null);
     const initManual = () => ({ Category: "", Type: "", Date: "", Time: "", "Total Amount": "", From: "", To: "" });
     const [currentManual, setCurrentManual] = useState(initManual());
+    const [myAdvanceRequests, setMyAdvanceRequests] = useState([]);
+    const [myTravelRequests, setMyTravelRequests] = useState([]);
+    const [myAccommodationRequests, setMyAccommodationRequests] = useState([]);
+    const [matchedTravelRequest, setMatchedTravelRequest] = useState(null);
+    const [matchedAccomRequest, setMatchedAccomRequest] = useState(null);
+    const [isAdvanceFetched, setIsAdvanceFetched] = useState(false);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
 
-    // Matrix UI State
+    const getRequestLocation = (request) => {
+        if (!request) return "";
+        const candidate = [
+            request.from,
+            request.to,
+            request.location,
+            request.city,
+            request.place,
+            request.address
+        ].find((value) => value && typeof value === 'string' && value.trim());
+
+        if (candidate) return candidate.trim();
+
+        const items = parseLineItems(request.lineItems);
+        const firstItem = Array.isArray(items) && items.length > 0 && items[0];
+        return firstItem ? ((firstItem.from || firstItem.to || firstItem.location || firstItem.city || "") + "").trim() : "";
+    };
+    const [importedRequestIds, setImportedRequestIds] = useState(new Set());
+
     const [matrixDailyExpenses, setMatrixDailyExpenses] = useState([]);
     const [matrixDates, setMatrixDates] = useState([]);
     const [activeRows, setActiveRows] = useState([]);
     const [rowIdCounter, setRowIdCounter] = useState(1);
+
+    useEffect(() => {
+        if (!startDate || !endDate) {
+            setMatrixDates([]);
+            setMatrixDailyExpenses([]);
+            return;
+        }
+
+        try {
+            const start = new Date(startDate);
+            const end = new Date(endDate);
+            if (!isValid(start) || !isValid(end) || end < start) {
+                setMatrixDates([]);
+                setMatrixDailyExpenses([]);
+                return;
+            }
+
+            const dates = eachDayOfInterval({ start, end });
+            setMatrixDates(dates);
+            setMatrixDailyExpenses(dates.map(date => ({
+                date: date.toISOString(),
+                expenses: {},
+                dailyTotal: 0
+            })));
+
+            if (activeRows.length === 0) {
+                setActiveRows([{ id: rowIdCounter, key: null, label: null, hasDetails: false }]);
+                setRowIdCounter(prev => prev + 1);
+            }
+        } catch (error) {
+            console.error("Error generating dates:", error);
+            setMatrixDates([]);
+            setMatrixDailyExpenses([]);
+        }
+    }, [startDate, endDate]);
+
     const usedKeys = useMemo(() => activeRows.filter(r => r.key).map(r => r.key), [activeRows]);
 
     const createNewEntry = useCallback((amount = 0, details = '', from = '', to = '', isExtracted = false) => ({
@@ -299,39 +517,127 @@ const AddExpenses = () => {
         };
     };
 
+    const isEndAfterStart = (start, end) => {
+        if (!start || !end) return true; // don't flag incomplete input as an error
+        return new Date(end) >= new Date(start);
+    };
+
     useEffect(() => {
-        if (startDate && endDate) {
-            try {
-                const start = new Date(startDate);
-                const end = new Date(endDate);
-                if (isValid(start) && isValid(end) && end >= start) {
-                    const datesArray = eachDayOfInterval({ start, end });
-                    setMatrixDates(datesArray);
 
-                    setMatrixDailyExpenses(prev => {
-                        const oldDataMap = new Map();
-                        prev.forEach(day => {
-                            const d = new Date(day.date);
-                            if (!isNaN(d.getTime())) oldDataMap.set(format(d, 'yyyy-MM-dd'), day);
-                        });
-                        return datesArray.map(date => {
-                            const key = format(date, 'yyyy-MM-dd');
-                            return oldDataMap.get(key) || {
-                                date: date.toISOString(),
-                                expenses: {},
-                                dailyTotal: 0,
-                            };
-                        });
-                    });
+        const checkMobile = () => {
 
-                    if (activeRows.length === 0) {
-                        setActiveRows([{ id: Date.now(), key: null, label: null, hasDetails: false }]);
-                        setRowIdCounter(prev => prev + 1);
-                    }
-                }
-            } catch (err) { }
+            const ua =
+                navigator.userAgent ||
+                navigator.vendor ||
+                window.opera;
+
+            const mobile =
+                /android|iphone|ipad|ipod/i.test(ua) ||
+                window.innerWidth < 1024;
+
+            setIsMobile(mobile);
+
+        };
+
+        checkMobile();
+
+        window.addEventListener("resize", checkMobile);
+
+        const CV_SRC = "https://docs.opencv.org/4.5.5/opencv.js";
+
+        const existingScript =
+            document.querySelector(`script[src="${CV_SRC}"]`) ||
+            document.querySelector('script[src*="opencv.js"]');
+
+        const ready = () => setCvLoaded(true);
+
+        const timeout = setTimeout(() => {
+
+            if (!window.cv || !window.cv.Mat) {
+
+                console.warn("OpenCV timeout");
+
+                setCvLoaded("timeout");
+
+            }
+
+        }, 10000);
+
+        if (window.cv && window.cv.Mat) {
+
+            ready();
+
+            clearTimeout(timeout);
+
         }
-    }, [startDate, endDate]);
+
+        else if (existingScript) {
+
+            const check = setInterval(() => {
+
+                if (window.cv && window.cv.Mat) {
+
+                    ready();
+
+                    clearInterval(check);
+
+                    clearTimeout(timeout);
+
+                }
+
+            }, 500);
+
+        }
+
+        else {
+
+            const script = document.createElement("script");
+
+            script.src = CV_SRC;
+
+            script.async = true;
+
+            script.onload = () => {
+
+                const check = setInterval(() => {
+
+                    if (window.cv && window.cv.Mat) {
+
+                        ready();
+
+                        clearInterval(check);
+
+                        clearTimeout(timeout);
+
+                    }
+
+                }, 500);
+
+            };
+
+            script.onerror = () => {
+
+                console.error("OpenCV Load Failed");
+
+                setCvLoaded("timeout");
+
+                clearTimeout(timeout);
+
+            };
+
+            document.body.appendChild(script);
+
+        }
+
+        return () => {
+
+            clearTimeout(timeout);
+
+            window.removeEventListener("resize", checkMobile);
+
+        };
+
+    }, []);
 
     const addEmptyRow = useCallback(() => {
         setActiveRows(prev => [...prev, { id: rowIdCounter, key: null, label: null, hasDetails: false }]);
@@ -394,27 +700,56 @@ const AddExpenses = () => {
     const handleDetailsChange = useCallback((dateIndex, category, value, entryIndex = 0) => {
         setMatrixDailyExpenses(prev => {
             const updated = [...prev];
-            const current = updated[dateIndex].expenses[category];
-            const dayUpdates = { ...updated[dateIndex] };
 
-            if (Array.isArray(current)) {
-                const entries = [...current];
-                entries[entryIndex] = { ...entries[entryIndex], details: value };
-                dayUpdates.expenses = { ...dayUpdates.expenses, [category]: entries };
-            } else if (typeof current === 'object' && current !== null) {
-                dayUpdates.expenses = { ...dayUpdates.expenses, [category]: { ...current, details: value } };
-            } else {
-                const catItem = expenseCategories.flatMap(s => s.items).find(i => i.key === category);
-                if (catItem?.hasDetails) {
-                    dayUpdates.expenses = { ...dayUpdates.expenses, [category]: createNewEntry(0, value) };
-                } else {
-                    dayUpdates.expenses = { ...dayUpdates.expenses, [category]: value, [`${category}Details`]: value };
-                }
+            const currentDay = updated[dateIndex];
+            const currentExpense = currentDay.expenses[category];
+
+            let updatedExpense;
+
+            // Multiple expense entries
+            if (Array.isArray(currentExpense)) {
+                updatedExpense = currentExpense.map((entry, index) => {
+                    if (index !== entryIndex) return entry;
+
+                    return {
+                        ...entry,
+                        amount: entry?.amount ?? 0, // Keep amount
+                        details: value              // Update only description
+                    };
+                });
             }
-            updated[dateIndex] = dayUpdates;
+
+            // Single expense object
+            else if (
+                typeof currentExpense === "object" &&
+                currentExpense !== null
+            ) {
+                updatedExpense = {
+                    ...currentExpense,
+                    amount: currentExpense.amount ?? 0, // Keep amount
+                    details: value
+                };
+            }
+
+            // If old value is only a number
+            else {
+                updatedExpense = {
+                    amount: currentExpense ?? 0, // Preserve amount
+                    details: value
+                };
+            }
+
+            updated[dateIndex] = {
+                ...currentDay,
+                expenses: {
+                    ...currentDay.expenses,
+                    [category]: updatedExpense
+                }
+            };
+
             return updated;
         });
-    }, [createNewEntry]);
+    }, []);
 
     const handleLocationChange = useCallback((dateIndex, category, field, value, entryIndex = 0) => {
         setMatrixDailyExpenses(prev => {
@@ -473,6 +808,555 @@ const AddExpenses = () => {
         });
     }, []);
 
+    const autoCropDocument = async (file) => {
+        if (!cvLoaded || cvLoaded === 'timeout' || !window.cv) {
+            console.warn("Scanner engine not ready or timed out - proceeding without crop.");
+            return { file, points: null, previewDataUrl: null };
+        }
+
+        try {
+            const cv = window.cv;
+            const img = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const el = new Image();
+                    el.onload = () => resolve(el);
+                    el.onerror = reject;
+                    el.src = e.target.result;
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+
+            // 1. Create Mat and Pre-process
+            let src = cv.imread(img);
+            return processImageMatrix(src, file.name, file);
+        } catch (err) {
+            console.error("Auto-crop failed:", err);
+            return { file, points: null, previewDataUrl: null };
+        }
+    };
+
+    const processImageMatrix = async (src, fileName, originalFile) => {
+        const cv = window.cv;
+        let dst = new cv.Mat();
+        try {
+            // Standardize size for detection (max 800px)
+            let ratio = Math.min(800 / src.cols, 800 / src.rows, 1);
+            let dsize = new cv.Size(src.cols * ratio, src.rows * ratio);
+            cv.resize(src, dst, dsize, 0, 0, cv.INTER_AREA);
+
+            let gray = new cv.Mat();
+            cv.cvtColor(dst, gray, cv.COLOR_RGBA2GRAY, 0);
+            cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+            cv.Canny(gray, gray, 50, 150, 3, false);
+
+            let contours = new cv.MatVector();
+            let hierarchy = new cv.Mat();
+            cv.findContours(gray, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+            let largestContour = null;
+            let maxArea = 0;
+            const minArea = (dst.rows * dst.cols) * 0.1;
+
+            for (let i = 0; i < contours.size(); ++i) {
+                let cnt = contours.get(i);
+                let area = cv.contourArea(cnt);
+                if (area > maxArea && area > minArea) {
+                    let peri = cv.arcLength(cnt, true);
+                    let approx = new cv.Mat();
+                    cv.approxPolyDP(cnt, approx, 0.03 * peri, true);
+                    if (approx.rows === 4) {
+                        maxArea = area;
+                        if (largestContour) largestContour.delete();
+                        largestContour = approx;
+                    } else {
+                        approx.delete();
+                    }
+                }
+            }
+
+            if (!largestContour) {
+                src.delete(); dst.delete(); gray.delete(); contours.delete(); hierarchy.delete();
+                return { file: originalFile, points: null, previewDataUrl: null };
+            }
+
+            // Transform...
+            const points = [];
+            for (let i = 0; i < 4; i++) {
+                points.push({ x: (largestContour.data32S[i * 2] / ratio), y: (largestContour.data32S[i * 2 + 1] / ratio) });
+            }
+            largestContour.delete();
+
+            points.sort((a, b) => a.y - b.y);
+            const tl = points[0].x < points[1].x ? points[0] : points[1];
+            const tr = points[0].x < points[1].x ? points[1] : points[0];
+            const bl = points[2].x < points[3].x ? points[2] : points[3];
+            const br = points[2].x < points[3].x ? points[3] : points[2];
+
+            const maxWidth = Math.max(Math.sqrt(Math.pow(br.x - bl.x, 2) + Math.pow(br.y - bl.y, 2)), Math.sqrt(Math.pow(tr.x - tl.x, 2) + Math.pow(tr.y - tl.y, 2)));
+            const maxHeight = Math.max(Math.sqrt(Math.pow(tr.x - br.x, 2) + Math.pow(tr.y - br.y, 2)), Math.sqrt(Math.pow(tl.x - bl.x, 2) + Math.pow(tl.y - bl.y, 2)));
+
+            // Normalized coordinates (0 to 1 range relative to source image dimensions)
+            const normalizedPoints = [
+                { x: tl.x / src.cols, y: tl.y / src.rows }, // top left
+                { x: tr.x / src.cols, y: tr.y / src.rows }, // top right
+                { x: br.x / src.cols, y: br.y / src.rows }, // bottom right
+                { x: bl.x / src.cols, y: bl.y / src.rows }  // bottom left
+            ];
+
+            let srcCoords = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
+            let dstCoords = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, maxWidth, 0, maxWidth, maxHeight, 0, maxHeight]);
+            let M = cv.getPerspectiveTransform(srcCoords, dstCoords);
+            let finalDst = new cv.Mat();
+            cv.warpPerspective(src, finalDst, M, new cv.Size(maxWidth, maxHeight));
+
+            // 👇 NEW: render to a raw canvas first, then downscale if it exceeds Android's safe GPU texture size
+            const rawCanvas = document.createElement('canvas');
+            cv.imshow(rawCanvas, finalDst);
+
+            const MAX_DIM = 1600;
+            let canvas = rawCanvas;
+            if (rawCanvas.width > MAX_DIM || rawCanvas.height > MAX_DIM) {
+                const s = MAX_DIM / Math.max(rawCanvas.width, rawCanvas.height);
+                canvas = document.createElement('canvas');
+                canvas.width = rawCanvas.width * s;
+                canvas.height = rawCanvas.height * s;
+                canvas.getContext('2d').drawImage(rawCanvas, 0, 0, canvas.width, canvas.height);
+            }
+
+            const previewDataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+
+            src.delete(); dst.delete(); gray.delete(); contours.delete(); hierarchy.delete();
+            srcCoords.delete(); dstCoords.delete(); M.delete(); finalDst.delete();
+
+            return {
+                file: new File([blob], fileName, { type: 'image/jpeg' }),
+                points: normalizedPoints,
+                previewDataUrl
+            };
+        } catch (e) {
+            console.error(e);
+            return { file: originalFile, points: null, previewDataUrl: null };
+        }
+    };
+
+    const startLiveScanner = async () => {
+        try {
+            setShowLiveScanner(true);
+            setCameraReady(false);
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+            });
+            if (videoRef.current) {
+                videoRef.current.srcObject = stream;
+                videoRef.current.onloadedmetadata = async () => {
+                    try {
+                        await videoRef.current.play();
+                    } catch (e) {
+                        console.error("Video play failed:", e);
+                    }
+                    setCameraReady(true);
+                    setIsScanning(true);
+                    processLiveVideoFrame();
+                };
+            }
+        } catch (err) {
+            console.error("Camera access failed:", err);
+            setShowLiveScanner(false);
+            setSnackbar({ open: true, message: "Could not access camera for live scanning.", severity: "error" });
+        }
+    };
+
+
+    const processLiveVideoFrame = () => {
+        if (!isScanning || !videoRef.current || !overlayCanvasRef.current || !window.cv) return;
+
+        const cv = window.cv;
+        const video = videoRef.current;
+        const canvas = overlayCanvasRef.current;
+        const ctx = canvas.getContext('2d');
+
+        // Capture dimensions
+        const cap = new cv.VideoCapture(video);
+
+        const loop = () => {
+            if (!isScanning || !video) return;
+            try {
+                // Get fresh dimensions every frame in case of orientation change
+                const vW = video.videoWidth;
+                const vH = video.videoHeight;
+                if (vW === 0 || vH === 0) {
+                    requestAnimationFrame(loop);
+                    return;
+                }
+
+                const sW = window.innerWidth;
+                const sH = window.innerHeight;
+                canvas.width = sW;
+                canvas.height = sH;
+
+                // Create matrices for detection
+                const frame = new cv.Mat(vH, vW, cv.CV_8UC4);
+                cap.read(frame);
+
+                // Resize for faster processing
+                const procWidth = 400;
+                const procHeight = (vH / vW) * procWidth;
+                const procSize = new cv.Size(procWidth, procHeight);
+                const procMat = new cv.Mat();
+                cv.resize(frame, procMat, procSize, 0, 0, cv.INTER_AREA);
+
+                const gray = new cv.Mat();
+                cv.cvtColor(procMat, gray, cv.COLOR_RGBA2GRAY, 0);
+                cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+                cv.Canny(gray, gray, 30, 100, 3, false); // More sensitive Canny
+                cv.dilate(gray, gray, cv.Mat.ones(3, 3, cv.CV_8U));
+
+                const contours = new cv.MatVector();
+                const hierarchy = new cv.Mat();
+                cv.findContours(gray, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+                let maxArea = 0;
+                let bestApprox = null;
+                const minAreaSize = (procWidth * procHeight) * 0.1;
+
+                for (let i = 0; i < contours.size(); ++i) {
+                    let cnt = contours.get(i);
+                    let area = cv.contourArea(cnt);
+                    if (area > maxArea && area > minAreaSize) {
+                        let peri = cv.arcLength(cnt, true);
+                        let approx = new cv.Mat();
+                        cv.approxPolyDP(cnt, approx, 0.05 * peri, true);
+                        if (approx.rows === 4) {
+                            maxArea = area;
+                            if (bestApprox) bestApprox.delete();
+                            bestApprox = approx;
+                        } else {
+                            approx.delete();
+                        }
+                    }
+                }
+
+                // DRAWING LOGIC with Correct object-cover projection
+                ctx.clearRect(0, 0, sW, sH);
+                if (bestApprox) {
+                    // Calculation for object-cover mapping
+                    const scale = Math.max(sW / vW, sH / vH);
+                    const drawW = vW * scale;
+                    const drawH = vH * scale;
+                    const offX = (sW - drawW) / 2;
+                    const offY = (sH - drawH) / 2;
+
+                    const pts = [];
+                    for (let i = 0; i < 4; i++) {
+                        // 1. Get raw point from procMat (400px width)
+                        const rawX = bestApprox.data32S[i * 2];
+                        const rawY = bestApprox.data32S[i * 2 + 1];
+
+                        // 2. Scale up to original video resolution
+                        const vidX = (rawX / procWidth) * vW;
+                        const vidY = (rawY / procHeight) * vH;
+
+                        // 3. Project to screen with object-cover offsets
+                        pts.push({
+                            x: (vidX * scale) + offX,
+                            y: (vidY * scale) + offY
+                        });
+                    }
+
+                    // Style the rectangle
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#00FF00';
+                    ctx.strokeStyle = '#00FF00';
+                    ctx.lineWidth = 4;
+                    ctx.lineJoin = 'round';
+
+                    ctx.beginPath();
+                    ctx.moveTo(pts[0].x, pts[0].y);
+                    ctx.lineTo(pts[1].x, pts[1].y);
+                    ctx.lineTo(pts[2].x, pts[2].y);
+                    ctx.lineTo(pts[3].x, pts[3].y);
+                    ctx.closePath();
+                    ctx.stroke();
+
+                    ctx.fillStyle = 'rgba(0, 255, 0, 0.15)';
+                    ctx.fill();
+
+                    bestApprox.delete();
+                }
+
+                // Cleanup per frame
+                frame.delete(); procMat.delete(); gray.delete(); contours.delete(); hierarchy.delete();
+                requestAnimationFrame(loop);
+            } catch (e) {
+                console.error(e);
+                requestAnimationFrame(loop);
+            }
+        };
+        requestAnimationFrame(loop);
+    };
+
+    const captureScannedImage = async () => {
+        const video = videoRef.current;
+        if (!video || video.videoWidth === 0 || video.videoHeight === 0 || video.readyState < 2) {
+            setSnackbar({ open: true, message: "Camera still warming up, try again in a moment.", severity: "warning" });
+            return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+
+        // ── Build a DOWNSCALED canvas specifically for the <img> preview.
+        // Android WebView hardware layer has a GPU texture size cap (~4096px);
+        // large camera captures beyond that render as a blank/black image.
+        const MAX_PREVIEW_DIM = 1600;
+        const previewCanvas = document.createElement('canvas');
+        const scale = Math.min(1, MAX_PREVIEW_DIM / Math.max(canvas.width, canvas.height));
+        previewCanvas.width = canvas.width * scale;
+        previewCanvas.height = canvas.height * scale;
+        previewCanvas.getContext('2d').drawImage(canvas, 0, 0, previewCanvas.width, previewCanvas.height);
+        const previewDataUrl = previewCanvas.toDataURL('image/jpeg', 0.8);
+
+        // 👇 NEW: Blob URL version — more reliable on Android WebView than long data: strings
+        const previewBlob = await new Promise(resolve => previewCanvas.toBlob(resolve, 'image/jpeg', 0.8));
+        const previewBlobUrl = previewBlob ? URL.createObjectURL(previewBlob) : null;
+
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.95));
+        if (!blob || blob.size < 5000) {
+            setSnackbar({ open: true, message: "Capture looked blank, please try again.", severity: "warning" });
+            return;
+        }
+        const file = new File([blob], `scan_${Date.now()}.jpg`, { type: 'image/jpeg' });
+
+        // 👇 NEW: Try auto-crop but with a hard timeout so a slow/stuck OpenCV
+        // pass on Android never blocks the capture flow from completing.
+        const autoCropPromise = autoCropDocument(file);
+        const timeoutPromise = new Promise(resolve =>
+            setTimeout(() => {
+                console.warn("Auto-crop timed out - proceeding with original capture.");
+                resolve({ file, points: null, previewDataUrl: null });
+            }, 8000)
+        );
+        const { file: croppedFile, points: detectedPoints, previewDataUrl: croppedPreviewUrl } =
+            await Promise.race([autoCropPromise, timeoutPromise]);
+
+        const newScan = {
+            id: Date.now(),
+            original: file,
+            processed: croppedFile || file,
+            preview: croppedPreviewUrl || previewDataUrl, // used in review grid thumbnails
+            previewDataUrl,
+            previewBlobUrl,
+            detectedPoints: detectedPoints || null
+        };
+
+        setPendingScans(prev => {
+            const nextPending = [...prev, newScan];
+            const newIndex = nextPending.length - 1;
+
+            // Automatically launch manual crop overlay immediately
+            setTimeout(() => {
+                stopScannerAndShowReview();
+                startManualCrop(newIndex, nextPending);
+            }, 100);
+
+            return nextPending;
+        });
+
+        // Feedback animation (flash)
+        const flash = document.createElement('div');
+        flash.className = 'fixed inset-0 bg-white z-[3000] animate-out fade-out duration-300';
+        document.body.appendChild(flash);
+        setTimeout(() => flash.remove(), 300);
+    };
+
+    const stopScannerAndShowReview = () => {
+        // Stop camera live stream
+        if (videoRef.current?.srcObject) {
+            const stream = videoRef.current.srcObject;
+            stream.getTracks().forEach(track => track.stop());
+        }
+        setIsScanning(false);
+        setShowLiveScanner(false);
+        // NOTE: Do NOT clear cropImageBase64 here — if we're transitioning straight
+        // into the manual crop modal, clearing it causes a black screen on Android
+        // while the FileReader is still processing the image asynchronously.
+    };
+
+    const startBatchExtraction = () => {
+        if (pendingScans.length > 0) {
+            const files = pendingScans.map(s => {
+                const f = s.processed;
+                if (s.preview) {
+                    f.previewDataUrl = s.preview;
+                }
+                return f;
+            });
+            if (imageQueue.length > 0) {
+                // Existing images already there — merge & extract ONLY the new ones
+                handleAddMoreFiles(files);
+            } else {
+                // First batch — no existing data to preserve
+                handleFiles(files);
+            }
+            setPendingScans([]);
+        }
+    };
+
+    const startManualCrop = useCallback((index, customScans = null) => {
+        const scans = customScans || pendingScans;
+        const scan = scans[index];
+        if (!scan) return;
+
+        setReviewingIndex(index);
+
+        // ── Use previewDataUrl (captured directly from canvas at photo-time) as the primary source.
+        // It's a data: URL — always works on Android WebView, no async loading needed.
+        // Fall back to blob preview URL only if previewDataUrl is missing (e.g. scans opened manually).
+        if (scan.previewBlobUrl) {
+            setCropImageBase64(scan.previewBlobUrl);
+        } else if (scan.previewDataUrl) {
+            setCropImageBase64(scan.previewDataUrl);
+        } else {
+            // Fallback: convert via FileReader for scans that don't have a previewDataUrl
+            const immediateUrl = scan.preview || null;
+            if (immediateUrl) setCropImageBase64(immediateUrl);
+
+            const file = scan.original;
+            if (file) {
+                const reader = new FileReader();
+                reader.onloadend = () => { if (reader.result) setCropImageBase64(reader.result); };
+                reader.onerror = () => { console.warn("FileReader failed — keeping fallback URL"); };
+                reader.readAsDataURL(file);
+            }
+        }
+
+        // Populate manual points: use OpenCV's detected corners if available, else resort to default margins
+        if (scan.detectedPoints && scan.detectedPoints.length === 4) {
+            setManualPoints(scan.detectedPoints);
+        } else {
+            setManualPoints([
+                { x: 0.15, y: 0.15 }, // Top Left
+                { x: 0.85, y: 0.15 }, // Top Right
+                { x: 0.85, y: 0.85 }, // Bottom Right
+                { x: 0.15, y: 0.85 }  // Bottom Left
+            ]);
+        }
+    }, [pendingScans]);
+
+    const applyManualCrop = async () => {
+        if (reviewingIndex === -1) return;
+
+        if (!window.cv || !window.cv.Mat) {
+            setSnackbar({ open: true, message: "Scanner engine still loading — try again in a second.", severity: "warning" });
+            return;
+        }
+
+        const scan = pendingScans[reviewingIndex];
+        const cv = window.cv;
+
+        try {
+            const srcDataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    if (reader.result) resolve(reader.result);
+                    else reject(new Error("FileReader result empty"));
+                };
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(scan.original);
+            });
+
+
+            const imgEl = await new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error("Failed to load original image in offscreen Image element"));
+                img.src = srcDataUrl;
+            });
+
+            let src = cv.imread(imgEl);
+            const vW = src.cols;
+            const vH = src.rows;
+
+            const pts = manualPoints.map(p => ({ x: p.x * vW, y: p.y * vH }));
+
+            // Warp logic
+            const width = Math.max(Math.sqrt(Math.pow(pts[1].x - pts[0].x, 2) + Math.pow(pts[1].y - pts[0].y, 2)), Math.sqrt(Math.pow(pts[2].x - pts[3].x, 2) + Math.pow(pts[2].y - pts[3].y, 2)));
+            const height = Math.max(Math.sqrt(Math.pow(pts[3].x - pts[0].x, 2) + Math.pow(pts[3].y - pts[0].y, 2)), Math.sqrt(Math.pow(pts[2].x - pts[1].x, 2) + Math.pow(pts[2].y - pts[1].y, 2)));
+
+            let srcCoords = cv.matFromArray(4, 1, cv.CV_32FC2, [pts[0].x, pts[0].y, pts[1].x, pts[1].y, pts[2].x, pts[2].y, pts[3].x, pts[3].y]);
+            let dstCoords = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, width, 0, width, height, 0, height]);
+            let M = cv.getPerspectiveTransform(srcCoords, dstCoords);
+            let dst = new cv.Mat();
+            cv.warpPerspective(src, dst, M, new cv.Size(width, height));
+
+            const canvas = document.createElement('canvas');
+            cv.imshow(canvas, dst);
+            const MAX_DIM = 1600;
+            let outCanvas = canvas;
+            if (canvas.width > MAX_DIM || canvas.height > MAX_DIM) {
+                const s = MAX_DIM / Math.max(canvas.width, canvas.height);
+                outCanvas = document.createElement('canvas');
+                outCanvas.width = canvas.width * s;
+                outCanvas.height = canvas.height * s;
+                outCanvas.getContext('2d').drawImage(canvas, 0, 0, outCanvas.width, outCanvas.height);
+            }
+            const croppedDataUrl = outCanvas.toDataURL('image/jpeg', 0.85);
+
+            const blob = await new Promise(resolve => outCanvas.toBlob(resolve, 'image/jpeg', 0.95));
+            const newFile = new File([blob], `refined_${scan.id}.jpg`, { type: 'image/jpeg' });
+
+            const updatedScans = [...pendingScans];
+            updatedScans[reviewingIndex] = {
+                ...scan,
+                processed: newFile,
+                preview: croppedDataUrl,
+                previewDataUrl: scan.previewDataUrl,
+                detectedPoints: manualPoints // Save the points they adjusted
+            };
+            setPendingScans(updatedScans);
+            setReviewingIndex(-1);
+            setCropImageBase64(null); // clear so next crop open starts fresh
+
+            src.delete(); dst.delete(); M.delete(); srcCoords.delete(); dstCoords.delete();
+        } catch (e) {
+            console.error(e);
+            setSnackbar({ open: true, message: "Crop failed, please try again.", severity: "error" });
+        }
+    };
+
+    // Helper: toPublicUploadUrl
+    const toPublicUploadUrl = (filePath) => {
+        if (!filePath) return '';
+        if (/^https?:\/\//i.test(filePath)) return filePath;
+        const backendOrigin = (process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com/api').replace(/\/$/, '').replace(/\/api$/, '');
+        const correctedPath = filePath.replace('TravelReqTicket', 'TravelRequestImg');
+        const normalized = correctedPath.startsWith('/') ? correctedPath : `/${correctedPath}`;
+        return `${backendOrigin}${normalized}`;
+    };
+
+    const validateHeader = () => {
+        if (!tripPurpose || !from || !to || !startDate || !endDate) {
+            setSnackbar({ open: true, message: "Please fill in trip purpose, city, and dates first.", severity: "warning" });
+            return false;
+        }
+        if (!isEndAfterStart(startDate, endDate)) {
+            setSnackbar({ open: true, message: "End Date must be greater than Start Date.", severity: "warning" });
+            return false;
+        }
+        return true;
+    };
+
+    const parseLineItems = (items) => {
+        if (!items) return [];
+        if (Array.isArray(items)) return items;
+        try { return JSON.parse(items); } catch { return []; }
+    };
+
+
     const calculateCategoryTotal = useCallback((category) => {
         return matrixDailyExpenses.reduce((sum, day) => {
             const val = day.expenses[category];
@@ -526,10 +1410,95 @@ const AddExpenses = () => {
     };
     const manualFormRef = useRef(null);
     const [showFinalizeWarning, setShowFinalizeWarning] = useState(false);
+    const finalizeTimerRef = useRef(null);
+
+    const validateExpenseAmounts = () => {
+        for (let dayIndex = 0; dayIndex < matrixDailyExpenses.length; dayIndex++) {
+            const day = matrixDailyExpenses[dayIndex];
+
+            for (const [expenseType, expenseValue] of Object.entries(day.expenses || {})) {
+
+                // Ignore description fields
+                if (expenseType.endsWith("Details")) continue;
+
+                // If multiple entries exist
+                if (Array.isArray(expenseValue)) {
+                    for (const entry of expenseValue) {
+                        const amount = Number(entry?.amount);
+
+                        if (
+                            entry?.amount !== "" &&
+                            entry?.amount !== null &&
+                            entry?.amount !== undefined &&
+                            (!Number.isFinite(amount) || amount < 0)
+                        ) {
+                            return {
+                                valid: false,
+                                message: `Invalid amount found in ${expenseType}. Negative amounts are not allowed.`
+                            };
+                        }
+                    }
+                }
+
+                // If expense contains object data
+                else if (
+                    typeof expenseValue === "object" &&
+                    expenseValue !== null
+                ) {
+                    const amount = Number(expenseValue.amount);
+
+                    if (
+                        expenseValue.amount !== "" &&
+                        expenseValue.amount !== null &&
+                        expenseValue.amount !== undefined &&
+                        (!Number.isFinite(amount) || amount < 0)
+                    ) {
+                        return {
+                            valid: false,
+                            message: `Invalid amount found in ${expenseType}. Negative amounts are not allowed.`
+                        };
+                    }
+                }
+
+                // Normal expense amount
+                else if (
+                    expenseValue !== "" &&
+                    expenseValue !== null &&
+                    expenseValue !== undefined
+                ) {
+                    const amount = Number(expenseValue);
+
+                    if (!Number.isFinite(amount) || amount < 0) {
+                        return {
+                            valid: false,
+                            message: `Invalid amount found in ${expenseType}. Negative amounts are not allowed.`
+                        };
+                    }
+                }
+            }
+        }
+
+        return {
+            valid: true
+        };
+    };
 
     const handleFinalizeConfirm = () => {
+
+        // Validate all expense amounts
+        const amountValidation = validateExpenseAmounts();
+
+        if (!amountValidation.valid) {
+            setSnackbar({
+                open: true,
+                message: amountValidation.message,
+                severity: "error"
+            });
+
+            return;
+        }
         // Validation logic
-        if (!tripPurpose.trim() || !cityLocation.trim() || !startDate.trim() || !endDate.trim()) {
+        if (!tripPurpose.trim() || !from.trim() || !to.trim() || !startDate.trim() || !endDate.trim()) {
             setSnackbar({
                 open: true,
                 message: "Please fill all mandatory header fields: Trip Purpose, City, Start Date, and End Date.",
@@ -538,8 +1507,54 @@ const AddExpenses = () => {
             return;
         }
 
+        if (!isEndAfterStart(startDate, endDate)) {
+            setSnackbar({
+                open: true,
+                message: "End Date must be greater than Start Date.",
+                severity: "error"
+            });
+            return;
+        }
+
         const currentResult = extractedData;
         const tempResults = { ...resultsQueue, [currentIndex]: currentResult };
+
+        const hasAnyExpense = () => {
+            const hasExtractedExpense = Object.values(tempResults).some((data) => {
+                if (!data || !data._rawText?.length) return false;
+                const amount = parseFloat(data['Total Amount'] || data.totalAmount || data.Total || data.total || data['Total Fare'] || 0);
+                return amount > 0;
+            });
+
+            const hasManualExpense = manualEntries.some((entry) => {
+                const data = entry?.data || {};
+                const amount = parseFloat(data['Total Amount'] || data.totalAmount || data.Total || data.total || 0);
+                return amount > 0;
+            });
+
+            const hasMatrixExpense = matrixDailyExpenses.some((day) => {
+                return Object.entries(day.expenses || {}).some(([catKey, catData]) => {
+                    if (catKey.endsWith('Details') || catKey.endsWith('From') || catKey.endsWith('To')) return false;
+                    if (Array.isArray(catData)) return catData.some(item => parseFloat(item?.amount || 0) > 0);
+                    if (typeof catData === 'object' && catData !== null) return parseFloat(catData.amount || 0) > 0;
+                    return parseFloat(catData || 0) > 0;
+                });
+            });
+
+            // Imported requests (approved requests imported into this batch) should count
+            const hasImportedExpense = (importedRequestIds && importedRequestIds.size > 0) || (parseFloat(importedSettlement || 0) > 0);
+
+            return hasExtractedExpense || hasManualExpense || hasMatrixExpense || hasImportedExpense;
+        };
+
+        if (!hasAnyExpense()) {
+            setSnackbar({
+                open: true,
+                message: 'Please add at least one bill before finalizing.',
+                severity: 'warning'
+            });
+            return;
+        }
 
         // Item-wise Validation for the extracted queue
         for (let i = 0; i < imageQueue.length; i++) {
@@ -548,12 +1563,14 @@ const AddExpenses = () => {
 
             const cat = (data.Category || data.category || "").trim();
             const lowerCat = cat.toLowerCase();
+            const typeVal = (data.Type || data.type || "").trim();
+            const lowerType = typeVal.toLowerCase();
             const date = data.Date || data.date;
             const desc = data.Description || data.description || data.Notes || data.notes;
             const amount = data['Total Amount'] || data.totalAmount || data.Total || data.total || data['Total Fare'];
 
             // Basic checks for all scanned items
-            const isLodging = lowerCat === 'lodging' || lowerCat === 'lodge';
+            const isLodging = lowerCat === 'accommodation';
             if (!cat || (!isLodging && !date) || !desc || !amount || parseFloat(amount) <= 0) {
                 setCurrentIndex(i);
                 updateCurrentView(i, imageQueue, tempResults);
@@ -566,17 +1583,25 @@ const AddExpenses = () => {
             }
 
             // Category specific checks
-            const travelCats = ['transportation', 'local travel', 'cab', 'auto', 'flight', 'train travel', 'bus', 'travel'];
-            if (travelCats.includes(lowerCat)) {
+            const travelCats = ['travel', 'local travel', 'air travel', 'cab', 'taxi', 'auto', 'local bus', 'train', 'bus', 'local train', 'metro'];
+            if (lowerCat === 'others' && lowerType === 'petrol') {
+                const locationStr = data.Location || data.location || '';
+                if (!locationStr) {
+                    setCurrentIndex(i);
+                    updateCurrentView(i, imageQueue, tempResults);
+                    setSnackbar({ open: true, message: `Image #${i + 1} (${cat} - ${typeVal}): Location is compulsory.`, severity: "error" });
+                    return;
+                }
+            } else if (travelCats.includes(lowerCat)) {
                 if (!data.From || !data.To) {
                     setCurrentIndex(i);
                     updateCurrentView(i, imageQueue, tempResults);
                     setSnackbar({ open: true, message: `Image #${i + 1} (${cat}): From and To locations are compulsory.`, severity: "error" });
                     return;
                 }
-            } else if (lowerCat === 'lodging' || lowerCat === 'lodge') {
-                const checkIn = data['Check In'] || data['Check-in'] || data.checkIn || '';
-                const checkOut = data['Check Out'] || data['Check-out'] || data.checkOut || '';
+            } else if (lowerCat === 'accommodation') {
+                const checkIn = data['Check In Date'] || data['Check In'] || data['Check-in'] || data.checkIn || '';
+                const checkOut = data['Check Out Date'] || data['Check Out'] || data.checkOut || '';
                 const location = data.Location || data.location || '';
                 if (!checkIn || !checkOut || !location) {
                     setCurrentIndex(i);
@@ -584,7 +1609,7 @@ const AddExpenses = () => {
                     setSnackbar({ open: true, message: `Image #${i + 1} (${cat}): Check-in, Check-out, and Location are compulsory.`, severity: "error" });
                     return;
                 }
-            } else if (lowerCat === 'food' || lowerCat === 'meals') {
+            } else if (lowerCat === 'food' || lowerCat === 'meals' || lowerCat === 'refreshment') {
                 if (!data.Type && !data.type) {
                     setCurrentIndex(i);
                     updateCurrentView(i, imageQueue, tempResults);
@@ -596,74 +1621,79 @@ const AddExpenses = () => {
 
         // Flatten matrixDailyExpenses into the same format as manualEntries
         const matrixFlatted = [];
-        matrixDailyExpenses.forEach(day => {
-            if (!day.date) return;
+        let matrixValidationError = null;
+
+        matrixDailyExpenses.forEach((day, dIdx) => {
+            if (matrixValidationError || !day.date) return;
             const dateStr = format(new Date(day.date), 'yyyy-MM-dd');
+
             Object.entries(day.expenses || {}).forEach(([catKey, catData]) => {
+                if (matrixValidationError) return;
                 if (catKey.endsWith('Details') || catKey.endsWith('From') || catKey.endsWith('To')) return;
 
                 const processEntry = (entry) => {
-                    if (!entry) return;
-                    let amount = 0, details = "", from = "", to = "";
+                    if (matrixValidationError || !entry) return;
+                    let amount = 0, details = "", from = "", to = "", image = null;
+                    let checkIn = "", checkOut = "", location = "";
                     if (typeof entry === 'object' && entry !== null) {
-                        amount = entry.amount; details = entry.details; from = entry.from; to = entry.to;
+                        amount = entry.amount; details = entry.details; from = entry.from; to = entry.to; image = entry.image;
+                        checkIn = entry.checkIn || ""; checkOut = entry.checkOut || ""; location = entry.location || "";
                     } else {
                         amount = entry;
                         details = day.expenses[`${catKey}Details`] || "";
                         from = day.expenses[`${catKey}From`] || "";
                         to = day.expenses[`${catKey}To`] || "";
+                        image = null;
                     }
 
-                    if (parseFloat(amount) > 0) {
+                    const amt = parseFloat(amount || 0);
+                    if (amt > 0) {
+                        const lowerCat = catKey.toLowerCase();
+                        const travelKeys = ['airtravel', 'bustravel', 'traintravel', 'cab', 'taxi', 'localtrain', 'metro', 'auto', 'localbus'];
+                        const isTravel = travelKeys.includes(lowerCat);
+                        const isLodging = catKey === 'hotelRoom';
+
+                        if (!details || details.trim() === "") {
+                            matrixValidationError = `Matrix ${dateStr} (${catKey}): Description is mandatory.`;
+                            return;
+                        }
+
+                        if (isTravel && (!from || !to)) {
+                            matrixValidationError = `Matrix ${dateStr} (${catKey}): "From" and "To" locations are mandatory for travel.`;
+                            return;
+                        }
+
+                        if (isLodging && (!checkIn || !checkOut || !location)) {
+                            matrixValidationError = `Matrix ${dateStr} (Hotel Room Rent): Check-in date, Check-out date, and Hotel Location are mandatory.`;
+                            return;
+                        }
+
                         matrixFlatted.push({
+                            image: image,
                             data: {
                                 Date: dateStr, Category: catKey, Description: details,
                                 'Total Amount': amount, From: from, To: to,
-                                _rawText: ['manual'], _isManual: true
+                                'Check In': checkIn, 'Check Out': checkOut, Location: location,
+                                _rawText: ['manual'], _isManual: true, _isMatrix: true
                             }
                         });
                     }
                 };
+
                 if (Array.isArray(catData)) catData.forEach(processEntry);
                 else processEntry(catData);
             });
         });
 
-        const dedupeEntries = (entries) => {
-            const entryMap = new Map();
-            entries.forEach(entry => {
-                const data = entry.data || {};
-                const category = String(data.Category || data.category || '').trim();
-                const type = String(data.Type || data.type || '').trim();
-                const date = String(data.Date || data.date || '').trim();
-                const from = String(data.From || data.from || '').trim();
-                const to = String(data.To || data.to || '').trim();
-                const amount = String(data['Total Amount'] || data.totalAmount || data.Total || data.total || '').trim();
-                const description = String(data.Description || data.description || data.Notes || data.notes || '').trim();
-                const key = `${category}|${type}|${date}|${from}|${to}|${amount}|${entry.image ? 'img' : 'noimg'}`;
+        if (matrixValidationError) {
+            setSnackbar({ open: true, message: matrixValidationError, severity: "error" });
+            return;
+        }
 
-                const existing = entryMap.get(key);
-                if (!existing) {
-                    entryMap.set(key, entry);
-                    return;
-                }
-
-                const existingDesc = String(existing.data?.Description || existing.data?.description || existing.data?.Notes || existing.data?.notes || '').trim();
-                if (!existingDesc && description) {
-                    entryMap.set(key, entry);
-                } else if (existingDesc && !description) {
-                    // keep existing entry
-                } else {
-                    entryMap.set(key, entry);
-                }
-            });
-            return Array.from(entryMap.values());
-        };
-
-        const finalManualEntries = dedupeEntries([
+        const finalManualEntries = [
             ...manualEntries.map(m => ({ image: m.image, data: m.data })),
             ...matrixFlatted
-        ]);
+        ];
 
         syncCurrentToQueue();
         navigate('/review_expenses', {
@@ -671,19 +1701,37 @@ const AddExpenses = () => {
                 resultsQueue: tempResults,
                 manualEntries: finalManualEntries,
                 imageQueue,
-                matrixDailyExpenses, // Persist raw matrix state
-                activeRows,          // Persist active categories
+                matrixDailyExpenses,
+                activeRows,
                 advancePaid: parseFloat(advancePaid) || 0,
                 tripPurpose: tripPurpose.trim(),
-                cityLocation: cityLocation.trim(),
+                from: from.trim(),
+                to: to.trim(),
                 startDate: startDate.trim(),
                 endDate: endDate.trim(),
-                appendBatchId: location.state?.batchId || null
+                importedSettlement: parseFloat(importedSettlement) || 0,
+                importedRequestIds: Array.from(importedRequestIds),
+                appendBatchId: location.state?.batchId || null   // ← add this
             }
         });
     };
 
-    const handleFinalizeClick = handleFinalizeConfirm;
+    const handleFinalizeClick = () => {
+        // If already showing warning, do nothing
+        if (showFinalizeWarning) return;
+        setShowFinalizeWarning(true);
+        // After 2.5 seconds, hide warning and proceed with finalize
+        finalizeTimerRef.current = setTimeout(() => {
+            setShowFinalizeWarning(false);
+            handleFinalizeConfirm();
+        }, 2500);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (finalizeTimerRef.current) clearTimeout(finalizeTimerRef.current);
+        };
+    }, []);
 
     // Auto-scroll to manual form when it opens
     useEffect(() => {
@@ -703,20 +1751,28 @@ const AddExpenses = () => {
                 restoredManual,
                 restoredQueue,
                 restoredTripPurpose,
-                restoredCityLocation,
+                restoredFrom,
+                restoredTo,
                 restoredStartDate,
                 restoredEndDate,
-                restoredAdvance
+                restoredAdvance,
+                restoredImportedIds,
+                restoredImportedSettlement
             } = location.state;
 
             setImageQueue(restoredQueue);
             setResultsQueue(restoredResults);
             setManualEntries(restoredManual);
             setTripPurpose(restoredTripPurpose || "");
-            setCityLocation(restoredCityLocation || "");
+            setFrom(restoredFrom || "");
+            setTo(restoredTo || "");
             setStartDate(restoredStartDate ? (typeof restoredStartDate === 'string' ? restoredStartDate : format(new Date(restoredStartDate), 'yyyy-MM-dd')) : "");
             setEndDate(restoredEndDate ? (typeof restoredEndDate === 'string' ? restoredEndDate : format(new Date(restoredEndDate), 'yyyy-MM-dd')) : "");
             setAdvancePaid(restoredAdvance || "");
+            setImportedSettlement(restoredImportedSettlement || 0);
+            if (restoredImportedIds) {
+                setImportedRequestIds(new Set(restoredImportedIds));
+            }
 
             // Restore raw matrix state as well
             if (location.state.restoredMatrix) {
@@ -730,7 +1786,7 @@ const AddExpenses = () => {
 
             // Re-initialize view for the first item
             if (restoredQueue[0]) {
-                setPreview(URL.createObjectURL(restoredQueue[0]));
+                safeSetPreview(restoredQueue[0]);
                 if (restoredResults[0]) {
                     setExtractedData(restoredResults[0]);
                     setProgress(100);
@@ -743,7 +1799,7 @@ const AddExpenses = () => {
         const batchId = location.state?.batchId;
         if (!batchId) return;
         if (location.state?.restoredQueue) return; // don't override restored session data
-        if (tripPurpose || cityLocation || startDate || endDate || advancePaid) return;
+        if (tripPurpose || from || to || startDate || endDate || advancePaid) return;
 
         const loadBatchMetadata = async () => {
             setBatchLoading(true);
@@ -752,7 +1808,8 @@ const AddExpenses = () => {
                 const batch = response.data.batch;
                 if (batch) {
                     setTripPurpose(batch.tripPurpose || batch.title || "");
-                    setCityLocation(batch.cityLocation || batch.city || "");
+                    setFrom(batch.from || "");
+                    setTo(batch.to || "");
                     setStartDate(batch.startDate || "");
                     setEndDate(batch.endDate || "");
                     setAdvancePaid(batch.advancePaid !== undefined ? String(batch.advancePaid) : "");
@@ -765,7 +1822,7 @@ const AddExpenses = () => {
         };
 
         loadBatchMetadata();
-    }, [location.state, tripPurpose, cityLocation, startDate, endDate, advancePaid]);
+    }, [location.state, tripPurpose, from, to, startDate, endDate, advancePaid]);
 
     // Synchronize extractedData with resultsQueue whenever extraction data changes
     useEffect(() => {
@@ -777,32 +1834,415 @@ const AddExpenses = () => {
         }
     }, [extractedData, currentIndex, loading]);
 
+    const normalizeDate = (dateStr) => {
+        if (!dateStr || typeof dateStr !== 'string') return "";
+        try {
+            // Remove OCR noise like extra dots or spaces
+            const clean = dateStr.replace(/[|:;]/g, '-').replace(/\.\s/g, ' ').trim();
+
+            // Try standard parser first
+            let d = new Date(clean);
+
+            // If invalid OR if the date looks like DD/MM/YYYY (common for OCR results like 18/02/2026)
+            // standard Date parser might fail or misinterpret 18 as the month.
+            if (isNaN(d.getTime()) || clean.includes('/') || clean.includes('-')) {
+                const parts = clean.split(/[\/\-\.]/);
+                if (parts.length === 3) {
+                    let day, month, year;
+                    // Check if it's YYYY-MM-DD
+                    if (parts[0].length === 4) {
+                        [year, month, day] = parts;
+                    } else {
+                        // Assume DD/MM/YYYY
+                        [day, month, year] = parts;
+                    }
+
+                    // Normalize Year (e.g. 26 -> 2026)
+                    if (year && year.length === 2) {
+                        year = "20" + year;
+                    }
+
+                    if (year && month && day) {
+                        // Pad to ensure correct ISO format
+                        const fYear = year.padStart(4, '0');
+                        const fMonth = month.padStart(2, '0');
+                        const fDay = day.padStart(2, '0');
+                        return `${fYear}-${fMonth}-${fDay}`;
+                    }
+                }
+            }
+
+            if (!isNaN(d.getTime())) {
+                const year = d.getFullYear();
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                return `${year}-${month}-${day}`;
+            }
+        } catch (e) {
+            console.error("Date normalization error:", e);
+        }
+        return dateStr;
+    };
+
+    const mapTravelToExpense = (travelCat) => {
+        const cat = (travelCat || '').toLowerCase();
+        if (cat.includes('air')) return { Category: 'Travel', Type: 'Air Travel' };
+        if (cat.includes('train')) return { Category: 'Travel', Type: 'Train' };
+        if (cat.includes('bus')) return { Category: 'Travel', Type: 'Bus' };
+        if (cat.includes('auto')) return { Category: 'Local Travel', Type: 'Auto' };
+        if (cat.includes('cab')) return { Category: 'Local Travel', Type: 'Cab' };
+        if (cat.includes('taxi')) return { Category: 'Local Travel', Type: 'Taxi' };
+        if (cat.includes('hotel') || cat.includes('accommodation')) return { Category: 'Accommodation', Type: 'Hotel Room' };
+        if (cat.includes('food') || cat.includes('meal')) return { Category: 'Food', Type: 'Lunch' };
+        if (cat.includes('internet')) return { Category: 'Others', Type: 'Internet Charges' };
+        if (cat.includes('courier')) return { Category: 'Document Services', Type: 'Courier' };
+        if (cat.includes('petrol')) return { Category: 'Others', Type: 'Petrol' };
+        if (cat.includes('toll')) return { Category: 'Others', Type: 'Toll' };
+        if (cat.includes('parking')) return { Category: 'Others', Type: 'Parking' };
+        return { Category: 'Others', Type: 'Other' };
+    };
+
+    const normalizeExtractedCategoryType = (rawCategory, rawType) => {
+        const catStr = (rawCategory || '').toLowerCase();
+        const typeStr = (rawType || '').toLowerCase();
+
+        let category = 'Others';
+        if (catStr.includes('local travel') || catStr.includes('cab') || catStr.includes('taxi') || catStr.includes('metro') || catStr.includes('auto')) category = 'Local Travel';
+        else if (catStr.includes('lodg') || catStr.includes('accommodation') || catStr.includes('hotel')) category = 'Accommodation';
+        else if (catStr.includes('transport') || catStr.includes('travel') || catStr.includes('flight') || catStr.includes('train') || catStr.includes('bus')) category = 'Travel';
+        else if (catStr.includes('refresh') || catStr.includes('juice') || catStr.includes('tea') || catStr.includes('snack') || catStr.includes('water')) category = 'Refreshment';
+        else if (catStr.includes('food') || catStr.includes('meal')) category = 'Food';
+        else if (catStr.includes('entertain')) category = 'Entertainment';
+        else if (catStr.includes('gift')) category = 'Gift';
+        else if (catStr.includes('document') || catStr.includes('courier') || catStr.includes('print') || catStr.includes('stationery')) category = 'Document Services';
+        else if (catStr.includes('misc') || catStr.includes('other')) category = 'Others';
+
+        const options = EXPENSE_OPTIONS[category] || [];
+        let type =
+            options.find(opt => typeStr.includes(opt.toLowerCase())) ||
+            options.find(opt => opt.toLowerCase().includes(typeStr)) ||
+            options[0] || '';
+
+        // Type keywords can override a weak/ambiguous category guess
+        if (typeStr.includes('hotel') || typeStr.includes('stay') || typeStr.includes('room')) { category = 'Accommodation'; type = 'Hotel Room'; }
+        else if (typeStr.includes('air')) { category = 'Travel'; type = 'Air Travel'; }
+        else if (typeStr.includes('petrol') || typeStr.includes('fuel')) { category = 'Others'; type = 'Petrol'; }
+        else if (typeStr.includes('toll')) { category = 'Others'; type = 'Toll'; }
+        else if (typeStr.includes('parking')) { category = 'Others'; type = 'Parking'; }
+        else if (typeStr.includes('courier')) { category = 'Document Services'; type = 'Courier'; }
+        else if (typeStr.includes('print')) { category = 'Document Services'; type = 'Printing'; }
+        else if (typeStr.includes('station')) { category = 'Document Services'; type = 'Stationery'; }
+
+        return { category, type };
+    };
+
+    const daysBetween = (startStr, endStr) => {
+        if (!startStr || !endStr) return null;
+        const start = new Date(startStr);
+        const end = new Date(endStr);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) return null;
+        const diff = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+        return diff > 0 ? diff : 1; // minimum 1-day/night stay
+    };
+
+    const buildAccommodationDescription = (fields) => {
+        const hotelName = fields["Hotel Name"] || fields["Merchant"] || "the hotel";
+        const location = fields["Location"] || "";
+        const days = fields["Number of Days"];
+        const checkIn = fields["Check In Date"] || "";
+        const checkOut = fields["Check Out Date"] || "";
+        const dayLabel = days ? `${days} ${Number(days) === 1 ? 'day' : 'days'}` : '';
+
+        let sentence = `Stayed at ${hotelName}`;
+        if (location) sentence += `, ${location}`;
+        if (dayLabel) sentence += ` for ${dayLabel}`;
+        if (checkIn && checkOut) sentence += ` (Check-in: ${checkIn}, Check-out: ${checkOut})`;
+        sentence += '.';
+        return sentence;
+    };
+
+    const buildFoodDescription = (fields) => {
+        const type = fields["Type"] || "";
+        let sentence;
+
+        if (type.toLowerCase() === "lunch") sentence = `I ordered lunch for ₹${fields["Total Amount"]}`;
+        else if (type.toLowerCase() === "dinner") sentence = `I ordered dinner for ₹${fields["Total Amount"]}`;
+        else if (type.toLowerCase() === "breakfast") sentence = `I ordered breakfast for ₹${fields["Total Amount"]}`;
+        else if (type.toLowerCase() === "refreshment") sentence = `I ordered refreshment for ₹${fields["Total Amount"]}`;
+        else if (type.toLowerCase() === "other") sentence = `I ordered ${type} for ₹${fields["Total Amount"]}`;
+        else sentence = `I ordered ${type} for ₹${fields["Total Amount"]}`;
+        return sentence;
+    }
+
+    const buildTravelDescription = (fields) => {
+        const from = fields["From"] || "";
+        const to = fields["To"] || "";
+        const date = fields["Date"] || "";
+
+        let sentence;
+        if (from && to) sentence = `Traveled from ${from} to ${to}`;
+        else if (to) sentence = `Traveled to ${to}`;
+        else sentence = "Travel expense";
+        if (date) sentence += ` on ${date}`;
+        sentence += '.';
+        return sentence;
+    };
+
+    const handleImportTravel = async (req) => {
+        // Prevent re-importing the same request
+        if (importedRequestIds.has(req.id || req.TRnumber)) {
+            setSnackbar({ open: true, message: `${req.TRnumber} already imported.`, severity: 'warning' });
+            setMatchedTravelRequest(null);
+            return;
+        }
+        try {
+            setLoading(true);
+            const items = parseLineItems(req.lineItems);
+            let importedTotal = 0;
+            const newEntries = [];
+            const newImageQueue = [...imageQueue];
+            const newResultsQueue = { ...resultsQueue };
+            let lastIndex = imageQueue.length;
+
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                let file = null;
+                const ticketPath = item.ticketDetailsPath || (i === 0 ? req.ticketDetailsPath : null);
+
+                if (ticketPath) {
+                    try {
+                        const url = toPublicUploadUrl(ticketPath);
+                        const response = await fetch(url);
+                        const blob = await response.blob();
+                        file = new File([blob], ticketPath.split('/').pop() || `ticket-${i}.pdf`, { type: blob.type });
+                    } catch (e) { console.error("Ticket fetch failed", e); }
+                }
+
+                const mapped = mapTravelToExpense(item.category);
+
+                const entryData = {
+                    Category: mapped.Category,
+                    Type: mapped.Type,
+                    "Total Amount": (item.amount || 0).toString(),
+                    Date: item.date || req.startDate,
+                    From: item.from || '',
+                    To: item.to || '',
+                    Description: `Imported from ${req.TRnumber || 'Travel Request'}${item.specification ? ' - ' + item.specification : ''}`,
+                    _isImported: true,
+                    importedFromId: req.id || req.TRnumber,
+                    importedFromType: 'TravelRequest',
+                    _rawText: ["Imported from approved request"],
+                    _allText: `Travel Request: ${req.TRnumber}\nCategory: ${item.category}\nAmount: ${item.amount}`
+                };
+
+                newEntries.push({ data: entryData, image: file });
+                importedTotal += parseFloat(item.amount || 0);
+
+                // Also inject into the active extraction queue so imported items show in the extracted view
+                try {
+                    let imageToPush = file;
+                    if (!imageToPush) {
+                        const blob = new Blob([new Uint8Array([])], { type: 'image/png' });
+                        imageToPush = new File([blob], `imported-${req.TRnumber || req.id || i}.png`, { type: 'image/png' });
+                    }
+                    newImageQueue.push(imageToPush);
+                    newResultsQueue[lastIndex] = entryData;
+                    lastIndex++;
+                } catch (err) {
+                    // If File not supported, still add to resultsQueue
+                    newResultsQueue[lastIndex] = entryData;
+                    lastIndex++;
+                }
+            }
+
+            if (newImageQueue.length > imageQueue.length) {
+                setImageQueue(newImageQueue);
+                setResultsQueue(newResultsQueue);
+                // If it was empty, set current to first new item
+                if (imageQueue.length === 0) {
+                    setCurrentIndex(0);
+                    safeSetPreview(newImageQueue[0]);
+                    setExtractedData(newResultsQueue[0]);
+                    setProgress(100);
+                }
+            }
+
+            setManualEntries(prev => [...prev, ...newEntries]);
+            setImportedSettlement(prev => prev + importedTotal);
+            setMatchedTravelRequest(null);
+            setImportedRequestIds(prev => new Set([...prev, req.id || req.TRnumber]));
+            setSnackbar({ open: true, message: `Imported ${items.length} items from ${req.TRnumber}`, severity: 'success' });
+        } catch (err) {
+            console.error("Import error:", err);
+            setSnackbar({ open: true, message: "Import failed", severity: 'error' });
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleImportAccom = async (req) => {
+        // Prevent re-importing the same request
+        if (importedRequestIds.has(req.id || req.requestCode)) {
+            setSnackbar({ open: true, message: `${req.requestCode} already imported.`, severity: 'warning' });
+            setMatchedAccomRequest(null);
+            return;
+        }
+        try {
+            setLoading(true);
+            const lines = parseLineItems(req.accomLines);
+            let importedTotal = 0;
+            const newEntries = [];
+            const newImageQueue = [...imageQueue];
+            const newResultsQueue = { ...resultsQueue };
+            let lastIndex = imageQueue.length;
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                let file = null;
+                const accImage = req.accImageDetail; // Base image for accom
+
+                if (accImage && i === 0) {
+                    try {
+                        const url = toPublicUploadUrl(accImage);
+                        const response = await fetch(url);
+                        const blob = await response.blob();
+                        file = new File([blob], accImage.split('/').pop() || 'accommodation.png', { type: blob.type });
+                    } catch (e) { }
+                }
+
+                const checkIn = line.checkIn || req.startDate || '';
+                const checkOut = line.checkOut || req.endDate || '';
+                const amountValue = parseFloat(line.amount || 0) || 0;
+                const numDays = (() => {
+                    if (!checkIn || !checkOut) return 1;
+                    const start = new Date(checkIn);
+                    const end = new Date(checkOut);
+                    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 1;
+                    const diff = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+                    return diff > 0 ? diff : 1;
+                })();
+                const rentPerDay = numDays ? (amountValue / numDays).toFixed(2) : '';
+                const location = line.location || line.hotel_name || line.hotelName || req.location || req.to || req.from || '';
+                const hotelName = line.hotel_name || line.hotelName || req.hotelName || req.hotel_name || '';
+
+                const entryData = {
+                    Category: 'Accommodation',
+                    Type: 'Hotel Room',
+                    "Total Amount": amountValue.toString(),
+                    "Date": checkIn || req.startDate,
+                    "Check In Date": checkIn,
+                    "Check Out Date": checkOut,
+                    "Check In": checkIn,
+                    "Check Out": checkOut,
+                    "Number of Days": numDays,
+                    "Rent Per Day": rentPerDay,
+                    Location: location,
+                    Hotel: hotelName,
+                    Description: `Imported from ${req.requestCode || 'Accom Request'}${hotelName ? ` - ${hotelName}` : ''}${line.specification ? ` - ${line.specification}` : ''}`,
+                    _isImported: true,
+                    importedFromId: req.id || req.requestCode,
+                    importedFromType: 'AccommodationRequest',
+                    _rawText: ["Imported from approved request"],
+                    _allText: `Accommodation Request: ${req.requestCode}\nAmount: ${line.amount}`
+                };
+
+                newEntries.push({ data: entryData, image: file });
+                importedTotal += parseFloat(line.amount || 0);
+
+                if (file) {
+                    newImageQueue.push(file);
+                    newResultsQueue[lastIndex] = entryData;
+                    lastIndex++;
+                }
+            }
+
+            if (newImageQueue.length > imageQueue.length) {
+                setImageQueue(newImageQueue);
+                setResultsQueue(newResultsQueue);
+                if (imageQueue.length === 0) {
+                    setCurrentIndex(0);
+                    safeSetPreview(newImageQueue[0]);
+                    setExtractedData(newResultsQueue[0]);
+                    setProgress(100);
+                }
+            }
+
+            setManualEntries(prev => [...prev, ...newEntries]);
+            setImportedSettlement(prev => prev + importedTotal);
+            setMatchedAccomRequest(null);
+            setImportedRequestIds(prev => new Set([...prev, req.id || req.requestCode]));
+            setSnackbar({ open: true, message: `Imported ${lines.length} items from ${req.requestCode}`, severity: 'success' });
+        } catch (err) {
+            console.error("Import error:", err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const processSequentialQueue = async (startIndex, queue, existingResults = {}) => {
+        const localResults = { ...existingResults };
+
+        for (let i = startIndex; i < queue.length; i++) {
+            // Skip only if this index already has extracted payload
+            if (localResults[i]?._rawText?.length) continue;
+
+            setCurrentIndex(i);
+            const result = await extractData(i, queue);
+            if (result) {
+                localResults[i] = result;
+            }
+        }
+        setScannerModalOpen(false);
+
+        // Ensure the view reflects the final item after batch extraction
+        const finalIndex = Math.max(queue.length - 1, 0);
+        setCurrentIndex(finalIndex);
+        updateCurrentView(finalIndex, queue, localResults);
+    };
+
     const handleFiles = (files) => {
-        if (!tripPurpose.trim() || !cityLocation.trim() || !startDate.trim() || !endDate.trim()) {
+        if (!tripPurpose.trim() || !from.trim() || !to.trim() || !startDate.trim() || !endDate.trim()) {
             setSnackbar({ open: true, message: "Please fill Start Date, End Date, Purpose of Trip, and City / Location before uploading.", severity: "warning" });
             return;
         }
-        const fileList = Array.from(files).filter(file => file.type.startsWith('image/'));
+        if (!isEndAfterStart(startDate, endDate)) {
+            setSnackbar({ open: true, message: "End Date must be greater than Start Date.", severity: "warning" });
+            return;
+        }
+
+        const fileList = Array.from(files).filter(file => file.type.startsWith('image/') || file.type === 'application/pdf');
         if (fileList.length > 0) {
             setImageQueue(fileList);
             setCurrentIndex(0);
             setResultsQueue({}); // Reset results for new batch
-            updateCurrentView(0, fileList);
+            updateCurrentView(0, fileList, {});
             setError(null);
+
+            // Automatically start sequential extraction for the entire batch
+            processSequentialQueue(0, fileList, {});
         } else if (files.length > 0) {
             setError("Please upload valid image files.");
         }
     };
 
     const handleAddMoreFiles = (files) => {
-        if (!tripPurpose.trim() || !cityLocation.trim() || !startDate.trim() || !endDate.trim()) {
+        if (!tripPurpose.trim() || !from.trim() || !to.trim() || !startDate.trim() || !endDate.trim()) {
             setSnackbar({ open: true, message: "Please fill Start Date, End Date, Purpose of Trip, and City / Location before uploading more images.", severity: "warning" });
             return;
         }
-        const fileList = Array.from(files).filter(file => file.type.startsWith('image/'));
+        if (!isEndAfterStart(startDate, endDate)) {
+            setSnackbar({ open: true, message: "End Date must be greater than Start Date.", severity: "warning" });
+            return;
+        }
+        const fileList = Array.from(files).filter(file => file.type.startsWith('image/') || file.type === 'application/pdf');
         if (fileList.length > 0) {
-            setImageQueue(prev => [...prev, ...fileList]);
+            const startIndex = imageQueue.length;
+            const mergedQueue = [...imageQueue, ...fileList];
+            setImageQueue(mergedQueue);
             setError(null);
+
+            // Auto-extract only newly appended files
+            processSequentialQueue(startIndex, mergedQueue, resultsQueueRef.current);
         }
     };
 
@@ -838,8 +2278,8 @@ const AddExpenses = () => {
         handleFiles(e.dataTransfer.files);
     };
 
-    const extractData = async () => {
-        const currentImage = imageQueue[currentIndex];
+    const extractData = async (index = currentIndex, currentQueue = imageQueue) => {
+        const currentImage = currentQueue[index];
         if (!currentImage) return;
 
         setLoading(true);
@@ -850,76 +2290,84 @@ const AddExpenses = () => {
             const formData = new FormData();
             formData.append('file', currentImage);
 
+            // Use the internal Node.js Gemini endpoint instead of the external Python service
             const response = await api.post('/gemini/extract', formData, {
-                headers: { 'Content-Type': 'multipart/form-data' },
-                timeout: 60000 // 60 seconds timeout for extraction
+                timeout: 60000, // Increase timeout to 60 seconds for PDF/AI processing
+                onUploadProgress: (progressEvent) => {
+                    const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                    setProgress(Math.min(50, percentCompleted / 2 + 10)); // Scale to 10-60% range
+                }
             });
 
             setProgress(60);
-            const data = response?.data || {};
+            const data = response.data;
 
-            if (data.success === false || data.error) {
-                throw new Error(data.message || data.error || 'Extraction failed');
+            if (!data.success) {
+                throw new Error(data.message || "Extraction failed");
             }
-
-            const getVal = (obj, key) =>
-                obj?.[key] ||
-                obj?.[key.toLowerCase()] ||
-                obj?.[key.charAt(0).toUpperCase() + key.slice(1).toLowerCase()] ||
-                '';
-
-            const normalizeDate = (dateStr) => {
-                if (!dateStr || typeof dateStr !== 'string') return '';
-                try {
-                    const clean = dateStr.replace(/[|:;]/g, '-').replace(/\.\s/g, ' ').trim();
-                    const parsed = new Date(clean);
-                    if (!Number.isNaN(parsed.getTime())) {
-                        const y = parsed.getFullYear();
-                        const m = String(parsed.getMonth() + 1).padStart(2, '0');
-                        const d = String(parsed.getDate()).padStart(2, '0');
-                        return `${y}-${m}-${d}`;
-                    }
-                } catch {
-                    // Keep original as fallback
-                }
-                return dateStr;
-            };
 
             setProgress(100);
 
-            const detailsSource = data.details || {};
+            // Robust data mapping (Case-insensitive)
+            const getVal = (obj, key) => obj[key] || obj[key.toLowerCase()] || obj[key.charAt(0).toUpperCase() + key.slice(1).toLowerCase()] || "";
+
             const cleanDetails = Object.fromEntries(
-                Object.entries(detailsSource).filter(([k, v]) => {
-                    const lowerKey = String(k).toLowerCase().trim();
-                    return lowerKey !== 'gst' && v !== "" && v !== null && v !== 0;
-                })
+                Object.entries(data.details || {}).filter(([k, v]) => k !== 'gst' && k !== 'pnr' && v !== "" && v !== null && v !== 0)
             );
 
             const formatKey = (k) => {
-                if (k === 'pnr') return 'PNR Number';
                 if (k === 'rate_per_liter') return 'Rate per Liter';
                 return k.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
             };
 
             const dynamicFields = {
-                "Category": getVal(data, 'Category') || 'Other',
-                "Type": getVal(data, 'Type') || getVal(data, 'meal_type') || 'Other',
-                "Merchant": getVal(data, 'Merchant') || '',
-                "Date": normalizeDate(getVal(data, 'Date')),
-                "Time": getVal(data, 'Time') || '',
-                "Total Amount": String(
-                    getVal(data, 'Total Amount') ||
-                    getVal(data, 'total_fare') ||
-                    getVal(detailsSource, 'total_fare') ||
-                    ''
-                ),
+                "Category": getVal(data, "Category") || getVal(data, "category") || "Other",
+                "Type": getVal(data, "Type") || getVal(data, "type") || "Other",
+                "Date": normalizeDate(getVal(data, "Date") || getVal(data, "date")),
+                "Time": getVal(data, "Time") || getVal(data, "time") || "",
+                "Total Amount": (getVal(data, "Total Amount") || getVal(data, "total_fare") || "").toString(),
             };
 
-            if (getVal(data, 'meal_type')) dynamicFields["Meal Type"] = getVal(data, 'meal_type');
+            if (data.meal_type || data.Meal_Type) dynamicFields["Meal Type"] = data.meal_type || data.Meal_Type;
+
+            const normalized = normalizeExtractedCategoryType(dynamicFields["Category"], dynamicFields["Type"]);
+            dynamicFields["Category"] = normalized.category;
+            dynamicFields["Type"] = normalized.type;
 
             Object.entries(cleanDetails).forEach(([k, v]) => {
                 dynamicFields[formatKey(k)] = v;
             });
+
+            // Ensure specific fields for categories like Lodging are present even if in details
+            // Ensure specific fields for categories like Accommodation are present even if in details
+            if (dynamicFields["Category"] === "Accommodation") {
+                if (!dynamicFields["Check In Date"]) dynamicFields["Check In Date"] = normalizeDate(getVal(data.details || {}, "check_in_date"));
+                if (!dynamicFields["Check Out Date"]) dynamicFields["Check Out Date"] = normalizeDate(getVal(data.details || {}, "check_out_date"));
+
+                const numDays = daysBetween(dynamicFields["Check In Date"], dynamicFields["Check Out Date"]) || Number(dynamicFields["Total Days"]) || 1;
+                dynamicFields["Number of Days"] = numDays;
+
+                const totalAmt = parseFloat(dynamicFields["Total Amount"]) || 0;
+                if (!dynamicFields["Rent Per Day"] && totalAmt && numDays) {
+                    dynamicFields["Rent Per Day"] = (totalAmt / numDays).toFixed(2);
+                }
+
+                if (!dynamicFields["Description"]) {
+                    dynamicFields["Description"] = buildAccommodationDescription(dynamicFields);
+                }
+            }
+
+            if (dynamicFields["Category"] === "Travel" || dynamicFields["Category"] === "Local Travel") {
+                if (!dynamicFields["Description"]) {
+                    dynamicFields["Description"] = buildTravelDescription(dynamicFields);
+                }
+            }
+
+            if (dynamicFields["Category"] === "Food" || dynamicFields["Category"] === "Refreshment") {
+                if (!dynamicFields["Description"]) {
+                    dynamicFields["Description"] = buildFoodDescription(dynamicFields);
+                }
+            }
 
             Object.keys(dynamicFields).forEach(k => {
                 if (!dynamicFields[k] && dynamicFields[k] !== 0) delete dynamicFields[k];
@@ -927,16 +2375,25 @@ const AddExpenses = () => {
 
             const newResult = {
                 ...dynamicFields,
-                _gst: detailsSource?.gst || {},
+                _gst: data.details?.gst || {},
                 _rawText: data.raw_text || data.Raw_Text || [],
                 _allText: (data.raw_text || data.Raw_Text || []).join('\n')
             };
 
+            // Update current view data while sequential extraction advances
             setExtractedData(newResult);
+
+            // Always store in resultsQueue
+            setResultsQueue(prev => ({
+                ...prev,
+                [index]: newResult
+            }));
+
+            return newResult;
 
         } catch (err) {
             console.error("AI Extraction Error:", err);
-            setError("Python AI Service failed. Ensure the server is running on https://inventory.indianrailwayads.com/python/extract.");
+            setError(err.response?.data?.message || err.message || "AI Extraction failed. Ensure the server is running.");
         } finally {
             setLoading(false);
         }
@@ -1091,6 +2548,22 @@ const AddExpenses = () => {
             return;
         }
 
+        // Validate manual entry amounts: only digits and optional decimal, no special chars or minus
+        const amtRegex = /^\d+(?:\.\d+)?$/;
+        for (let i = 0; i < manualEntries.length; i++) {
+            const entry = manualEntries[i];
+            const data = entry?.data || {};
+            // find any key that looks like amount
+            const amountKey = Object.keys(data).find(k => /amount/i.test(k));
+            if (amountKey) {
+                const raw = (data[amountKey] ?? '').toString().trim();
+                if (!amtRegex.test(raw) || parseFloat(raw) <= 0) {
+                    setSnackbar({ open: true, message: `Manual entry #${i + 1}: Invalid value for ${amountKey}. Enter only positive numbers.`, severity: 'error' });
+                    return;
+                }
+            }
+        }
+
         syncCurrentToQueue();
         navigate('/review_expenses', {
             state: {
@@ -1099,9 +2572,11 @@ const AddExpenses = () => {
                 imageQueue,
                 advancePaid: parseFloat(advancePaid) || 0,
                 tripPurpose: tripPurpose.trim(),
-                cityLocation: cityLocation.trim(),
+                from: from.trim(),
+                to: to.trim(),
                 startDate: startDate.trim(),
-                endDate: endDate.trim()
+                endDate: endDate.trim(),
+                appendBatchId: location.state?.batchId || null   // ← add this
             }
         });
     };
@@ -1179,6 +2654,16 @@ const AddExpenses = () => {
                         {snackbar.message}
                     </Alert>
                 </Snackbar>
+                <Snackbar
+                    open={showFinalizeWarning}
+                    autoHideDuration={8000}
+                    onClose={() => setShowFinalizeWarning(false)}
+                    anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+                >
+                    <Alert onClose={() => setShowFinalizeWarning(false)} severity={'warning'} sx={{ width: '100%', borderRadius: '12px', fontWeight: 'bold', mt: 10 }}>
+                        AI may make mistakes when extracting bills — please cross-check the extracted data before finalizing.
+                    </Alert>
+                </Snackbar>
                 <div className={`grid ${isMobileOrTablet ? 'grid-cols-1 sm:grid-cols-2' : isLaptop ? 'grid-cols-3' : 'grid-cols-5'} gap-4`}>
                     {/* Purpose of Trip Header Input */}
                     <div>
@@ -1193,14 +2678,32 @@ const AddExpenses = () => {
                             />
                         </InputField>
                     </div>
-                    {/* City/Location Header Input */}
-                    <div>
-                        <InputField icon={FiType} label="City/Location" required>
+                    {/* From Header Input */}
+                    <div className="w-full">
+                        <InputField icon={FiType} label="From" required>
                             <input
                                 type="text"
                                 required
-                                value={cityLocation}
-                                onChange={(e) => setCityLocation(e.target.value)}
+                                value={from}
+                                onChange={(e) => {
+                                    setFrom(e.target.value);
+                                }}
+                                placeholder="e.g., Chennai"
+                                className={inputClass}
+                            />
+                        </InputField>
+                    </div>
+
+                    {/* To Header Input */}
+                    <div className="w-full">
+                        <InputField icon={FiType} label="To" required>
+                            <input
+                                type="text"
+                                required
+                                value={to}
+                                onChange={(e) => {
+                                    setTo(e.target.value);
+                                }}
                                 placeholder="e.g., Mumbai"
                                 className={inputClass}
                             />
@@ -1213,7 +2716,15 @@ const AddExpenses = () => {
                                 type="date"
                                 required
                                 value={startDate}
-                                onChange={(e) => setStartDate(e.target.value)}
+                                onChange={(e) => {
+                                    const newStart = e.target.value;
+                                    setStartDate(newStart);
+                                    if (!isEndAfterStart(newStart, endDate)) {
+                                        setDateRangeError("End Date must be greater than Start Date.");
+                                    } else {
+                                        setDateRangeError("");
+                                    }
+                                }}
                                 placeholder="e.g., 1000"
                                 className={inputClass}
                             />
@@ -1226,10 +2737,24 @@ const AddExpenses = () => {
                                 type="date"
                                 required
                                 value={endDate}
-                                onChange={(e) => setEndDate(e.target.value)}
+                                onChange={(e) => {
+                                    const newEnd = e.target.value;
+                                    setEndDate(newEnd);
+                                    if (!isEndAfterStart(startDate, newEnd)) {
+                                        setDateRangeError("End Date must be greater than Start Date.");
+                                    } else {
+                                        setDateRangeError("");
+                                    }
+                                }}
                                 placeholder="e.g., 1000"
                                 className={inputClass}
+
                             />
+                            {dateRangeError && (
+                                <p className="text-[11px] font-bold text-red-500 mt-1.5 ml-1 flex items-center gap-1">
+                                    <FiAlertCircle size={12} /> {dateRangeError}
+                                </p>
+                            )}
                         </InputField>
                     </div>
                     {/* Advance Paid Header Input */}
@@ -1247,19 +2772,138 @@ const AddExpenses = () => {
                     </div>
                 </div>
 
+                {scannerModalOpen && (
+                    <div className="fixed inset-0 z-[1000] flex items-end justify-center sm:items-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-300">
+                        <div className="w-full max-w-sm bg-white rounded-t-[32px] sm:rounded-[32px] shadow-2xl overflow-hidden animate-in slide-in-from-bottom-10 duration-500">
+                            <div className="p-6 pb-2 flex justify-between items-center bg-slate-50/50">
+                                <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest">Select Source</h3>
+                                <button onClick={() => setScannerModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full text-slate-400 transition-colors">
+                                    <FiX size={20} />
+                                </button>
+                            </div>
+                            <div className="p-6 space-y-3">
+                                <button
+                                    onClick={() => {
+                                        setScannerModalOpen(false);
+                                        startLiveScanner(); // Open the NEW custom live scanner
+                                    }}
+                                    className="w-full py-5 px-6 bg-[#0085db] text-white rounded-2xl font-black text-sm uppercase tracking-widest flex items-center justify-between group active:scale-[0.98] transition-all"
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
+                                            <FiPlus size={20} />
+                                        </div>
+                                        <span>Scan with Camera</span>
+                                    </div>
+                                    <FiChevronRight size={18} className="group-hover:translate-x-1 transition-transform" />
+                                </button>
+
+                                <button
+                                    onClick={() => {
+                                        setScannerModalOpen(false);
+                                        setIsCameraCapture(false);
+                                        if (addMoreRef.current && preview) {
+                                            addMoreRef.current.click();
+                                        } else if (fileInputRef.current) {
+                                            fileInputRef.current.click();
+                                        }
+                                    }}
+                                    className="w-full py-5 px-6 bg-white border-2 border-slate-100 text-slate-700 rounded-2xl font-black text-sm uppercase tracking-widest flex items-center justify-between group active:scale-[0.98] transition-all hover:bg-slate-50"
+                                >
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-10 h-10 bg-slate-100 rounded-xl flex items-center justify-center">
+                                            <FiUpload size={20} />
+                                        </div>
+                                        <span>Choose from Files</span>
+                                    </div>
+                                    <FiChevronRight size={18} className="group-hover:translate-x-1 transition-transform" />
+                                </button>
+                            </div>
+                            <div className="px-8 pb-8 text-center text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                                {cvLoaded ? "Auto-cropping Engine Ready" : "Loading Scanner Engine..."}
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {matchedTravelRequest && (
+                        <div className="bg-blue-50 border border-blue-100 rounded-3xl p-5 flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-4 duration-500">
+                            <div className="flex items-center gap-4">
+                                <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-[#0085db] shadow-inner">
+                                    <FiFileText size={24} />
+                                </div>
+                                <div>
+                                    <p className="text-[10px] font-black text-[#0085db] uppercase tracking-[0.2em] mb-0.5">Travel Request Match</p>
+                                    <h4 className="text-[13px] font-black text-slate-800 tracking-tight">{matchedTravelRequest.TRnumber}</h4>
+                                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                        {parseLineItems(matchedTravelRequest.lineItems).map((it, idx) => (
+                                            <div key={idx} className="flex flex-col bg-white/60 border border-blue-100 rounded-lg px-2 py-1">
+                                                <span className="text-[8px] font-black text-[#0085db] uppercase tracking-tighter leading-none">{it.category}</span>
+                                                <span className="text-[10px] font-black text-slate-700 leading-tight">₹{it.amount}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => handleImportTravel(matchedTravelRequest)}
+                                disabled={importedRequestIds.has(matchedTravelRequest.id || matchedTravelRequest.TRnumber)}
+                                className={`px-5 py-2.5 rounded-xl font-black uppercase tracking-widest text-[10px] transition-all shadow-md active:scale-95 ${importedRequestIds.has(matchedTravelRequest.id || matchedTravelRequest.TRnumber)
+                                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                                    : "bg-[#0085db] text-white hover:bg-blue-600"
+                                    }`}
+                            >
+                                {importedRequestIds.has(matchedTravelRequest.id || matchedTravelRequest.TRnumber) ? "Already Imported" : "Import Items"}
+                            </button>
+                        </div>
+                    )}
+
+                    {matchedAccomRequest && (
+                        <div className="bg-emerald-50 border border-emerald-100 rounded-3xl p-5 flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-4 duration-500">
+                            <div className="flex items-center gap-4">
+                                <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-[#10b981] shadow-inner">
+                                    <FiImage size={24} />
+                                </div>
+                                <div>
+                                    <p className="text-[10px] font-black text-[#10b981] uppercase tracking-[0.2em] mb-0.5">Accommodation Match</p>
+                                    <h4 className="text-[13px] font-black text-slate-800 tracking-tight">{matchedAccomRequest.requestCode}</h4>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => handleImportAccom(matchedAccomRequest)}
+                                disabled={importedRequestIds.has(matchedAccomRequest.id || matchedAccomRequest.requestCode)}
+                                className={`px-5 py-2.5 rounded-xl font-black uppercase tracking-widest text-[10px] transition-all shadow-md active:scale-95 ${importedRequestIds.has(matchedAccomRequest.id || matchedAccomRequest.requestCode)
+                                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                                    : "bg-[#10b981] text-white hover:bg-emerald-600"
+                                    }`}
+                            >
+                                {importedRequestIds.has(matchedAccomRequest.id || matchedAccomRequest.requestCode) ? "Already Imported" : "Import Items"}
+                            </button>
+                        </div>
+                    )}
+                </div>
 
                 {!showManualForm && (
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
                         {/* Left Side: Upload & OCR Control */}
                         <div className="xl:col-span-5 space-y-6">
                             {!preview ? (
+
                                 <div
                                     onDragOver={handleDragOver}
                                     onDrop={handleDrop}
-                                    onClick={() => fileInputRef.current.click()}
+                                    onClick={() => {
+                                        if (!validateHeader()) return;
+                                        if (isMobile) {
+                                            setScannerModalOpen(true);
+                                        } else {
+                                            fileInputRef.current.click();
+                                        }
+                                    }}
                                     className="border-4 border-dashed border-slate-300 rounded-[48px] p-12 flex flex-col items-center justify-center bg-white hover:bg-slate-50 transition-all cursor-pointer group min-h-[500px] shadow-[0_20px_50px_rgba(0,0,0,0.02)]"
                                 >
-                                    <input type="file" ref={fileInputRef} className="hidden" accept="image/*" multiple onChange={handleFileChange} />
+                                    <input type="file" ref={fileInputRef} className="hidden" accept="image/jpeg,image/png,application/pdf" multiple onChange={handleFileChange} />
                                     <div className="w-28 h-28 bg-slate-50 rounded-full flex items-center justify-center mb-8 group-hover:scale-110 transition-transform duration-500 ease-out shadow-inner">
                                         <FiUpload size={48} className="text-[#94A3B8] group-hover:text-[#0085db]" />
                                     </div>
@@ -1279,13 +2923,25 @@ const AddExpenses = () => {
                                                 type="file"
                                                 ref={addMoreRef}
                                                 className="hidden"
-                                                accept="image/*"
+                                                accept="image/jpeg,image/png,application/pdf"
                                                 multiple
                                                 onChange={(e) => handleAddMoreFiles(e.target.files)}
                                             />
                                             <button
-                                                onClick={() => addMoreRef.current.click()}
-                                                className="flex items-center gap-1.5 px-4 py-2 bg-orange-50 text-[#0085db] rounded-2xl font-bold text-xs uppercase tracking-wider hover:bg-orange-100 transition-all border border-orange-100"
+                                                onClick={() => {
+                                                    if (!validateHeader()) return;
+                                                    if (isMobile) {
+                                                        setScannerModalOpen(true);
+                                                        setIsCameraCapture(false);
+                                                    } else {
+                                                        addMoreRef.current.click();
+                                                    }
+                                                }}
+                                                disabled={loading}   // 👈 idha add pannunga
+                                                className={`flex items-center gap-1.5 px-4 py-2 rounded-2xl font-bold text-xs uppercase tracking-wider transition-all border ${loading
+                                                    ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                                    : 'bg-blue-50 text-[#0085db] hover:bg-blue-100 border-blue-100'
+                                                    }`}
                                                 title="Add more images to queue"
                                             >
                                                 <FiPlus size={15} /> Add
@@ -1309,11 +2965,18 @@ const AddExpenses = () => {
                                                     </button>
                                                 </div>
                                             )}
-                                            <button onClick={removeCurrentImage} className="p-3 hover:bg-red-50 text-[#94A3B8] hover:text-red-500 rounded-2xl transition-all" title="Remove this image"> <FiTrash2 size={22} /> </button>
+                                            <button onClick={removeCurrentImage} disabled={loading} className={`p-3 rounded-2xl transition-all ${loading ? 'opacity-30 cursor-not-allowed text-slate-300' : 'hover:bg-red-50 text-[#94A3B8] hover:text-red-500'}`} title="Remove this image"> <FiTrash2 size={22} /> </button>
                                         </div>
                                     </div>
                                     <div className="flex-1 bg-[#0F172A] flex items-center justify-center p-8 relative">
-                                        <img src={preview} alt="Bill Preview" className="max-w-full max-h-[450px] object-contain rounded-2xl shadow-2xl transition-all" />
+                                        {imageQueue[currentIndex]?.type?.includes('pdf') ? (
+                                            <div className="w-full h-full min-h-[450px] bg-slate-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col items-center justify-center relative">
+                                                <iframe src={preview} className="w-full h-full border-none rounded-2xl" title="PDF Preview" />
+                                                <div className="absolute top-4 left-4 bg-red-500 text-white px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest shadow-lg">PDF Document</div>
+                                            </div>
+                                        ) : (
+                                            <img src={preview} alt="Bill Preview" className="max-w-full max-h-[450px] object-contain rounded-2xl shadow-2xl transition-all" />
+                                        )}
                                         {loading && (
                                             <div className="absolute inset-0 bg-[#0F172A]/70 backdrop-blur-[2px] rounded-2xl overflow-hidden flex flex-col items-center justify-center pointer-events-none z-10 transition-all">
                                                 {/* Scanning Laser Line */}
@@ -1324,14 +2987,25 @@ const AddExpenses = () => {
                                                 {/* Center HUD Element */}
                                                 <div className="relative z-20 flex flex-col items-center p-8 rounded-[32px] border border-[#0085db]/40 backdrop-blur-md shadow-[0_10px_40px_rgba(0,0,0,0.5)]">
                                                     <FiSearch size={36} className="text-[#0085db] animate-pulse" />
-
+                                                    <p className="mt-3 text-[#7DD3FC] text-[11px] font-black uppercase tracking-[0.18em]">
+                                                        Extracting {extractionPercent}%
+                                                    </p>
+                                                    <p className="mt-1 text-[#BAE6FD] text-[10px] font-bold uppercase tracking-[0.14em]">
+                                                        Image {Math.min(currentIndex + 1, Math.max(imageQueue.length, 1))} / {Math.max(imageQueue.length, 1)}
+                                                    </p>
+                                                    <div className="mt-3 w-40 h-1.5 bg-[#1E293B] rounded-full overflow-hidden border border-[#0284C7]/40">
+                                                        <div
+                                                            className="h-full bg-[#0EA5E9] transition-all duration-300"
+                                                            style={{ width: `${extractionPercent}%` }}
+                                                        />
+                                                    </div>
                                                 </div>
                                             </div>
                                         )}
                                     </div>
                                     {!loading && !extractedData._rawText?.length && (
                                         <div className="p-10 bg-white">
-                                            <button onClick={extractData} className="w-full h-18 py-4 bg-[#0085db] hover:bg-[#FF9F80] text-white rounded-[24px] font-black text-xl uppercase tracking-widest flex items-center justify-center gap-5 shadow-xl active:scale-[0.97] group">
+                                            <button onClick={extractData} className="w-full h-18 py-4 bg-[#0085db] hover:bg-[#0070c0] text-white rounded-[24px] font-black text-xl uppercase tracking-widest flex items-center justify-center gap-5 shadow-xl active:scale-[0.97] group">
                                                 <FiSearch size={24} className="group-hover:rotate-12 transition-transform" />
                                                 Start Extracting
                                             </button>
@@ -1349,7 +3023,7 @@ const AddExpenses = () => {
                                     {extractedData._rawText?.length > 0 && (
                                         <button
                                             onClick={addCustomColumn}
-                                            className="h-12 px-6 rounded-full border-2 border-dashed border-[#0085db] text-[#0085db] font-bold text-sm uppercase tracking-wider flex items-center gap-2 hover:bg-orange-50 transition-all"
+                                            className="h-12 px-6 rounded-full border-2 border-dashed border-[#0085db] text-[#0085db] font-bold text-sm uppercase tracking-wider flex items-center gap-2 hover:bg-blue-50 transition-all"
                                         >
                                             <FiPlus size={18} /> New Column
                                         </button>
@@ -1367,12 +3041,15 @@ const AddExpenses = () => {
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">
                                             {(() => {
                                                 const cat = (extractedData.Category || extractedData.category || "").toLowerCase();
+                                                const type = (extractedData.Type || extractedData.type || "").toLowerCase();
                                                 let defaultFields = ['Date', 'Description', 'Category', 'Type', 'Total Amount', 'From', 'To'];
 
-                                                if (cat === 'lodging') {
-                                                    defaultFields = ['Description', 'Total Fare', 'Location'];
-                                                } else if (cat === 'food' || cat === 'meals') {
+                                                if (cat === 'accommodation') {
+                                                    defaultFields = ['Check In Date', 'Check Out Date', 'Number of Days', 'Rent Per Day', 'Description', 'Total Amount', 'Location'];
+                                                } else if (cat === 'food' || cat === 'refreshment') {
                                                     defaultFields = ['Date', 'Time', 'Description', 'Type', 'Total Amount'];
+                                                } else if (cat === 'others' && type === 'petrol') {
+                                                    defaultFields = ['Date', 'Time', 'Description', 'Category', 'Type', 'Total Amount', 'Location'];
                                                 }
 
                                                 // Combine extracted data with default fields
@@ -1383,12 +3060,25 @@ const AddExpenses = () => {
                                                     }
                                                 });
 
+                                                // If formatted date fields exist, hide duplicate raw keys
+                                                if (fieldsToShow['Check In Date']) {
+                                                    if (fieldsToShow.hasOwnProperty('Check In')) delete fieldsToShow['Check In'];
+                                                    if (fieldsToShow.hasOwnProperty('Check-in')) delete fieldsToShow['Check-in'];
+                                                }
+                                                if (fieldsToShow['Check Out Date']) {
+                                                    if (fieldsToShow.hasOwnProperty('Check Out')) delete fieldsToShow['Check Out'];
+                                                    if (fieldsToShow.hasOwnProperty('Check-out')) delete fieldsToShow['Check-out'];
+                                                }
+
                                                 return Object.entries(fieldsToShow).map(([key, value]) => {
                                                     if (key.startsWith('_')) return null;
 
                                                     // Special handling for From/To visibility in Lodging/Food
-                                                    if ((cat === 'lodging' || cat === 'food' || cat === 'meals') && (key === 'From' || key === 'To')) {
+                                                    if ((cat === 'accommodation' || cat === 'food' || cat === 'refreshment') && (key === 'From' || key === 'To')) {
                                                         if (!value) return null;
+                                                    }
+                                                    if (cat === 'others' && type === 'petrol' && (key === 'From' || key === 'To')) {
+                                                        return null;
                                                     }
 
                                                     return (
@@ -1429,20 +3119,20 @@ const AddExpenses = () => {
                                                                             <option key={t} value={t}>{t}</option>
                                                                         ))}
                                                                     </select>
-                                                                ) : ['date', 'check in', 'check out'].includes(key.toLowerCase()) ? (
+                                                                ) : ['date', 'check in date', 'check out date'].includes(key.toLowerCase()) ? (
                                                                     <input
                                                                         type="date"
                                                                         value={value || ""}
                                                                         onChange={(e) => setExtractedData({ ...extractedData, [key]: e.target.value })}
                                                                         className="w-full h-16 px-6 bg-slate-50 border border-slate-100 rounded-[24px] text-lg font-bold text-[#1E293B] focus:bg-white focus:border-[#0085db] focus:shadow-[0_0_0_5px_rgba\(0,133,219,0.05\)] transition-all outline-none"
                                                                     />
-                                                                ) : key.toLowerCase() === 'description' ? (
+                                                                ) : ['description', 'items', 'passengers'].includes(key.toLowerCase()) ? (
                                                                     <textarea
                                                                         value={value || ""}
                                                                         onChange={(e) => setExtractedData({ ...extractedData, [key]: e.target.value })}
-                                                                        className="w-full h-24 px-6 py-4 bg-slate-50 border border-slate-100 rounded-[24px] text-lg font-bold text-[#1E293B] focus:bg-white focus:border-[#0085db] focus:shadow-[0_0_0_5px_rgba\(0,133,219,0.05\)] transition-all outline-none resize-none"
-                                                                        placeholder="Enter expense description..."
-                                                                        required
+                                                                        className="w-full h-32 px-6 py-4 bg-slate-50 border border-slate-100 rounded-[24px] text-lg font-bold text-[#1E293B] focus:bg-white focus:border-[#0085db] focus:shadow-[0_0_0_5px_rgba\(0,133,219,0.05\)] transition-all outline-none resize-none"
+                                                                        placeholder={`Enter ${key.toLowerCase()}...`}
+                                                                        required={key.toLowerCase() === 'description'}
                                                                     />
                                                                 ) : (
                                                                     <input
@@ -1469,7 +3159,7 @@ const AddExpenses = () => {
                                                 <button
                                                     onClick={nextImage}
                                                     disabled={loading || !extractedData._rawText?.length}
-                                                    className="flex-[2] h-16 bg-[#0085db] text-white font-black uppercase tracking-[0.2em] text-xs rounded-[24px] hover:bg-[#FF9F80] transition-all flex items-center justify-center gap-3 active:scale-95 shadow-xl disabled:opacity-50 disabled:grayscale-[0.5]"
+                                                    className="flex-[2] h-16 bg-[#0085db] text-white font-black uppercase tracking-[0.2em] text-xs rounded-[24px] hover:bg-[#0070c0] transition-all flex items-center justify-center gap-3 active:scale-95 shadow-xl disabled:opacity-50 disabled:grayscale-[0.5]"
                                                 >
                                                     Next Queue Item <FiChevronRight size={20} />
                                                 </button>
@@ -1478,7 +3168,7 @@ const AddExpenses = () => {
                                                     <div className="flex-1 flex flex-col gap-3">
                                                         <button
                                                             onClick={() => setShowManualForm(!showManualForm)}
-                                                            className={`w-full h-16 border-2 border-slate-200 text-xs font-bold uppercase tracking-wider rounded-[20px] transition-all flex items-center justify-center gap-2 ${showManualForm ? 'bg-red-50 border-red-200 text-red-500 hover:bg-red-100' : 'bg-white border-dotted border-[#0085db] text-[#0085db] hover:bg-orange-50'}`}
+                                                            className={`w-full h-16 border-2 border-slate-200 text-xs font-bold uppercase tracking-wider rounded-[20px] transition-all flex items-center justify-center gap-2 ${showManualForm ? 'bg-red-50 border-red-200 text-red-500 hover:bg-red-100' : 'bg-white border-dotted border-[#0085db] text-[#0085db] hover:bg-blue-50'}`}
                                                         >
                                                             {showManualForm ? <><FiX size={16} /> Cancel Manual Entry</> : <><FiPlus size={16} /> Add Expense Manually</>}
                                                             {manualEntries.length > 0 && !showManualForm && <span className="ml-1 bg-[#0085db] text-white text-[10px] font-black rounded-full w-5 h-5 flex items-center justify-center">{manualEntries.length}</span>}
@@ -1704,7 +3394,183 @@ const AddExpenses = () => {
 
                 )}
 
+                {showLiveScanner && (
+                    <div className="fixed inset-0 z-[2000] bg-black flex flex-col items-center justify-center overflow-hidden">
+                        <video ref={videoRef} className="absolute inset-0 w-full h-full object-cover" playsInline />
+                        <canvas ref={overlayCanvasRef} className="absolute inset-0 w-full h-full z-10 pointer-events-none" />
 
+                        {/* Static alignment guide frame (Crop Lines Guide) */}
+                        <div className="absolute inset-0 z-[15] pointer-events-none flex items-center justify-center p-6">
+                            <div className="w-[85%] max-w-[400px] aspect-[3/4] border border-dashed border-white/25 rounded-3xl relative flex items-center justify-center">
+                                <div className="absolute top-0 left-0 w-8 h-8 border-t-4 border-l-4 border-[#00ea87] rounded-tl-xl -mt-[2px] -ml-[2px]" />
+                                <div className="absolute top-0 right-0 w-8 h-8 border-t-4 border-r-4 border-[#00ea87] rounded-tr-xl -mt-[2px] -mr-[2px]" />
+                                <div className="absolute bottom-0 left-0 w-8 h-8 border-b-4 border-l-4 border-[#00ea87] rounded-bl-xl -mb-[2px] -ml-[2px]" />
+                                <div className="absolute bottom-0 right-0 w-8 h-8 border-b-4 border-r-4 border-[#00ea87] rounded-br-xl -mb-[2px] -mr-[2px]" />
+                                <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/70 bg-[#1e293b]/95 border border-white/10 px-4 py-2.5 rounded-full backdrop-blur-md shadow-2xl">Align Receipt Here</span>
+                            </div>
+                        </div>
+
+                        {/* Top Bar */}
+                        <div className="absolute top-8 left-0 right-0 z-20 px-6 flex justify-between items-center bg-black/40 backdrop-blur-md py-4">
+                            <button onClick={() => { setIsScanning(false); videoRef.current?.srcObject?.getTracks().forEach(t => t.stop()); setShowLiveScanner(false); }} className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-white"><FiX size={20} /></button>
+                            <div className="flex flex-col items-center">
+                                <h3 className="text-white font-black uppercase text-[10px] tracking-widest leading-none">Document Scanner</h3>
+                                <span className="text-emerald-400 font-bold text-[9px] mt-1 uppercase">{pendingScans.length} Images Captured</span>
+                            </div>
+                            {pendingScans.length > 0 ? (
+                                <button onClick={stopScannerAndShowReview} className="bg-emerald-500 text-white px-4 py-2 rounded-full font-black text-[10px] uppercase tracking-widest shadow-lg shadow-emerald-500/20 active:scale-95 transition-all">Review ({pendingScans.length})</button>
+                            ) : <div className="w-10" />}
+                        </div>
+
+                        {/* Camera Controls */}
+                        <div className="absolute bottom-12 z-20 flex flex-col items-center gap-8">
+                            <p className="text-white/60 text-[9px] font-black uppercase tracking-[0.2em] bg-black/20 px-4 py-2 rounded-full backdrop-blur-sm">Point at receipt to auto-detect</p>
+                            <button onClick={captureScannedImage} className="w-20 h-20 rounded-full bg-white border-8 border-white/20 flex items-center justify-center shadow-2xl active:scale-90 transition-transform">
+                                <div className="w-14 h-14 rounded-full border-4 border-slate-900 bg-white" />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {pendingScans.length > 0 && !showLiveScanner && (
+                    <div className="fixed inset-0 z-[1500] bg-slate-50 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-500 pb-10">
+                        <div className="pt-10 pb-6 bg-white border-b flex justify-between items-center bg-white/80 backdrop-blur-xl px-6">
+                            <div className="mt-4">
+                                <h2 className="text-sm font-black text-slate-800 uppercase tracking-widest leading-none">Review Scans</h2>
+                                <p className="text-[10px] text-slate-400 font-bold mt-2 tracking-tight">{pendingScans.length} receipts ready</p>
+                            </div>
+                            <div className="flex gap-2 mt-4">
+                                <button onClick={() => startLiveScanner()} className="p-3 bg-slate-100 text-slate-600 rounded-2xl hover:bg-slate-200 transition-colors"><FiPlus size={20} title="Capture More" /></button>
+                                <button onClick={startBatchExtraction} className="px-6 py-3 bg-[#0085db] text-white rounded-2xl font-black text-[10px] uppercase tracking-widest hover:shadow-xl hover:shadow-blue-500/20 transition-all">Extract Data</button>
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                                {pendingScans.map((scan, idx) => (
+                                    <div key={scan.id} className="group relative bg-white rounded-3xl p-3 shadow-sm border border-slate-100 hover:shadow-md transition-shadow">
+                                        <div className="aspect-[3/4] rounded-2xl overflow-hidden bg-slate-50 border border-slate-50 relative">
+                                            <img src={scan.preview} className="w-full h-full object-cover" />
+                                            {/* Action overlay: always visible on mobile, hover-triggered on desktop */}
+                                            <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex gap-1.5 justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity duration-300">
+                                                <button onClick={() => startManualCrop(idx)} className="flex-grow py-2 bg-[#0085db] text-white rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-[#0070c0] transition-colors flex items-center justify-center gap-1 border border-blue-400/20">
+                                                    <FiEdit size={11} /> Crop
+                                                </button>
+                                                <button onClick={() => setPendingScans(prev => prev.filter((_, i) => i !== idx))} className="w-8 h-8 bg-red-600 hover:bg-red-700 text-white rounded-xl flex items-center justify-center transition-colors shrink-0 border border-red-500/20">
+                                                    <FiTrash2 size={12} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <p className="text-[9px] font-black text-slate-400 uppercase tracking-tighter mt-3 text-center">Receipt #{idx + 1}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* MANUAL CROP MODAL */}
+                        {reviewingIndex !== -1 && (
+                            <div className="fixed inset-0 z-[3000] bg-slate-900" style={{ overflow: 'hidden' }}>
+                                {/* Header - fixed height, absolute positioned */}
+                                <div
+                                    className="absolute top-0 left-0 right-0 px-6 flex justify-between items-center border-b border-white/5"
+                                    style={{ height: '110px', paddingTop: '56px', paddingBottom: '24px' }}
+                                >
+                                    <span className="text-emerald-400 text-[10px] font-black uppercase tracking-[0.2em]">Manual Crop Mode</span>
+                                    <div className="w-10" />
+                                </div>
+
+                                {/* Middle - absolutely positioned between header and footer, NO flexbox */}
+                                <div
+                                    className="absolute left-0 right-0 flex items-center justify-center p-6 bg-black"
+                                    style={{ top: '110px', bottom: '260px', overflow: 'hidden' }}
+                                >
+                                    <div
+                                        className="relative border border-white/10 shadow-2xl overflow-hidden bg-[#111]"
+                                        style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                                    >
+                                        {cropImageBase64 ? (
+                                            <img
+                                                key={`img-${reviewingIndex}`}
+                                                src={cropImageBase64}
+                                                onLoad={(e) => setCropImgNatural({ w: e.target.naturalWidth, h: e.target.naturalHeight })}
+                                                onError={(e) => {
+                                                    console.error("Crop image failed to load:", cropImageBase64?.substring(0, 100));
+                                                    const scan = pendingScans[reviewingIndex];
+                                                    if (scan && cropImageBase64 === scan.previewBlobUrl && scan.previewDataUrl) {
+                                                        setCropImageBase64(scan.previewDataUrl);
+                                                    }
+                                                }}
+                                                className="w-full h-full object-contain block select-none pointer-events-none"
+                                                alt="To Crop"
+                                            />
+                                        ) : (
+                                            <div className="flex flex-col items-center gap-3">
+                                                <div className="w-10 h-10 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin" />
+                                                <p className="text-white/50 text-[10px] font-bold uppercase tracking-widest">Loading image...</p>
+                                            </div>
+                                        )}
+                                        <div className="absolute inset-0 z-20 pointer-events-auto">
+                                            <svg viewBox="0 0 100 100" className="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="none">
+                                                <polygon
+                                                    points={manualPoints.map(p => `${p.x * 100},${p.y * 100}`).join(' ')}
+                                                    className="fill-emerald-400/10 stroke-emerald-400 stroke-[0.5]"
+                                                />
+                                            </svg>
+                                            {manualPoints.map((p, i) => (
+                                                <div
+                                                    key={i}
+                                                    draggable={false}
+                                                    onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); }}
+                                                    onPointerMove={(e) => {
+                                                        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                                                        const rect = e.currentTarget.parentElement.getBoundingClientRect();
+                                                        const { w: natW, h: natH } = cropImgNatural;
+                                                        if (!natW || !natH) return;
+                                                        const containerRatio = rect.width / rect.height;
+                                                        const imgRatio = natW / natH;
+                                                        let dispW, dispH, offX, offY;
+                                                        if (imgRatio > containerRatio) {
+                                                            dispW = rect.width; dispH = rect.width / imgRatio;
+                                                            offX = 0; offY = (rect.height - dispH) / 2;
+                                                        } else {
+                                                            dispH = rect.height; dispW = rect.height * imgRatio;
+                                                            offY = 0; offX = (rect.width - dispW) / 2;
+                                                        }
+                                                        const localX = e.clientX - rect.left - offX;
+                                                        const localY = e.clientY - rect.top - offY;
+                                                        const x = Math.max(0, Math.min(1, localX / dispW));
+                                                        const y = Math.max(0, Math.min(1, localY / dispH));
+                                                        const newPts = [...manualPoints];
+                                                        newPts[i] = { x, y };
+                                                        setManualPoints(newPts);
+                                                    }}
+                                                    onPointerUp={(e) => { e.currentTarget.releasePointerCapture(e.pointerId); }}
+                                                    style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
+                                                    className="absolute w-12 h-12 -ml-6 -mt-6 rounded-full border-2 border-white bg-emerald-500 shadow-2xl z-40 flex items-center justify-center cursor-move touch-none"
+                                                >
+                                                    <div className="w-2.5 h-2.5 bg-white rounded-full shadow-inner" />
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Footer - fixed height, absolute positioned at bottom */}
+                                <div
+                                    className="absolute bottom-0 left-0 right-0 px-8 bg-slate-900 border-t border-white/5 flex flex-col gap-4"
+                                    style={{ height: '260px', paddingTop: '32px', paddingBottom: '48px' }}
+                                >
+                                    <div className="flex flex-col gap-1 items-center mb-3">
+                                        <p className="text-white font-bold text-[11px] uppercase tracking-widest leading-none">Perfect Alignment</p>
+                                        <p className="text-slate-500 text-[9px] font-medium text-center mt-1">Move the green circles to the paper corners</p>
+                                    </div>
+                                    <button onClick={applyManualCrop} className="w-full py-5 bg-emerald-500 text-white rounded-2xl font-black text-xs uppercase tracking-[0.1em] shadow-xl shadow-emerald-900/40 active:scale-95 transition-all">Apply Perfect Crop</button>
+                                    <button onClick={() => { setReviewingIndex(-1); setCropImageBase64(null); }} className="w-full py-4 bg-slate-800 text-slate-300 rounded-2xl font-black text-xs uppercase tracking-[0.1em] active:scale-95 transition-all">Discard Adjustment</button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
 
             </div>
         </div>

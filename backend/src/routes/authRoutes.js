@@ -7,8 +7,12 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { userValidations, checkValidationResult } = require('../middleware/validation');
 const { auth } = require('../middleware/auth');
 const { notifySuperAdmins, NotificationTypes, resolveActorLabel } = require('../services/notificationService');
+const { sendPushNotification } = require('../services/fcmService');
+const profileUpload = require('../utils/profileUploads');
 const NewUser = require('../models/NewUser');
 const Department = require('../models/Department');
+const profileUploads = require('../utils/profileUploads');
+const { normalizeModulePermission } = require('../utils/modulePermission');
 
 const router = express.Router();
 
@@ -44,7 +48,8 @@ router.post(
       phone,
       role,
       managerType,
-      managerId
+      managerId,
+      modulePermission
     } = req.body;
 
     // 1️⃣ Check existing user
@@ -103,7 +108,7 @@ router.post(
     let approvedAt = null;
 
     if (role === 'CEO') {
-      isApproved = true;
+      isApproved = false;
       isActive = true;
     }
 
@@ -118,6 +123,7 @@ router.post(
       location,
       phone,
       role,
+      modulePermission: normalizeModulePermission(modulePermission, role),
       managerType: role === 'MANAGER' || role === 'STAFF' ? managerType : null,
       managerId: role === 'STAFF' ? managerId : null,
       isActive,
@@ -127,6 +133,20 @@ router.post(
     });
 
     const safeUser = user.toJSON();
+
+    // Notify all CEO users about the new registration awaiting approval
+    try {
+      const ceos = await NewUser.findAll({ where: { role: 'CEO', isActive: true } });
+      const ceoIds = ceos.map(c => c.id).filter(Boolean);
+      const notifTitle = '👤 New User Registration - Awaiting Approval';
+      const notifBody = `${firstName} ${lastName} (${role}) just registered and is awaiting your approval to login.`;
+      if (ceoIds.length > 0) {
+        sendPushNotification({ userIds: ceoIds, title: notifTitle, body: notifBody, data: { type: 'USER_REGISTRATION', userId: String(user.id) } })
+          .catch(err => console.error('[FCM] CEO registration notification failed:', err.message));
+      }
+    } catch (notifErr) {
+      console.error('[Notification] Failed to notify CEO of self-registration:', notifErr.message);
+    }
 
     res.status(201).json({
       success: true,
@@ -204,7 +224,8 @@ router.post(
         id: user.id,
         username: user.username,
         email: user.email,
-        role: user.role
+        role: user.role,
+        tokenType: 'user'
       },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
@@ -228,6 +249,7 @@ router.post(
           location: safeUser.location,
           managerType: safeUser.managerType,
           managerId: safeUser.managerId,
+          modulePermission: normalizeModulePermission(safeUser.modulePermission, safeUser.role),
           phone: safeUser.phone,
           lastLogin: safeUser.lastLogin,
           profileImage: safeUser.profileImage || null
@@ -406,10 +428,11 @@ router.get(
 router.put(
   '/update-profile',
   auth,
+  profileUploads.single('profileImage'),
   userValidations.updateProfile,
   checkValidationResult,
   asyncHandler(async (req, res) => {
-    const { firstName, lastName, department, phone, profileImage } = req.body;
+    const { firstName, lastName, department, phone, removeProfileImage } = req.body;
 
     const updates = {};
 
@@ -429,13 +452,16 @@ router.put(
       updates.phone = phone === null ? null : phone.trim();
     }
 
-    if (profileImage !== undefined) {
-      if (profileImage === null) {
-        updates.profileImage = null;
-      } else if (typeof profileImage === 'string') {
-        const trimmedImage = profileImage.trim();
-        updates.profileImage = trimmedImage.length === 0 ? null : trimmedImage;
+    if (req.file) {
+      if (req.user.profileImage) {
+        fs.unlink(path.join(__dirname, '../../', req.user.profileImage), () => { });
       }
+      updates.profileImage = `uploads/profileImage/${req.file.filename}`;
+    } else if (removeProfileImage === 'true') {
+      if (req.user.profileImage) {
+        fs.unlink(path.join(__dirname, '../../', req.user.profileImage), () => { });
+      }
+      updates.profileImage = null;
     }
 
     if (Object.keys(updates).length > 0) {

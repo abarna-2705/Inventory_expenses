@@ -7,7 +7,7 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { supplierAuthValidations, checkValidationResult } = require('../middleware/validation');
 const { supplierAuth } = require('../middleware/auth');
 const { notifySuperAdmins, NotificationTypes, resolveActorLabel } = require('../services/notificationService');
-// const NewUser = require('../models/NewUser');
+const { sendPushNotification } = require('../services/fcmService');
 const Department = require('../models/Department');
 const upload = require('../utils/supplierProfileUpload');
 const NewUser = require('../models/NewUser');
@@ -188,6 +188,20 @@ router.post(
 
         const safeSupplier = supplier.toJSON();
 
+        // Notify all CEO users about the new supplier registration
+        try {
+            const ceos = await NewUser.findAll({ where: { role: 'CEO', isActive: true } });
+            const ceoIds = ceos.map(c => c.id).filter(Boolean);
+            const notifTitle = '🏪 New Supplier Registered - Awaiting Review';
+            const notifBody = `${name} (${category || 'Supplier'}) has just registered on the supplier portal and is awaiting your review.`;
+            if (ceoIds.length > 0) {
+                sendPushNotification({ userIds: ceoIds, title: notifTitle, body: notifBody, data: { type: 'SUPPLIER_REGISTERED', supplierId: String(supplier.id) } })
+                    .catch(err => console.error('[FCM] CEO supplier notification failed:', err.message));
+            }
+        } catch (notifErr) {
+            console.error('[Notification] Failed to notify CEO of supplier registration:', notifErr.message);
+        }
+
         res.status(201).json({
             success: true,
             message: 'Registration successful.',
@@ -205,7 +219,7 @@ router.post(
     checkValidationResult,
     asyncHandler(async (req, res) => {
 
-        const { email, password } = req.body;
+        const { email, password, rememberMe } = req.body;
 
         // Detect if username is email
         const isEmail = email.includes('@');
@@ -257,16 +271,21 @@ router.post(
         }
 
         // Generate token
+        const expiry = rememberMe
+          ? process.env.JWT_SUPPLIER_EXPIRES_IN || '30d'
+          : process.env.JWT_EXPIRES_IN || '24h';
+
         const token = jwt.sign(
             {
                 id: supplier.id,
                 name: supplier.name,
                 email: supplier.email,
-                role: supplier.role
+                role: supplier.role,
+                tokenType: 'supplier'
             },
             process.env.JWT_SECRET,
             {
-                expiresIn: process.env.JWT_EXPIRES_IN || '24h'
+                expiresIn: expiry
             }
         );
 
@@ -482,6 +501,7 @@ router.put(
                 "category",
                 "department",
                 "contactPerson",
+                "temporaryPhone",
                 "phone",
                 "email",
                 "location",
@@ -1648,7 +1668,7 @@ router.put(
             if (invoice.filePath) {
                 try {
                     const oldFilePath = path.join(__dirname, '../../', invoice.filePath);
-                    await fs.unlink(oldFilePath).catch(() => {});
+                    await fs.unlink(oldFilePath).catch(() => { });
                 } catch (e) { /* ignore */ }
             }
             const fileExt = path.extname(req.file.originalname).substring(1);
@@ -1696,6 +1716,51 @@ const catalogUpload = multer({
     limits: { fileSize: 5 * 1024 * 1024 } // 5 MB per image
 });
 
+async function generateSKU(supplierId) {
+    const { Supplier, SupplierCatalog } = require('../models');
+
+    const supplier = await Supplier.findByPk(supplierId);
+    const rawName = (
+        supplier?.name ||
+        supplier?.businessName ||
+        supplier?.companyName ||
+        supplier?.shopName ||
+        'SUP'
+    ).toString().trim();
+
+    // Take first 3 alphabetic characters, uppercase, pad if the name is short
+    const letters = rawName.replace(/[^a-zA-Z]/g, '').toUpperCase();
+    const prefix = (letters.substring(0, 3) || 'SUP').padEnd(3, 'X');
+
+    // Find the highest existing sequence number for this supplier + prefix
+    const existing = await SupplierCatalog.findAll({
+        where: { supplierId },
+        attributes: ['sku'],
+    });
+
+    let maxNum = 0;
+    existing.forEach((p) => {
+        if (p.sku && p.sku.startsWith(`${prefix}-`)) {
+            const num = parseInt(p.sku.split('-')[1], 10);
+            if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+    });
+
+    const nextNum = String(maxNum + 1).padStart(3, '0');
+    return `${prefix}-${nextNum}`;
+}
+
+// Safely parse a JSON array sent as a string field in FormData
+function parseJsonArray(raw) {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string' && s.trim()) : [];
+    } catch {
+        return [];
+    }
+}
+
 // GET /supplierAuth/catalog  — list own products
 router.get(
     '/catalog',
@@ -1717,11 +1782,23 @@ router.post(
     catalogUpload.array('images', 4),
     asyncHandler(async (req, res) => {
         const { SupplierCatalog } = require('../models');
-        const { productName, description, sku, mrpPrice, offerPrice, offerType, totalPrice, category, unit, minOrderQty } = req.body;
+        const { productName, description, mrpPrice, offerPrice, offerType, totalPrice, category, unit, minOrderQty,
+            returnPolicy, returnPolicyDays, expectedDeliveryDays, cashOnDelivery,
+            warranty, warrantyValue, warrantyUnit,
+            termsAndConditions, paymentTerms,
+        } = req.body;
         if (!productName) {
             return res.status(400).json({ success: false, message: 'Product name is required' });
         }
+
+        const sku = await generateSKU(req.supplier.id);
+
         const imagePaths = (req.files || []).map(f => `/uploads/supplier-catalog/${f.filename}`);
+
+        const isReturnPolicy = returnPolicy === 'true' || returnPolicy === true;
+        const isCOD = cashOnDelivery === 'true' || cashOnDelivery === true;
+        const isWarranty = warranty === 'true' || warranty === true;
+
         const product = await SupplierCatalog.create({
             supplierId: req.supplier.id,
             productName: productName.trim(),
@@ -1736,7 +1813,16 @@ router.post(
             unit: unit || null,
             minOrderQty: parseInt(minOrderQty) || 1,
             images: imagePaths,
-            isAvailable: true
+            isAvailable: true,
+            returnPolicy: isReturnPolicy,
+            returnPolicyDays: isReturnPolicy && returnPolicyDays ? parseInt(returnPolicyDays) : null,
+            expectedDeliveryDays: expectedDeliveryDays ? parseInt(expectedDeliveryDays) : null,
+            cashOnDelivery: isCOD,
+            warranty: isWarranty,
+            warrantyValue: isWarranty && warrantyValue ? parseInt(warrantyValue) : null,
+            warrantyUnit: isWarranty && warrantyUnit ? warrantyUnit : null,
+            termsAndConditions: parseJsonArray(termsAndConditions),
+            paymentTerms: parseJsonArray(paymentTerms)
         });
         res.status(201).json({ success: true, message: 'Product added to catalog', data: { product } });
     })
@@ -1752,20 +1838,30 @@ router.put(
         const product = await SupplierCatalog.findOne({ where: { id: req.params.id, supplierId: req.supplier.id } });
         if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
 
-        const { productName, description, sku, mrpPrice, offerPrice, offerType, totalPrice, category, unit, minOrderQty, isAvailable, existingImages } = req.body;
+        const {
+            productName, description, mrpPrice, offerPrice, offerType, totalPrice,
+            category, unit, minOrderQty, isAvailable, existingImages,
+            returnPolicy, returnPolicyDays, expectedDeliveryDays, cashOnDelivery,
+            warranty, warrantyValue, warrantyUnit,
+            termsAndConditions, paymentTerms,
+        } = req.body;
+
+        // SKU is never edited by the client — keep the originally generated one
         const newImagePaths = (req.files || []).map(f => `/uploads/supplier-catalog/${f.filename}`);
-        // Merge kept existing images with new uploads
         let keptImages = [];
         if (existingImages) {
             try { keptImages = JSON.parse(existingImages); } catch { keptImages = []; }
         }
         const allImages = [...keptImages, ...newImagePaths];
 
+        const isReturnPolicy = returnPolicy !== undefined ? (returnPolicy === 'true' || returnPolicy === true) : product.returnPolicy;
+        const isCOD = cashOnDelivery !== undefined ? (cashOnDelivery === 'true' || cashOnDelivery === true) : product.cashOnDelivery;
+        const isWarranty = warranty !== undefined ? (warranty === 'true' || warranty === true) : product.warranty;
+
         await product.update({
             productName: productName ? productName.trim() : product.productName,
             category: category !== undefined ? (category || null) : product.category,
             description: description !== undefined ? description : product.description,
-            sku: sku !== undefined ? sku : product.sku,
             price: totalPrice ? parseFloat(totalPrice) : (offerPrice ? parseFloat(offerPrice) : (mrpPrice ? parseFloat(mrpPrice) : product.price || 0)),
             mrpPrice: mrpPrice !== undefined ? (mrpPrice ? parseFloat(mrpPrice) : null) : product.mrpPrice,
             offerPrice: offerPrice !== undefined ? (offerPrice ? parseFloat(offerPrice) : null) : product.offerPrice,
@@ -1774,11 +1870,29 @@ router.put(
             unit: unit !== undefined ? unit : product.unit,
             minOrderQty: minOrderQty ? parseInt(minOrderQty) : product.minOrderQty,
             images: allImages,
-            isAvailable: isAvailable !== undefined ? (isAvailable === 'true' || isAvailable === true) : product.isAvailable
+            isAvailable: isAvailable !== undefined ? (isAvailable === 'true' || isAvailable === true) : product.isAvailable,
+            returnPolicy: isReturnPolicy,
+            returnPolicyDays: isReturnPolicy
+                ? (returnPolicyDays !== undefined ? (returnPolicyDays ? parseInt(returnPolicyDays) : null) : product.returnPolicyDays)
+                : null,
+            expectedDeliveryDays: expectedDeliveryDays !== undefined
+                ? (expectedDeliveryDays ? parseInt(expectedDeliveryDays) : null)
+                : product.expectedDeliveryDays,
+            cashOnDelivery: isCOD,
+            warranty: isWarranty,
+            warrantyValue: isWarranty
+                ? (warrantyValue !== undefined ? (warrantyValue ? parseInt(warrantyValue) : null) : product.warrantyValue)
+                : null,
+            warrantyUnit: isWarranty
+                ? (warrantyUnit !== undefined ? (warrantyUnit || null) : product.warrantyUnit)
+                : null,
+            termsAndConditions: termsAndConditions !== undefined ? parseJsonArray(termsAndConditions) : product.termsAndConditions,
+            paymentTerms: paymentTerms !== undefined ? parseJsonArray(paymentTerms) : product.paymentTerms,
         });
         res.json({ success: true, message: 'Product updated', data: { product } });
     })
 );
+
 
 // DELETE /supplierAuth/catalog/:id  — remove a product
 router.delete(
@@ -1820,6 +1934,7 @@ router.post(
         const ceos = await NewUser.findAll({ where: { role: 'CEO' } });
         const notificationMessage = `${supplierName} is refill their out of stock product in their portal you can purchase again the product`;
 
+        const ceoIds = [];
         for (const ceo of ceos) {
             try {
                 await Notification.create({
@@ -1830,6 +1945,8 @@ router.post(
                     message: notificationMessage,
                     isRead: false
                 });
+
+                ceoIds.push(ceo.id);
 
                 if (ceo.email) {
                     await sendEmail({
@@ -1850,12 +1967,28 @@ router.post(
             }
         }
 
+        if (ceoIds.length > 0) {
+            sendPushNotification({
+                userIds: ceoIds,
+                title: 'Product Refilled',
+                body: notificationMessage,
+                data: {
+                    type: 'REFILL',
+                    entityType: 'product',
+                    entityId: String(product.id),
+                    productName,
+                },
+                app: 'invexpenses'
+            }).catch(err => console.error('[FCM] CEO refill push failed:', err));
+        }
+
         // 2. Notify Subscribed Users
         const subscriptions = await RefillSubscription.findAll({
             where: { productId: product.id },
             include: [{ model: NewUser, as: 'user' }]
         });
 
+        const subscribedUserIds = [];
         for (const sub of subscriptions) {
             if (!sub.user) continue;
             try {
@@ -1867,6 +2000,8 @@ router.post(
                     message: notificationMessage,
                     isRead: false
                 });
+
+                subscribedUserIds.push(sub.user.id);
 
                 if (sub.user.email) {
                     await sendEmail({
@@ -1887,11 +2022,40 @@ router.post(
             }
         }
 
+        if (subscribedUserIds.length > 0) {
+            sendPushNotification({
+                userIds: subscribedUserIds,
+                title: 'Product Refilled',
+                body: notificationMessage,
+                data: {
+                    type: 'REFILL',
+                    entityType: 'product',
+                    entityId: String(product.id),
+                    productName,
+                },
+                app: 'invexpenses'
+            }).catch(err => console.error('[FCM] Refill subscribers push failed:', err));
+        }
+
         // Clear the subscriptions for this product
         await RefillSubscription.destroy({ where: { productId: product.id } });
 
         res.json({ success: true, message: 'Product refilled successfully and notifications sent', data: { product } });
     })
 );
+
+router.get('/cart', supplierAuth, asyncHandler(async (req, res) => {
+    const { SupplierCatalog, Supplier } = require('../models');
+    const items = await SupplierCatalog.findAll({
+        where: { supplierId: req.supplier.id },
+        include: [{
+            model: Supplier,
+            as: 'supplier',
+            attributes: ['id', 'name']
+        }],
+        order: [['created_at', 'DESC']]
+    });
+    res.json({ success: true, data: { items } });
+}));
 
 module.exports = router;

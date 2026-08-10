@@ -457,6 +457,55 @@ const SupplierDeliveredProducts = () => {
 
             // --- 6. Extra Sections ---
             const extra = productData.purchaseOrder?.extra || {};
+            const catalogProductInfo = parseJSON(extra.catalogProductInfo);
+
+            if (catalogProductInfo) {
+                if (y > pageHeight - 50) { doc.addPage(); y = margin; }
+                y += 8;
+                doc.setFont(undefined, "bold");
+                doc.setFontSize(10);
+                doc.setTextColor(0, 133, 219);
+                doc.text("Product Information", margin, y);
+                doc.setTextColor(0);
+                y += 6;
+
+                const orderDate = productData.purchaseOrder?.orderDate;
+                const expectedDeliveryDate = (() => {
+                    if (!catalogProductInfo.expectedDeliveryDays || !orderDate) return null;
+                    const d = new Date(orderDate);
+                    d.setDate(d.getDate() + Number(catalogProductInfo.expectedDeliveryDays));
+                    return d;
+                })();
+                const fmtDDMMYYYY = (d) => d ? d.toLocaleDateString('en-GB').replace(/\//g, '-') : null;
+
+                const infoRows = [];
+                if (catalogProductInfo.productName) infoRows.push(["Product Name", catalogProductInfo.productName]);
+                if (catalogProductInfo.supplierName) infoRows.push(["Supplier Name", catalogProductInfo.supplierName]);
+                if (catalogProductInfo.expectedDeliveryDays != null) {
+                    const deliveryText = expectedDeliveryDate
+                        ? `${catalogProductInfo.expectedDeliveryDays} day(s) (by ${fmtDDMMYYYY(expectedDeliveryDate)})`
+                        : `${catalogProductInfo.expectedDeliveryDays} day(s)`;
+                    infoRows.push(["Expected Delivery", deliveryText]);
+                }
+                infoRows.push(["Warranty", catalogProductInfo.warranty
+                    ? `${catalogProductInfo.warrantyValue || ''} ${(catalogProductInfo.warrantyUnit || '').toLowerCase()}${catalogProductInfo.warrantyValue > 1 ? 's' : ''}`.trim()
+                    : "Not Applicable"]);
+                infoRows.push(["Return Policy", catalogProductInfo.returnPolicy
+                    ? `${catalogProductInfo.returnPolicyDays || 0} day(s)`
+                    : "Not Applicable"]);
+                infoRows.push(["Cash on Delivery", catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"]);
+
+                autoTable(doc, {
+                    startY: y,
+                    body: infoRows,
+                    theme: 'plain',
+                    styles: { fontSize: 9, cellPadding: 1.2 },
+                    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 45 }, 1: { cellWidth: pageWidth - 2 * margin - 45 } },
+                    margin: { left: margin, right: margin },
+                    didDrawPage: (data) => { y = data.cursor.y; }
+                });
+                y += 8;
+            }
             const sections = [
                 { data: parseJSON(extra.termsAndConditions), title: "Terms and Conditions" },
                 { data: parseJSON(extra.paymentTerms), title: "Payment Terms" },

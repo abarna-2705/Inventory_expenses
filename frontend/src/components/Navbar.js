@@ -69,6 +69,7 @@ import {
 import { logout } from '../store/slices/authSlice';
 import { fetchNotifications, markNotificationRead } from '../store/slices/notificationsSlice';
 import { useThemeMode } from '../theme/ThemeContext';
+import { canAccessExpenses, canAccessInventory } from '../utils/moduleAccess';
 
 const drawerWidth = 290;
 
@@ -97,6 +98,8 @@ const Navbar = () => {
   const [toastOpen, setToastOpen] = useState(false);
   const [latestNotification, setLatestNotification] = useState(null);
   const [prevUnreadCount, setPrevUnreadCount] = useState(unreadCount);
+
+  const API_Image = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
   useEffect(() => {
     if (!user?.id) return;
@@ -137,6 +140,20 @@ const Navbar = () => {
       user?.department === 'Technical Operation'
     );
 
+  const hasInventoryModule = canAccessInventory(user);
+  const hasExpensesModule = canAccessExpenses(user);
+  const isCeo = String(user?.role || '').toUpperCase() === 'CEO';
+  const showBothModuleToggle = (hasInventoryModule && hasExpensesModule) || isCeo;
+  const expenseRoutes = [
+    '/expenses',
+    '/expenses_dashboard', '/create_expenses', '/draft_expenses',
+    '/returned_expenses', '/pending_expenses', '/on_hold_expenses', '/rejected_expenses',
+    '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users'
+  ];
+  const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
+    new URLSearchParams(location.search).get('module') === 'expenses' ||
+    location.state?.module === 'expenses';
+
   const handleMenuClose = () => {
     setAnchorEl(null);
   };
@@ -164,8 +181,21 @@ const Navbar = () => {
     const entityTypeLower = String(entityType || '').toLowerCase();
     const title = notification?.title?.toLowerCase() || '';
     const message = notification?.message?.toLowerCase() || '';
+
+    // Expense Permission Requests
+    if (
+      entityType === 'ExpensePermissionRequest' ||
+      entityType === 'EXPENSE_PERMISSION_REQUEST' ||
+      title.includes('expense access') ||
+      title.includes('expense permission') ||
+      message.includes('expenses module')
+    ) {
+      return '/expense_permission_requests';
+    }
+
     // Workflow Status (must be first so chat notifications are not swallowed by purchaseRequest matching)
-    if(
+
+    if (
       entityType === 'New message in' ||
       entityType === 'workflowStatus' ||
       entityTypeLower === 'workflowstatus' ||
@@ -297,7 +327,7 @@ const Navbar = () => {
           path: '/inventory/assets_details',
           submenu: [
             ...(
-              (['CEO', 'ADMIN', 'MANAGER'].includes(user?.role) || user?.department === 'Technical Operation')
+              (['CEO', 'ADMIN', 'MANAGER'].includes(user?.role) || user?.department === 'Technical Operation' || (user?.department && (user.department.includes('Account') || user.department.includes('Finance'))))
                 ? [{ text: 'Station Assets', icon: <TrainFront {...iconProps} size={16} />, path: '/inventory/station_assets' }]
                 : []
             ),
@@ -398,8 +428,32 @@ const Navbar = () => {
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><path fill="currentColor" fillRule="evenodd" d="M9 1.25a4.75 4.75 0 1 0 0 9.5a4.75 4.75 0 0 0 0-9.5M5.75 6a3.25 3.25 0 1 1 6.5 0a3.25 3.25 0 0 1-6.5 0" clipRule="evenodd" /><path fill="currentColor" d="M15 2.25a.75.75 0 0 0 0 1.5a2.25 2.25 0 0 1 0 4.5a.75.75 0 0 0 0 1.5a3.75 3.75 0 1 0 0-7.5" /><path fill="currentColor" fillRule="evenodd" d="M3.678 13.52c1.4-.8 3.283-1.27 5.322-1.27s3.922.47 5.322 1.27c1.378.788 2.428 1.99 2.428 3.48s-1.05 2.692-2.428 3.48c-1.4.8-3.283 1.27-5.322 1.27s-3.922-.47-5.322-1.27C2.3 19.692 1.25 18.49 1.25 17s1.05-2.692 2.428-3.48m.744 1.303C3.267 15.483 2.75 16.28 2.75 17s.517 1.517 1.672 2.177C5.556 19.825 7.173 20.25 9 20.25s3.444-.425 4.578-1.073c1.155-.66 1.672-1.458 1.672-2.177s-.517-1.517-1.672-2.177C12.444 14.175 10.827 13.75 9 13.75s-3.444.425-4.578 1.073" clipRule="evenodd" /><path fill="currentColor" d="M18.16 13.267a.75.75 0 0 0-.32 1.466c.792.173 1.425.472 1.843.814s.567.677.567.953c0 .25-.12.545-.453.854c-.335.311-.85.598-1.513.798a.75.75 0 1 0 .432 1.437c.823-.248 1.558-.631 2.102-1.136c.546-.507.932-1.174.932-1.953c0-.865-.474-1.588-1.117-2.114c-.644-.527-1.51-.908-2.472-1.119" /></svg>
       ),
       path: '/users', roles: ['CEO', 'ADMIN', 'MANAGER', 'STAFF']
-    }
+    },
+    ...(
+      !hasExpensesModule
+        ? [{
+            text: 'Raise Permission',
+            icon: <Plus size={20} />,
+            path: '/raise_permission?module=EXPENSES',
+            roles: ['ADMIN', 'MANAGER', 'STAFF']
+          }]
+        : []
+    ),
+    ...(
+      (
+        user?.role === 'CEO' 
+      )
+        ? [{
+            text: 'Expense Permissions',
+            icon: (
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            ),
+            path: '/expense_permission_requests?module=inventory'
+          }]
+        : []
+    )
   ];
+
 
   const normalizedRole = user?.role ? user.role.toUpperCase() : null;
 
@@ -686,7 +740,7 @@ const Navbar = () => {
             <div className="relative">
               <div className="w-[38px] h-[38px] rounded-full overflow-hidden flex-shrink-0 ring-2 ring-white shadow-md flex items-center justify-center">
                 {user?.profileImage ? (
-                  <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                  <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                 ) : (
                   <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                 )}
@@ -756,33 +810,26 @@ const Navbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             {/* App Toggle */}
             <div className="flex items-center mr-2 bg-[#F2F6FA] rounded-full p-1 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses',
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
-                  new URLSearchParams(location.search).get('module') === 'expenses' ||
-                  location.state?.module === 'expenses';
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Inventory
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Expenses
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Inventory
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Expenses
+                  </button>
+                </>
+              ) : (
+                <span className="px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]">
+                  {hasInventoryModule ? 'Inventory' : 'Expenses'}
+                </span>
+              )}
             </div>
 
             <div className="relative">
@@ -897,7 +944,7 @@ const Navbar = () => {
                 <div className="relative">
                   <div className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                     {user?.profileImage ? (
-                      <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                      <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                     ) : (
                       <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                     )}
@@ -927,7 +974,7 @@ const Navbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                           )}
@@ -1019,31 +1066,26 @@ const Navbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             {/* App Toggle (Mobile) */}
             <div className="flex items-center bg-[#F2F6FA] rounded-full p-0.5 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses',
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path));
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Inv
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Exp
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Inv
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Exp
+                  </button>
+                </>
+              ) : (
+                <span className="px-3 py-1 rounded-full text-[12px] font-[600] bg-white text-[#5D87FF] shadow-sm">
+                  {hasInventoryModule ? 'Inv' : 'Exp'}
+                </span>
+              )}
             </div>
 
             <div className="relative">
@@ -1183,7 +1225,7 @@ const Navbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                           )}

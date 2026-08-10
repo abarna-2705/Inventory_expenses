@@ -271,6 +271,9 @@ const PurchaseOrder = () => {
     const [refTab, setRefTab] = useState(0);
     const [isRefExpanded, setIsRefExpanded] = useState(true);
 
+    // Catalog product info (aggregated from all PR items with catalogProduct data)
+    const [catalogProductInfo, setCatalogProductInfo] = useState(null);
+
     const handleRefTabChange = (event, newValue) => {
         setRefTab(newValue);
     };
@@ -906,7 +909,6 @@ const PurchaseOrder = () => {
             // Find Final Approver (CEO) Name
             let finalApproverName = "CEO";
             if (selectedRequest.approvals && selectedRequest.approvals.length > 0) {
-                // Find approval with the highest level that is APPROVED
                 const sortedApprovals = [...selectedRequest.approvals].sort((a, b) => b.approvalLevel - a.approvalLevel);
                 const lastApproval = sortedApprovals.find(a => a.status === 'APPROVED');
                 if (lastApproval && lastApproval.approver) {
@@ -918,18 +920,74 @@ const PurchaseOrder = () => {
 
             const transformedItems = (selectedRequest.items || []).map(item => ({
                 ...item,
-                // Initial price = finalQuotePrice only (CEO-approved).
-                // item.unitPrice (original PR price) stays as a separate field
-                // and is shown as an option in the Unit Price dropdown.
                 unit_price: Number(item.finalQuotePrice) || 0
             }));
             setItems(transformedItems);
             fetchPRQuotes(prId);
             fetchRecommendations(prId);
+
+            // ====== AUTO-POPULATE FROM CATALOG PRODUCT ======
+            // Find the first item that has a matched catalog product
+            const itemsWithCatalog = (selectedRequest.items || []).filter(i => i.catalogProduct);
+            const firstCatalog = itemsWithCatalog.length > 0 ? itemsWithCatalog[0].catalogProduct : null;
+
+            if (firstCatalog) {
+                // 1. Auto-compute Expected Delivery Date from product's expectedDeliveryDays
+                if (firstCatalog.expectedDeliveryDays) {
+                    const deliveryDate = new Date();
+                    deliveryDate.setDate(deliveryDate.getDate() + Number(firstCatalog.expectedDeliveryDays));
+                    const deliveryDateStr = deliveryDate.toISOString().split('T')[0];
+                    setFormData(prev => ({ ...prev, expectedDeliveryDate: deliveryDateStr }));
+                }
+
+                // 2. Auto-populate Terms & Conditions from catalog product
+                const catalogTerms = Array.isArray(firstCatalog.termsAndConditions)
+                    ? firstCatalog.termsAndConditions
+                    : [];
+                if (catalogTerms.length > 0) {
+                    setTerms(catalogTerms.map((text, idx) => ({
+                        id: `cat-${firstCatalog.id}-${idx}`,
+                        text: typeof text === 'string' ? text : (text.text || '')
+                    })));
+                }
+                // (else: keep existing default terms)
+
+                // 3. Auto-populate Payment Terms from catalog product, then supplier profile
+                const catalogPaymentTerms = Array.isArray(firstCatalog.paymentTerms)
+                    ? firstCatalog.paymentTerms.filter(t => t && (typeof t === 'string' ? t.trim() : t.text?.trim()))
+                    : [];
+                const supplierPaymentTerms = Array.isArray(firstCatalog.supplier?.paymentTerms)
+                    ? firstCatalog.supplier.paymentTerms.filter(t => t && (typeof t === 'string' ? t.trim() : t.text?.trim()))
+                    : [];
+
+                const resolvedPaymentTerms = catalogPaymentTerms.length > 0 ? catalogPaymentTerms : supplierPaymentTerms;
+                if (resolvedPaymentTerms.length > 0) {
+                    setPaymentTerms(resolvedPaymentTerms.map((text, idx) => ({
+                        id: `cpay-${firstCatalog.id}-${idx}-${Date.now()}`,
+                        text: typeof text === 'string' ? text : (text.text || '')
+                    })));
+                }
+
+                // 4. Store catalog info for display (warranty, return, COD)
+                setCatalogProductInfo({
+                    productName: firstCatalog.productName,
+                    warranty: firstCatalog.warranty,
+                    warrantyValue: firstCatalog.warrantyValue,
+                    warrantyUnit: firstCatalog.warrantyUnit,
+                    returnPolicy: firstCatalog.returnPolicy,
+                    returnPolicyDays: firstCatalog.returnPolicyDays,
+                    cashOnDelivery: firstCatalog.cashOnDelivery,
+                    expectedDeliveryDays: firstCatalog.expectedDeliveryDays,
+                    supplierName: firstCatalog.supplier?.name || '',
+                });
+            } else {
+                setCatalogProductInfo(null);
+            }
         } else {
             setItems([]);
             setSupplierQuotes([]);
             setCeoName("");
+            setCatalogProductInfo(null);
         }
         setSelectedQuoteSupplierId("");
         setOrderToId("");
@@ -1309,6 +1367,7 @@ const PurchaseOrder = () => {
 
                 advancedOptions,
                 currency: numberFormat,
+                catalogProductInfo: catalogProductInfo || null,
             };
 
             // ---------------- Append JSON Fields ----------------
@@ -1321,6 +1380,7 @@ const PurchaseOrder = () => {
                 "paymentTermsData",
                 "advancedOptions",
                 "currency",
+                "catalogProductInfo",
             ];
 
             jsonFields.forEach(key => {
@@ -1592,7 +1652,96 @@ const PurchaseOrder = () => {
                         </Box>
                     </Grid>
 
+                    {/* ====== CATALOG PRODUCT INFO BANNER ====== */}
+                    {catalogProductInfo && (
+                        <Grid item xs={12}>
+                            <Box sx={{
+                                p: 2,
+                                borderRadius: '12px',
+                                background: 'linear-gradient(135deg, #EFF6FF 0%, #F0FDF4 100%)',
+                                border: '1px solid #BFDBFE',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: 1.5,
+                                alignItems: 'center',
+                            }}>
+                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#1E40AF', fontSize: '0.78rem', mr: 1 }}>
+                                    📦 Product Info from Supplier Catalog:
+                                </Typography>
 
+                                {/* Warranty */}
+                                <Chip
+                                    label={
+                                        catalogProductInfo.warranty
+                                            ? `🛡️ Warranty: ${catalogProductInfo.warrantyValue} ${catalogProductInfo.warrantyUnit?.toLowerCase() || ''}`
+                                            : '🛡️ No Warranty'
+                                    }
+                                    size="small"
+                                    sx={{
+                                        fontWeight: 600,
+                                        fontSize: '0.72rem',
+                                        bgcolor: catalogProductInfo.warranty ? '#DCFCE7' : '#FEE2E2',
+                                        color: catalogProductInfo.warranty ? '#15803D' : '#B91C1C',
+                                        border: '1px solid',
+                                        borderColor: catalogProductInfo.warranty ? '#86EFAC' : '#FCA5A5',
+                                    }}
+                                />
+
+                                {/* Cash on Delivery */}
+                                <Chip
+                                    label={catalogProductInfo.cashOnDelivery ? '💵 Cash on Delivery' : '💳 No COD'}
+                                    size="small"
+                                    sx={{
+                                        fontWeight: 600,
+                                        fontSize: '0.72rem',
+                                        bgcolor: catalogProductInfo.cashOnDelivery ? '#FEF9C3' : '#F3F4F6',
+                                        color: catalogProductInfo.cashOnDelivery ? '#92400E' : '#6B7280',
+                                        border: '1px solid',
+                                        borderColor: catalogProductInfo.cashOnDelivery ? '#FDE68A' : '#E5E7EB',
+                                    }}
+                                />
+
+                                {/* Return Policy */}
+                                <Chip
+                                    label={
+                                        catalogProductInfo.returnPolicy
+                                            ? `↩️ Return: ${catalogProductInfo.returnPolicyDays} days`
+                                            : '↩️ No Returns'
+                                    }
+                                    size="small"
+                                    sx={{
+                                        fontWeight: 600,
+                                        fontSize: '0.72rem',
+                                        bgcolor: catalogProductInfo.returnPolicy ? '#EDE9FE' : '#F3F4F6',
+                                        color: catalogProductInfo.returnPolicy ? '#6D28D9' : '#6B7280',
+                                        border: '1px solid',
+                                        borderColor: catalogProductInfo.returnPolicy ? '#C4B5FD' : '#E5E7EB',
+                                    }}
+                                />
+
+                                {/* Expected Delivery */}
+                                {catalogProductInfo.expectedDeliveryDays && (
+                                    <Chip
+                                        label={`🚚 Delivery: ${catalogProductInfo.expectedDeliveryDays} days`}
+                                        size="small"
+                                        sx={{
+                                            fontWeight: 600,
+                                            fontSize: '0.72rem',
+                                            bgcolor: '#E0F2FE',
+                                            color: '#0369A1',
+                                            border: '1px solid #BAE6FD',
+                                        }}
+                                    />
+                                )}
+
+                                {catalogProductInfo.supplierName && (
+                                    <Typography variant="caption" sx={{ color: '#64748B', ml: 'auto', fontStyle: 'italic' }}>
+                                        via {catalogProductInfo.supplierName}
+                                    </Typography>
+                                )}
+                            </Box>
+                        </Grid>
+                    )}
 
                     <Grid item xs={12} md={6}>
                         <Typography variant="body2" color="textSecondary" sx={{ mb: 1, fontWeight: 500 }}>
@@ -1616,6 +1765,14 @@ const PurchaseOrder = () => {
                     <Grid item xs={12} md={6}>
                         <Typography variant="body2" color="textSecondary" sx={{ mb: 1, fontWeight: 500 }}>
                             Expected Delivery Date
+                            {catalogProductInfo?.expectedDeliveryDays && (
+                                <Typography component="span" variant="caption" sx={{
+                                    ml: 1, px: 0.8, py: 0.2, borderRadius: '4px',
+                                    bgcolor: '#D1FAE5', color: '#065F46', fontWeight: 600
+                                }}>
+                                    🤖 Auto-filled ({catalogProductInfo.expectedDeliveryDays} days)
+                                </Typography>
+                            )}
                         </Typography>
                         <TextField
                             fullWidth
@@ -1627,6 +1784,10 @@ const PurchaseOrder = () => {
                                 '& .MuiInputBase-root': {
                                     height: '56px',
                                     borderRadius: '4px',
+                                    ...(catalogProductInfo?.expectedDeliveryDays && {
+                                        bgcolor: '#F0FDF4',
+                                        '& fieldset': { borderColor: '#86EFAC' }
+                                    })
                                 }
                             }}
                         />
@@ -1766,16 +1927,18 @@ const PurchaseOrder = () => {
                                 onBusinessSelect={(supplier) => {
                                     setOrderToState(supplier?.state || "");
                                     setOrderToId(supplier?.id || "");
-                                    
+
                                     // 🔥 Auto-populate Payment Terms from Supplier Profile
-                                    if (supplier && Array.isArray(supplier.paymentTerms) && supplier.paymentTerms.length > 0) {
+                                    // Only apply supplier profile terms if catalog product hasn't already set payment terms
+                                    const hasCatalogPaymentTerms = catalogProductInfo !== null;
+                                    if (!hasCatalogPaymentTerms && supplier && Array.isArray(supplier.paymentTerms) && supplier.paymentTerms.length > 0) {
                                         const supplierTerms = supplier.paymentTerms
                                             .filter(t => t && t.trim() !== "")
                                             .map((text, idx) => ({
                                                 id: `sup-${supplier.id}-${idx}-${Date.now()}`,
                                                 text: text
                                             }));
-                                        
+
                                         if (supplierTerms.length > 0) {
                                             setPaymentTerms(supplierTerms);
                                         }
@@ -2937,19 +3100,30 @@ const PurchaseOrder = () => {
                     {/* Terms and Condition  */}
                     <Grid container alignItems="center" >
                         <Grid item xs={10} md={11} >
-                            <TextField
-                                variant="standard"
-                                value={ConditionsTitle}
-                                onChange={(e) => setConditionTitle(e.target.value)}
-                                sx={{
-                                    mb: 0.5,
-                                    "& input": {
-                                        fontSize: "16px",
-                                        borderBottom: "1px dotted #000",
-                                        fontWeight: '600'
-                                    },
-                                }}
-                            />
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 0.5 }}>
+                                <TextField
+                                    variant="standard"
+                                    value={ConditionsTitle}
+                                    onChange={(e) => setConditionTitle(e.target.value)}
+                                    sx={{
+                                        "& input": {
+                                            fontSize: "16px",
+                                            borderBottom: "1px dotted #000",
+                                            fontWeight: '600'
+                                        },
+                                    }}
+                                />
+                                {catalogProductInfo && (
+                                    <Typography component="span" variant="caption" sx={{
+                                        px: 0.8, py: 0.2, borderRadius: '4px',
+                                        bgcolor: '#E0F2FE', color: '#0369A1',
+                                        fontWeight: 600, fontSize: '0.68rem',
+                                        whiteSpace: 'nowrap'
+                                    }}>
+                                         From Supplier Product
+                                    </Typography>
+                                )}
+                            </Box>
                         </Grid>
 
                         <Grid item xs={2} md={1}>
@@ -3286,19 +3460,30 @@ const PurchaseOrder = () => {
                     {/* Payments Terms */}
                     < Grid container alignItems="center">
                         <Grid item xs={10} md={11}>
-                            <TextField
-                                variant="standard"
-                                value={PaymentsTermsTitle}
-                                onChange={(e) => setPaymentsTermsTitle(e.target.value)}
-                                sx={{
-                                    mb: 0.5,
-                                    "& input": {
-                                        fontSize: "16px",
-                                        borderBottom: "1px dotted #000",
-                                        fontWeight: '600'
-                                    },
-                                }}
-                            />
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 0.5 }}>
+                                <TextField
+                                    variant="standard"
+                                    value={PaymentsTermsTitle}
+                                    onChange={(e) => setPaymentsTermsTitle(e.target.value)}
+                                    sx={{
+                                        "& input": {
+                                            fontSize: "16px",
+                                            borderBottom: "1px dotted #000",
+                                            fontWeight: '600'
+                                        },
+                                    }}
+                                />
+                                {catalogProductInfo && (
+                                    <Typography component="span" variant="caption" sx={{
+                                        px: 0.8, py: 0.2, borderRadius: '4px',
+                                        bgcolor: '#FEF9C3', color: '#92400E',
+                                        fontWeight: 600, fontSize: '0.68rem',
+                                        whiteSpace: 'nowrap'
+                                    }}>
+                                         From Supplier Product
+                                    </Typography>
+                                )}
+                            </Box>
                         </Grid>
 
                         <Grid item xs={2} md={1}>

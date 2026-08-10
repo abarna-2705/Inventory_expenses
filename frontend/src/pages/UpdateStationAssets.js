@@ -116,6 +116,8 @@ const UpdateStationAssets = () => {
     const [allDepartments, setAllDepartments] = useState([]);
     const [allCategories, setAllCategories] = useState([]);
 
+    const [originalAssignedTo, setOriginalAssignedTo] = useState(null);
+
     // Dropdown states
     const [openDropdown, setOpenDropdown] = useState(null); // 'state', 'division', 'station', 'assigned_to', 'department', 'assets_type', 'plan_type', 'categoryId', 'status'
     const [searchTerms, setSearchTerms] = useState({ state: '', division: '', station: '', assigned_to: '', department: '', assets_type: '', plan_type: '', category: '', status: '' });
@@ -134,8 +136,8 @@ const UpdateStationAssets = () => {
     const { id } = useParams();
 
     const dropdownPanelStyle = "absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-[4px] shadow-2xl z-[100] overflow-hidden";
-    const dropdownTriggerStyle = "w-full flex items-center justify-between px-4 py-2 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 transition-all duration-100 h-[42px] shadow-sm";
-    const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm font-semibold transition-all duration-75 hover:bg-orange-600 hover:text-white text-gray-700 flex items-center gap-2";
+    const dropdownTriggerStyle = "w-full flex items-center justify-between px-4 py-2 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10 transition-all duration-100 h-[42px] shadow-sm";
+    const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm font-semibold transition-all duration-75 hover:bg-blue-600 hover:text-white text-gray-700 flex items-center gap-2";
     const dropdownSearchInputStyle = "w-full px-4 py-2.5 text-sm border-b border-gray-100 focus:outline-none focus:bg-gray-50 placeholder:text-gray-400 font-medium";
 
     const fileInputStyle = {
@@ -204,6 +206,8 @@ const UpdateStationAssets = () => {
                 warranty_start_date: data.warranty_start_date?.split('T')[0] || '',
                 warranty_end_date: data.warranty_end_date?.split('T')[0] || '',
             });
+
+            setOriginalAssignedTo(data.assigned_to || null);
 
             setOriginalEndDate(
                 data.warranty_end_date?.split('T')[0] || null
@@ -391,7 +395,7 @@ const UpdateStationAssets = () => {
 
     const stationsCodeForState = stationCodes.filter(s => s.state === selectedState);
 
-    const handleUpdate = () => {
+    const handleUpdate = async () => {
         // basic validation
         if (!formData.assets_code || !formData.state) {
             setSnackbarMessage("Please fill required fields");
@@ -407,6 +411,11 @@ const UpdateStationAssets = () => {
                 data.append(key, value);
             }
         });
+
+        // ✅ Send old assigned_to only if it actually changed
+        if (originalAssignedTo && String(originalAssignedTo) !== String(formData.assigned_to)) {
+            data.append("old_assigned_to", originalAssignedTo);
+        }
 
         if (isExtending && warrantyChange) {
             data.append("old_warranty_end_date", oldEndDate);
@@ -689,9 +698,9 @@ const UpdateStationAssets = () => {
                         }}
                     />
                     <Box>
-                        <Typography variant="h4" sx={{ fontWeight: 700, color: '#2A3547', lineHeight: 1.2,fontSize: isUltraCompact ? '23px' : undefined }}>
+                        <Typography variant="h4" sx={{ fontWeight: 700, color: '#2A3547', lineHeight: 1.2, fontSize: isUltraCompact ? '23px' : undefined }}>
                             Edit Station Asset
-                        </Typography> 
+                        </Typography>
                         <Typography variant="body1" sx={{ color: '#5A6A85', fontWeight: 400, mt: 0.5, fontSize: isUltraCompact ? '13px' : undefined }}>
                             Update information and documentation for asset {formData.assets_code}
                         </Typography>

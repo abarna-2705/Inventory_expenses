@@ -13,6 +13,7 @@ import {
 } from 'react-icons/fi';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { advanceRequestAPI, travelRequestAPI, accommodationRequestAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
     Bar, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer,
     PieChart, Pie, Cell, ComposedChart, Line, BarChart, AreaChart, Area, Legend
@@ -352,6 +353,7 @@ const ExpensesDashboard = () => {
     const isFinance = user?.department === 'Accounts';
     const isManager = user?.role === 'MANAGER';
     const isStaff = user?.role === 'STAFF' && !isFinance;
+    const [approvalSettings, setApprovalSettings] = useState([]);
     // Fetch users for the dropdown
     useEffect(() => {
         if (!isCEO && !isFinance && !isManager) return;
@@ -369,6 +371,30 @@ const ExpensesDashboard = () => {
         };
         fetchUsers();
     }, [isCEO, isFinance, isManager]);
+
+    const fetchTrips = async () => {
+        setLoading(true);
+        try {
+            const [advRes, trvRes, accRes] = await Promise.all([
+                advanceRequestAPI.getMyRequests().catch(() => null),
+                travelRequestAPI.getMyRequests().catch(() => null),
+                accommodationRequestAPI.getMyRequests().catch(() => null),
+                approvalFlowSettingsAPI.getSettings().catch(() => null),
+            ]);
+            setAdvanceReqs(advRes?.data?.data || []);
+            setTravelReqs(trvRes?.data?.data || []);
+            setAccomReqs(accRes?.data?.data || []);
+        } catch (err) {
+            console.error('Error fetching requests:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchTrips();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Fetch approved requests when user is selected
     useEffect(() => {
@@ -409,9 +435,9 @@ const ExpensesDashboard = () => {
     }, [selectedAnalyticsUser]);
 
     // Derived data for the UI
-    const userApprovedRequests = useMemo(() => 
+    const userApprovedRequests = useMemo(() =>
         userAllRequests.filter(r => r.status === 'approved' || (r.type === 'Accommodation Request' && r.status === 'confirmed'))
-    , [userAllRequests]);
+        , [userAllRequests]);
 
     const requestProgress = useMemo(() => {
         const categories = [
@@ -519,6 +545,97 @@ const ExpensesDashboard = () => {
     const periodMonths = PERIOD_MONTH_MAP[period] || 6;
     const rangeStartDate = useMemo(() => getRangeStartDate(periodMonths), [periodMonths]);
     const periodMonthSlots = useMemo(() => getPeriodMonthSlots(periodMonths), [periodMonths]);
+
+    const [advanceReqs, setAdvanceReqs] = useState([]);
+    const [travelReqs, setTravelReqs] = useState([]);
+    const [accomReqs, setAccomReqs] = useState([]);
+
+    const approvedTripsCount = useMemo(() => {
+        const isApproved = (r) => ['approved', 'confirmed'].includes(String(r.status || '').toLowerCase());
+        const isMine = (r) => {
+            const rUid = String(r.userId || r.user?.id || '');
+            const curUid = String(user?.id || user?._id || '');
+            if (!curUid) return false;
+            return rUid === curUid;
+        };
+
+        const myApprovedReqs = [
+            ...advanceReqs.filter(r => isMine(r) && isApproved(r)),
+            ...travelReqs.filter(r => isMine(r) && isApproved(r)),
+            ...accomReqs.filter(r => isMine(r) && isApproved(r))
+        ];
+
+        const normStr = (str) => {
+            if (!str) return '';
+            return String(str).toLowerCase().trim().replace(/[\s\-_]+/g, '');
+        };
+
+        const normDate = (dateVal) => {
+            if (!dateVal) return '';
+            try {
+                const d = new Date(dateVal);
+                if (isNaN(d.getTime())) return String(dateVal).trim();
+                return d.toISOString().split('T')[0];
+            } catch {
+                return String(dateVal).trim();
+            }
+        };
+
+        const locationsMatch = (fromA, toA, fromB, toB) => {
+            const fA = normStr(fromA);
+            const tA = normStr(toA);
+            const fB = normStr(fromB);
+            const tB = normStr(toB);
+
+            // If both specify a non-empty 'from', they must match
+            if (fA && fB && fA !== '-' && fB !== '-' && fA !== fB) return false;
+            // If both specify a non-empty 'to', they must match
+            if (tA && tB && tA !== '-' && tB !== '-' && tA !== tB) return false;
+
+            return true;
+        };
+
+        const isSameTrip = (a, b) => {
+            const purposeA = normStr(a.tripPurpose || a.purpose || a.remarks);
+            const purposeB = normStr(b.tripPurpose || b.purpose || b.remarks);
+            if (purposeA !== purposeB) return false;
+
+            const startA = normDate(a.startDate || a.fromDate);
+            const startB = normDate(b.startDate || b.fromDate);
+            if (startA !== startB) return false;
+
+            const endA = normDate(a.endDate || a.toDate);
+            const endB = normDate(b.endDate || b.toDate);
+            if (endA !== endB) return false;
+
+            return locationsMatch(
+                a.from || a.fromLocation || a.cityFrom || '',
+                a.to || a.toLocation || a.city || a.cityLocation || '',
+                b.from || b.fromLocation || b.cityFrom || '',
+                b.to || b.toLocation || b.city || b.cityLocation || ''
+            );
+        };
+
+        const groups = [];
+        myApprovedReqs.forEach((r) => {
+            let matchedGroup = null;
+            for (const group of groups) {
+                // If r matches any of the requests currently in 'group', they are the same trip.
+                const matchesGroup = group.some((g) => isSameTrip(r, g));
+                if (matchesGroup) {
+                    matchedGroup = group;
+                    break;
+                }
+            }
+            if (matchedGroup) {
+                matchedGroup.push(r);
+            } else {
+                groups.push([r]);
+            }
+        });
+
+        return groups.length;
+    }, [advanceReqs, travelReqs, accomReqs, user]);
 
     const filteredScopedExpenses = useMemo(() => (
         scopedExpenses.filter((expense) => isExpenseInRange(expense.created_at || expense.createdAt, rangeStartDate))
@@ -1078,7 +1195,7 @@ const ExpensesDashboard = () => {
         return months;
     }, [approvedScopedExpenses, periodMonthSlots]);
 
-    
+
 
     const paymentPendingExpenses = useMemo(() => (
         filteredScopedExpenses.filter((expense) => expense.status === 'pending_payment')
@@ -1107,8 +1224,27 @@ const ExpensesDashboard = () => {
         statusLabel,
         expenses,
         getDateValue,
+        columns,
+        amountAccessor = (expense) => getExpenseAmount(expense),
     }) => {
         if (!Array.isArray(expenses) || expenses.length === 0) return;
+
+        const defaultColumns = [
+            {
+                label: 'Date',
+                value: (expense) => {
+                    const rawDate = getDateValue(expense);
+                    const parsedDate = parseFlexibleDate(rawDate);
+                    return parsedDate ? parsedDate.toLocaleDateString('en-IN') : '-';
+                },
+            },
+            { label: 'Expense', value: (expense) => getExpenseTitle(expense) },
+            { label: 'Employee', value: (expense) => getExpenseOwnerName(expense) },
+            { label: 'Category', value: (expense) => getExpenseCategoryKey(expense) },
+            { label: 'Status', value: (expense) => String(expense.status || statusLabel || 'N/A').replace(/_/g, ' ') },
+        ];
+
+        const reportColumns = Array.isArray(columns) && columns.length > 0 ? columns : defaultColumns;
 
         // Open a tab immediately from user click to avoid popup blockers.
         const previewWindow = window.open('', '_blank');
@@ -1121,15 +1257,14 @@ const ExpensesDashboard = () => {
 
         const rows = expenses
             .map((expense) => {
-                const rawDate = getDateValue(expense);
-                const parsedDate = parseFlexibleDate(rawDate);
+                const rowValues = reportColumns.map((column) => {
+                    const value = column.value(expense);
+                    return column.format ? column.format(value, expense) : (value === null || value === undefined ? '-' : String(value));
+                });
+
                 return {
-                    date: parsedDate ? parsedDate.toLocaleDateString('en-IN') : '-',
-                    expense: getExpenseTitle(expense),
-                    employee: getExpenseOwnerName(expense),
-                    category: getExpenseCategoryKey(expense),
-                    status: String(expense.status || statusLabel || 'N/A').replace(/_/g, ' '),
-                    amount: getExpenseAmount(expense),
+                    amount: Number(amountAccessor(expense) || 0),
+                    row: rowValues,
                 };
             })
             .sort((a, b) => b.amount - a.amount);
@@ -1166,23 +1301,20 @@ const ExpensesDashboard = () => {
 
         autoTable(doc, {
             startY: 62,
-            head: [['Date', 'Expense', 'Employee', 'Category', 'Status', 'Amount']],
-            body: rows.map((row) => [
-                row.date,
-                row.expense,
-                row.employee,
-                row.category,
-                row.status,
-                `Rs. ${Number(row.amount || 0).toFixed(2)}`,
-            ]),
-            foot: [['TOTAL', '', '', '', '', `Rs. ${totalAmount.toFixed(2)}`]],
+            head: [reportColumns.map((column) => column.label)],
+            body: rows.map((row) => row.row),
+            foot: [[
+                'TOTAL',
+                ...Array(reportColumns.length - 2).fill(''),
+                `Rs. ${totalAmount.toFixed(2)}`,
+            ]],
             headStyles: { fillColor: [26, 86, 219], textColor: 255 },
             footStyles: { fillColor: [239, 246, 255], textColor: [26, 86, 219], fontStyle: 'bold' },
             theme: 'striped',
             styles: { fontSize: 8.8, cellPadding: 2 },
             margin: { left: 14, right: 14 },
             columnStyles: {
-                5: { halign: 'right', fontStyle: 'bold' },
+                [reportColumns.length - 1]: { halign: 'right', fontStyle: 'bold' },
             },
         });
 
@@ -1230,6 +1362,7 @@ const ExpensesDashboard = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-5 mb-5">
                     <WelcomeHeroCard
                         username={user?.firstName}
+                        approvedTrips={approvedTripsCount}
                         onActionClick={() => navigate('/expenses')}
                         todaySpend={filteredScopedExpenses
                             ?.filter(e => new Date(e.created_at || e.createdAt).toDateString() === new Date().toDateString())
@@ -1311,8 +1444,8 @@ const ExpensesDashboard = () => {
                                             key={opt.key}
                                             onClick={() => setChartToggle(opt.key)}
                                             className={`px-4 py-2 rounded-[10px] text-[11px] font-black uppercase tracking-widest transition-all ${chartToggle === opt.key
-                                                    ? 'bg-white text-card-text shadow-sm'
-                                                    : 'text-muted hover:text-card-text'
+                                                ? 'bg-white text-card-text shadow-sm'
+                                                : 'text-muted hover:text-card-text'
                                                 }`}
                                         >
                                             {opt.label}
@@ -1525,14 +1658,14 @@ const ExpensesDashboard = () => {
                                     <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1 custom-scrollbar">
                                         {userApprovedRequests.map((req, idx) => {
                                             const handleClick = () => {
-                                                const path = req.type.includes('Travel') ? '/travel_req_details' :
-                                                             req.type.includes('Advance') ? '/advance_req_details' :
-                                                             '/accommodation_req_details';
+                                                const path = req.type.includes('Travel') ? '/expense_req_details' :
+                                                    req.type.includes('Advance') ? '/expense_req_details' :
+                                                        '/expense_req_details';
                                                 navigate(path, { state: { requestId: req.id } });
                                             };
                                             return (
-                                                <div 
-                                                    key={idx} 
+                                                <div
+                                                    key={idx}
                                                     onClick={handleClick}
                                                     className="p-4 rounded-[20px] bg-[#F8FAFD] border border-[#EFF3F8] hover:border-[#0085db]/30 hover:bg-white hover:shadow-sm transition-all group cursor-pointer"
                                                 >
@@ -1540,8 +1673,8 @@ const ExpensesDashboard = () => {
                                                         <div>
                                                             <div className="flex items-center gap-2 mb-1">
                                                                 <span className={`text-[9px] font-black uppercase tracking-[0.1em] px-2 py-0.5 rounded-full ${req.type.includes('Travel') ? 'bg-blue-50 text-blue-600' :
-                                                                        req.type.includes('Advance') ? 'bg-amber-50 text-amber-600' :
-                                                                            'bg-purple-50 text-purple-600'
+                                                                    req.type.includes('Advance') ? 'bg-amber-50 text-amber-600' :
+                                                                        'bg-purple-50 text-purple-600'
                                                                     }`}>
                                                                     {req.type}
                                                                 </span>
@@ -1608,11 +1741,11 @@ const ExpensesDashboard = () => {
                                             </div>
 
                                             {/* Arrow Button */}
-                                            <button 
+                                            <button
                                                 onClick={() => {
-                                                    const path = item.type === 'Travel Request' ? '/travel_req_details' :
-                                                                 item.type === 'Advance Request' ? '/advance_req_details' :
-                                                                 '/accommodation_req_details';
+                                                    const path = item.type === 'Travel Request' ? '/expense_req_details' :
+                                                        item.type === 'Advance Request' ? '/expense_req_details' :
+                                                            '/expense_req_details';
                                                     navigate(path);
                                                 }}
                                                 className="w-9 h-9 rounded-xl border border-[#EFF3F8] flex items-center justify-center text-muted hover:text-[#0085db] hover:border-[#0085db]/20 hover:bg-[#F8FAFD] transition-all"
@@ -1741,6 +1874,46 @@ const ExpensesDashboard = () => {
                                                     statusLabel: 'Deleted',
                                                     expenses: monthlyExpenses,
                                                     getDateValue: (expense) => expense.deletedAt || expense.deleted_at || expense.created_at || expense.createdAt,
+                                                    columns: [
+                                                        {
+                                                            label: 'From',
+                                                            value: (expense) => {
+                                                                const date = parseFlexibleDate(expense.startDate || expense.from || expense.start_date || expense.fromDate || expense.from_date);
+                                                                return date ? date.toLocaleDateString('en-IN') : '-';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'To',
+                                                            value: (expense) => {
+                                                                const date = parseFlexibleDate(expense.endDate || expense.to || expense.end_date || expense.toDate || expense.to_date);
+                                                                return date ? date.toLocaleDateString('en-IN') : '-';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'Trip Purpose',
+                                                            value: (expense) => expense.tripPurpose || expense.purpose || expense.title || 'N/A',
+                                                        },
+                                                        {
+                                                            label: 'Deleted Details',
+                                                            value: (expense) => expense.deletedReason || 'No reason provided',
+                                                        },
+                                                        {
+                                                            label: 'Deleted By',
+                                                            value: (expense) => {
+                                                                const deleterName = expense.deleter ? `${expense.deleter.firstName || ''} ${expense.deleter.lastName || ''}`.trim() : '';
+                                                                return deleterName || expense.deletedBy || expense.deleted_by || 'N/A';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'Status',
+                                                            value: (expense) => String(expense.status || 'Deleted').replace(/_/g, ' '),
+                                                        },
+                                                        {
+                                                            label: 'Amount',
+                                                            value: (expense) => `Rs. ${Number(getExpenseAmount(expense) || 0).toFixed(2)}`,
+                                                        },
+                                                    ],
+                                                    amountAccessor: (expense) => getExpenseAmount(expense),
                                                 });
                                             }}
                                         >

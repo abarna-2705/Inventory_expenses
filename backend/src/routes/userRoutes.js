@@ -7,9 +7,11 @@ const { auth, authorize, requireMinRole } = require('../middleware/auth');
 const { userValidations, commonValidations, checkValidationResult } = require('../middleware/validation');
 const Department = require('../models/Department');
 const NewUser = require('../models/NewUser');
-// const { sendEmail } = require('../services/emailService');
 const { sendEmail } = require('../utils/emailService');
 const { sequelize } = require('../config/database');
+const { sendPushNotification } = require('../services/fcmService');
+const { notifyManagersAndCeo, NotificationTypes, createAndDispatchNotifications } = require('../services/notificationService');
+const { normalizeModulePermission } = require('../utils/modulePermission');
 
 const router = express.Router();
 
@@ -297,6 +299,7 @@ router.post('/', async (req, res) => {
       managerType,
       managerId,
       phone,
+      modulePermission,
     } = req.body;
 
     // 🔹 Check if username exists
@@ -335,12 +338,28 @@ router.post('/', async (req, res) => {
       firstName,
       lastName,
       role,
+      modulePermission: normalizeModulePermission(modulePermission, role),
       department: department || null,
       location: location || null,
       managerType: managerType || null,
       managerId: validManagerId,
       phone: phone || null,
     });
+
+    // Notify all CEO users about the new account awaiting approval
+    try {
+      const ceos = await NewUser.findAll({ where: { role: 'CEO', isActive: true } });
+      const ceoIds = ceos.map(c => c.id).filter(Boolean);
+      const createdByName = req.user ? `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() : 'Admin';
+      const notifTitle = '👤 New User Created - Awaiting Your Approval';
+      const notifBody = `${firstName} ${lastName} (${role}) has been created by ${createdByName} and is awaiting your approval to login.`;
+      if (ceoIds.length > 0) {
+        sendPushNotification({ userIds: ceoIds, title: notifTitle, body: notifBody, data: { type: 'USER_CREATED', userId: String(newUser.id) } })
+          .catch(err => console.error('[FCM] New user CEO notification failed:', err.message));
+      }
+    } catch (notifErr) {
+      console.error('[Notification] Failed to notify CEO of new user:', notifErr.message);
+    }
 
     res.status(201).json({
       success: true,
@@ -411,7 +430,7 @@ router.put('/:id',
   checkValidationResult,
   asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { firstName, lastName, role, department, phone, email, isActive, profileImage, managerId } = req.body;
+    const { firstName, lastName, role, department, phone, email, isActive, profileImage, managerId, modulePermission } = req.body;
 
     const user = await NewUser.findByPk(id);
 
@@ -438,12 +457,28 @@ router.put('/:id',
     if (req.user.role === 'ADMIN' || req.user.role === 'CEO') {
 
       if (role !== undefined) updateData.role = role;
+      if (modulePermission !== undefined) {
+        updateData.modulePermission = normalizeModulePermission(modulePermission, role || user.role);
+      }
 
       if (managerId !== undefined) updateData.managerId = managerId ? Number(managerId) : null;
 
       if (isActive !== undefined) {
 
         updateData.isActive = isActive;
+
+        if (isActive === true && user.isApproved === false) {
+          if (user.role === 'CEO') {
+            const isDefaultCeo = (req.user.email && req.user.email.toLowerCase() === 'ceo@company.com') || (req.user.username && req.user.username.toLowerCase() === 'ceo') || req.user.id === 2;
+            
+            if (!isDefaultCeo) {
+              return res.status(403).json({
+                success: false,
+                message: 'Only the default CEO is authorized to approve new CEO accounts'
+              });
+            }
+          }
+        }
 
         // CEO approving user
         if (req.user.role === "CEO" && isActive === true && user.isApproved === false) {
@@ -498,6 +533,14 @@ router.put('/:id',
           } catch (err) {
             console.error("Approval email failed:", err);
           }
+
+          // Send push notification to the newly approved user
+          sendPushNotification({
+            userIds: [user.id],
+            title: '✅ Account Approved!',
+            body: `Welcome! Your account has been approved by the CEO. You can now login to the Inventory Management Application.`,
+            data: { type: 'USER_APPROVED', userId: String(user.id) }
+          }).catch(err => console.error('[FCM] Approval push notification failed:', err.message));
         }
 
       }
@@ -546,65 +589,124 @@ router.delete('/:id/permanent',
       });
     }
 
-    // Use sqlite3 directly so we can disable FK enforcement before the transaction
-    const sqlite3 = require('sqlite3');
-    const dbPath = process.env.SQLITE_STORAGE || sequelize.options.storage;
-    await new Promise((resolve, reject) => {
-      const db = new sqlite3.Database(dbPath);
-      const run = (sql, params) => new Promise((res, rej) =>
-        db.run(sql, params || [], function(e) { e ? rej(e) : res(this); })
-      );
-      const all = (sql, params) => new Promise((res, rej) =>
-        db.all(sql, params || [], (e, rows) => e ? rej(e) : res(rows))
-      );
+    const isSqlite = sequelize.options.dialect === 'sqlite';
 
-      (async () => {
-        // Dynamically discover all FK references to new_users
-        const tables = await all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
-        const cleanupPlan = [];
-        for (const { name: tableName } of tables) {
-          const fks = await all(`PRAGMA foreign_key_list("${tableName}")`);
-          const refs = fks.filter(fk => fk.table === 'new_users');
-          if (!refs.length) continue;
-          const cols = await all(`PRAGMA table_info("${tableName}")`);
-          const colMap = {};
-          cols.forEach(c => { colMap[c.name] = c; });
-          for (const fk of refs) {
-            cleanupPlan.push({
-              tableName,
-              colName: fk.from,
-              isNotNull: colMap[fk.from]?.notnull === 1
+    if (isSqlite) {
+      // Use sqlite3 directly so we can disable FK enforcement before the transaction
+      const sqlite3 = require('sqlite3');
+      const dbPath = process.env.SQLITE_STORAGE || sequelize.options.storage;
+      await new Promise((resolve, reject) => {
+        const db = new sqlite3.Database(dbPath);
+        const run = (sql, params) => new Promise((res, rej) =>
+          db.run(sql, params || [], function(e) { e ? rej(e) : res(this); })
+        );
+        const all = (sql, params) => new Promise((res, rej) =>
+          db.all(sql, params || [], (e, rows) => e ? rej(e) : res(rows))
+        );
+
+        (async () => {
+          // Dynamically discover all FK references to new_users
+          const tables = await all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
+          const cleanupPlan = [];
+          for (const { name: tableName } of tables) {
+            const fks = await all(`PRAGMA foreign_key_list("${tableName}")`);
+            const refs = fks.filter(fk => fk.table === 'new_users');
+            if (!refs.length) continue;
+            const cols = await all(`PRAGMA table_info("${tableName}")`);
+            const colMap = {};
+            cols.forEach(c => { colMap[c.name] = c; });
+            for (const fk of refs) {
+              cleanupPlan.push({
+                tableName,
+                colName: fk.from,
+                isNotNull: colMap[fk.from]?.notnull === 1
+              });
+            }
+          }
+
+          // Disable FK enforcement (must be outside any transaction in SQLite)
+          await run('PRAGMA foreign_keys = OFF');
+          await run('BEGIN');
+          try {
+            // First DELETE rows where FK column is NOT NULL
+            for (const { tableName, colName, isNotNull } of cleanupPlan) {
+              if (isNotNull) {
+                await run(`DELETE FROM "${tableName}" WHERE "${colName}" = ?`, [id]);
+              }
+            }
+            // Then nullify nullable FK columns
+            for (const { tableName, colName, isNotNull } of cleanupPlan) {
+              if (!isNotNull) {
+                await run(`UPDATE "${tableName}" SET "${colName}" = NULL WHERE "${colName}" = ?`, [id]);
+              }
+            }
+            await run('DELETE FROM new_users WHERE id = ?', [id]);
+            await run('COMMIT');
+          } catch (e) {
+            await run('ROLLBACK');
+            throw e;
+          } finally {
+            await run('PRAGMA foreign_keys = ON');
+            db.close();
+          }
+        })().then(resolve).catch(reject);
+      });
+    } else {
+      // MySQL or other dialect
+      // Dynamically discover all FK references to new_users using INFORMATION_SCHEMA
+      const cleanupPlan = await sequelize.query(`
+        SELECT 
+          k.TABLE_NAME AS tableName,
+          k.COLUMN_NAME AS colName,
+          c.IS_NULLABLE AS isNullable
+        FROM
+          INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+        JOIN
+          INFORMATION_SCHEMA.COLUMNS c ON k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_SCHEMA = c.TABLE_SCHEMA
+        WHERE
+          k.REFERENCED_TABLE_NAME = 'new_users' AND
+          k.REFERENCED_TABLE_SCHEMA = DATABASE();
+      `, { type: sequelize.QueryTypes.SELECT });
+
+      const transaction = await sequelize.transaction();
+      try {
+        // Disabling foreign key checks in MySQL for safe delete
+        await sequelize.query('SET FOREIGN_KEY_CHECKS = 0', { transaction });
+
+        // First DELETE rows where FK column is NOT NULL (isNullable === 'NO')
+        for (const { tableName, colName, isNullable } of cleanupPlan) {
+          if (isNullable === 'NO') {
+            await sequelize.query(`DELETE FROM \`${tableName}\` WHERE \`${colName}\` = :id`, {
+              replacements: { id },
+              transaction
             });
           }
         }
 
-        // Disable FK enforcement (must be outside any transaction in SQLite)
-        await run('PRAGMA foreign_keys = OFF');
-        await run('BEGIN');
-        try {
-          // First DELETE rows where FK column is NOT NULL
-          for (const { tableName, colName, isNotNull } of cleanupPlan) {
-            if (isNotNull) {
-              await run(`DELETE FROM "${tableName}" WHERE "${colName}" = ?`, [id]);
-            }
+        // Then nullify nullable FK columns (isNullable === 'YES')
+        for (const { tableName, colName, isNullable } of cleanupPlan) {
+          if (isNullable === 'YES') {
+            await sequelize.query(`UPDATE \`${tableName}\` SET \`${colName}\` = NULL WHERE \`${colName}\` = :id`, {
+              replacements: { id },
+              transaction
+            });
           }
-          // Then nullify nullable FK columns
-          for (const { tableName, colName, isNotNull } of cleanupPlan) {
-            if (!isNotNull) {
-              await run(`UPDATE "${tableName}" SET "${colName}" = NULL WHERE "${colName}" = ?`, [id]);
-            }
-          }
-          await run('DELETE FROM new_users WHERE id = ?', [id]);
-          await run('COMMIT');
-        } catch (e) {
-          await run('ROLLBACK');
-          throw e;
-        } finally {
-          await run('PRAGMA foreign_keys = ON');
-          db.close();
         }
-      })().then(resolve).catch(reject);
-    });
+
+        // Finally delete from new_users
+        await sequelize.query('DELETE FROM new_users WHERE id = :id', {
+          replacements: { id },
+          transaction
+        });
+
+        await sequelize.query('SET FOREIGN_KEY_CHECKS = 1', { transaction });
+        await transaction.commit();
+      } catch (err) {
+        await sequelize.query('SET FOREIGN_KEY_CHECKS = 1', { transaction }).catch(() => {});
+        await transaction.rollback();
+        throw err;
+      }
+    }
 
     res.json({
       success: true,

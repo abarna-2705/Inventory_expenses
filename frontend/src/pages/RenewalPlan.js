@@ -22,6 +22,9 @@ const RenewalPlan = () => {
     const [assetView, setAssetView] = useState('station'); // 'station' | 'employee'
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
+    const [deletePlanDialogOpen, setDeletePlanDialogOpen] = useState(false);
+    const [planToDelete, setPlanToDelete] = useState(null);
+
     useEffect(() => {
         fetchPlans();
     }, []);
@@ -73,15 +76,23 @@ const RenewalPlan = () => {
         setSelectedPlan(null);
     };
 
-    const handleDeletePlan = async (id) => {
-        if (window.confirm("Are you sure you want to delete this renewal plan?")) {
-            try {
-                await api.delete(`/renewal-plans/${id}`);
-                setDeleteSuccess(true);
-                fetchPlans();
-            } catch (err) {
-                setSnackbar({ open: true, message: 'Error deleting plan', severity: 'error' });
-            }
+    const handleDeletePlan = (id) => {
+        const plan = plans.find(p => p.id === id);
+        setPlanToDelete(plan || { id });
+        setDeletePlanDialogOpen(true);
+    };
+
+    const handleConfirmDeletePlan = async () => {
+        if (!planToDelete) return;
+        try {
+            await api.delete(`/renewal-plans/${planToDelete.id}`);
+            setDeleteSuccess(true);
+            fetchPlans();
+        } catch (err) {
+            setSnackbar({ open: true, message: 'Error deleting plan', severity: 'error' });
+        } finally {
+            setDeletePlanDialogOpen(false);
+            setPlanToDelete(null);
         }
     };
 
@@ -483,6 +494,19 @@ const RenewalPlan = () => {
                 </DialogContent>
                 <DialogActions sx={{ p: 3 }}>
                     <Button onClick={handleCloseViewDialog} variant="soft" sx={{ borderRadius: '12px', px: 4, backgroundColor: '#f1f5f9' }}>Close</Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog open={deletePlanDialogOpen} onClose={() => setDeletePlanDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}>
+                <DialogTitle sx={{ fontWeight: 700 }}>Delete Renewal Plan</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Are you sure you want to delete <strong>{planToDelete?.plan_name || 'this renewal plan'}</strong>?
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={() => setDeletePlanDialogOpen(false)}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmDeletePlan}>Delete</Button>
                 </DialogActions>
             </Dialog>
 

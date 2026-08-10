@@ -200,7 +200,13 @@ const Login = () => {
             Forgot password?
           </Link>
 
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 3 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 3, flexDirection: 'column', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
+              <input type="checkbox" id="remember_mobile" style={{ marginRight: '8px' }} />
+              <Typography variant="body2" sx={{ color: '#667085', fontWeight: 500 }}>
+                Remember this Device
+              </Typography>
+            </Box>
             <Button
               type="submit"
               variant="contained"

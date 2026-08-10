@@ -55,8 +55,9 @@ import {
 	Done as DoneIcon,
 	ArrowBack as ArrowBackIcon,
 	ArrowForward as ArrowForwardIcon,
+	Cancel as CancelIcon,
 } from '@mui/icons-material';
-import { travelRequestAPI, userAPI, expensesDashboardAPI } from '../../services/api';
+import { travelRequestAPI, userAPI, expensesDashboardAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
 	BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, ResponsiveContainer,
 	PieChart, Pie, Cell, Tooltip as RechartsTooltip
@@ -80,6 +81,7 @@ const getStatusChipSx = (status) => {
 	const v = String(status || '').toLowerCase();
 	if (v === 'approved') return { bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' };
 	if (v === 'rejected') return { bgcolor: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' };
+	if (v === 'cancelled') return { bgcolor: '#fef2f2', color: '#dc2626', border: '1px solid #fecdd3' };
 	if (v.includes('pending')) return { bgcolor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' };
 	if (v === 'draft') return { bgcolor: '#e2e8f0', color: '#334155', border: '1px solid #cbd5e1' };
 	return { bgcolor: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' };
@@ -172,11 +174,188 @@ const TABS = [
 	{ key: 'approved', label: 'Approved' },
 	{ key: 'rejected', label: 'Rejected' },
 	{ key: 'returned', label: 'Returned' },
+	{ key: 'cancelled', label: 'Cancelled' },
 ];
+
+const buildApprovalFlowSteps = (req, approvalSettings = []) => {
+	const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
+	const creatorRole = (req.requester?.role || '').toUpperCase();
+	const creatorDept = (req.requester?.department || '').toLowerCase();
+	const creatorIsAccounts = creatorDept === 'accounts' || creatorDept === 'finance';
+
+	const isRejected = req.status === 'rejected';
+	const isReturned = req.status === 'returned';
+	const isCancelled = req.status === 'cancelled';
+
+	const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+
+	const actionName = isRejected ? rejecterName : returnerName;
+	const actionReason = req.rejected_comments || req.return_comments || req.approvalComments || 'No reason provided';
+
+	const fmtDate = (d) => {
+		if (!d) return null;
+		const parsed = new Date(d);
+		if (Number.isNaN(parsed.getTime())) return String(d);
+		return parsed.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+	};
+
+	const actionDate = fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at);
+
+	const createdNode = {
+		label: 'Request Created',
+		name: creatorName,
+		date: fmtDate(req.createdAt || req.created_at),
+		done: true,
+		active: false,
+		status: 'done',
+		color: '#10b981',
+		reason: null
+	};
+
+	const managerNode = {
+		id: 'manager',
+		label: 'Manager Approval',
+		name: req.managerApproval?.approverName || null,
+		date: fmtDate(req.managerApproval?.date),
+		done: !!req.managerApproval,
+		active: req.status === 'pending_manager',
+		status: req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting'),
+		color: req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const priceNode = {
+		id: 'price',
+		label: 'Price Check',
+		name: req.financeApproval?.approverName || null,
+		date: fmtDate(req.financeApproval?.date),
+		done: !!req.financeApproval,
+		active: req.status === 'price_checking',
+		status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : 'waiting'),
+		color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ceoNode = {
+		id: 'ceo',
+		label: 'CEO Approval',
+		name: req.ceoApproval?.approverName || null,
+		date: fmtDate(req.ceoApproval?.date),
+		done: !!req.ceoApproval,
+		active: req.status === 'pending_ceo',
+		status: req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : 'waiting'),
+		color: req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ticketNode = {
+		id: 'ticket',
+		label: 'Ticket Booked',
+		name: ['approved', 'confirmed'].includes(req.status) ? (req.financeApproval?.approverName || 'Finance') : null,
+		date: ['approved', 'confirmed'].includes(req.status) ? fmtDate(req.updatedAt || req.updated_at) : null,
+		done: ['approved', 'confirmed'].includes(req.status),
+		active: req.status === 'pending_ticket_send',
+		status: ['approved', 'confirmed'].includes(req.status) ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : 'waiting'),
+		color: ['approved', 'confirmed'].includes(req.status) ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
+		reason: null
+	};
+
+	// Determine if CEO approval is required using admin settings
+	const moduleSetting = (approvalSettings || []).find(s => String(s.module || '').toLowerCase() === 'travel');
+	const amountForDecision = Number(req.totalAmount) || 0;
+	const compareByOp = (op, a, b) => {
+		const A = Number(a || 0);
+		const B = Number(b || 0);
+		switch (op) {
+			case 'gt': return A > B;
+			case 'gte': return A >= B;
+			case 'eq': return A === B;
+			case 'lte': return A <= B;
+			case 'lt': return A < B;
+			default: return A >= B;
+		}
+	};
+	const shouldRequireCeo = moduleSetting ? (Boolean(moduleSetting.ceoApprovalEnabled) && compareByOp(moduleSetting.ceoComparison || 'gte', amountForDecision, moduleSetting.ceoAmountThreshold || 0)) : true;
+
+	let flow = [createdNode];
+
+	if (creatorRole === 'STAFF' && !creatorIsAccounts) {
+		flow.push(priceNode, managerNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'MANAGER' && !creatorIsAccounts) {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'CEO') {
+		flow.push(ticketNode);
+	} else if (creatorRole === 'ADMIN') {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole !== 'MANAGER') {
+		flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole === 'MANAGER') {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else {
+		flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	}
+
+	if (isRejected || isReturned) {
+		const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
+		const rejectionColor = isRejected ? '#dc2626' : '#d97706';
+		let cutIdx = -1;
+		if (req.status === 'pending_manager') {
+			cutIdx = flow.findIndex(n => n.id === 'manager');
+		} else if (req.status === 'price_checking') {
+			cutIdx = flow.findIndex(n => n.id === 'price');
+		} else if (req.status === 'pending_ceo') {
+			cutIdx = flow.findIndex(n => n.id === 'ceo');
+		} else if (req.status === 'pending_ticket_send') {
+			cutIdx = flow.findIndex(n => n.id === 'ticket');
+		}
+		if (cutIdx === -1) {
+			cutIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		}
+		if (cutIdx !== -1) {
+			flow[cutIdx] = {
+				...flow[cutIdx],
+				label: `${flow[cutIdx].label} — ${rejectionActionLabel}`,
+				name: actionName,
+				date: actionDate,
+				reason: actionReason,
+				done: false,
+				active: false,
+				status: isRejected ? 'rejected' : 'returned',
+				isError: true,
+				color: rejectionColor
+			};
+			flow = flow.slice(0, cutIdx + 1);
+		}
+	}
+
+	if (isCancelled) {
+		const activeIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		const cancelStep = {
+			label: 'Request Cancelled',
+			name: creatorName,
+			date: fmtDate(req.cancelledAt),
+			reason: req.cancelReason || 'No reason provided',
+			done: false,
+			active: false,
+			status: 'cancelled',
+			isError: true,
+			color: '#dc2626'
+		};
+		if (activeIdx !== -1) {
+			flow[activeIdx] = cancelStep;
+			flow = flow.slice(0, activeIdx + 1);
+		} else {
+			flow.push(cancelStep);
+		}
+	}
+
+	return flow;
+};
 
 // --- Row Component for Collapsible Table --------------------------------------
 
-const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleApprove, setReasonModal, setTicketModal, handleShareTicket }) => {
+const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleCancelReq, handleApprove, setReasonModal, setTicketModal, handleShareTicket, approvalSettings }) => {
 	const [open, setOpen] = useState(false);
 	const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
 	const isIphoneCompact = useMediaQuery('(max-width:301px)');
@@ -185,70 +364,24 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 	const trNumber = req.TRnumber || req.requestCode || '-';
 	const isRejected = req.status === 'rejected';
 	const isReturned = req.status === 'returned';
+	const isCancelled = req.status === 'cancelled';
 	const isTicketStage = ['pending_ticket_send', 'approved', 'confirmed'].includes(req.status);
 	const isCeoStage = ['pending_ceo', 'pending_ticket_send', 'approved', 'confirmed', 'rejected', 'returned'].includes(req.status);
 	const isFinanceStage = ['price_checking'].includes(req.status);
 
+	const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
+	const fmtDate = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+
 	// Always start with Request Created, then show all steps in order, with approvers and status
-	const creatorRole = req.requester?.role?.toUpperCase() || '';
-	const creatorDept = (req.requester?.department || '').toLowerCase();
-	const steps = [];
-	steps.push({
-		label: 'Request Created',
-		show: true,
-		done: true,
-		active: false,
-		name: req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : null,
-		date: formatDateDisplay(req.createdAt || req.created_at),
-	});
+	const creatorRole = (req.requester?.role || '').toUpperCase();
 
-	// Manager Approval (if not CEO/Admin/Finance staff)
-	if (!['CEO', 'ADMIN'].includes(creatorRole) && !(creatorDept === 'accounts' || creatorDept === 'finance')) {
-		steps.push({
-			label: 'Manager Approval',
-			show: true,
-			done: !!req.managerApproval,
-			active: req.status === 'pending_manager',
-			name: req.managerApproval?.approverName || null,
-			date: formatDateDisplay(req.managerApproval?.date),
-		});
-	}
+	const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const actionName = isRejected ? rejecterName : returnerName;
+	const actionDate = formatDateDisplay(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at);
+	const actionReason = req.rejected_comments || req.return_comments || req.approvalComments || 'No reason provided';
 
-	// Price Check (if not CEO or Finance staff)
-	if (!['CEO'].includes(creatorRole) && (creatorRole !== 'MANAGER' || creatorDept === 'accounts' || creatorDept === 'finance' || creatorRole === 'ADMIN' || creatorDept === 'admin' || creatorDept === 'accounts' || creatorDept === 'finance')) {
-		steps.push({
-			label: 'Price Check',
-			show: true,
-			done: !!req.financeApproval,
-			active: req.status === 'price_checking',
-			name: req.financeApproval?.approverName || null,
-			date: formatDateDisplay(req.financeApproval?.date),
-		});
-	}
-
-	// CEO Approval (if not CEO)
-	if (creatorRole !== 'CEO') {
-		steps.push({
-			label: 'CEO Approval',
-			show: true,
-			done: !!req.ceoApproval,
-			active: req.status === 'pending_ceo',
-			name: req.ceoApproval?.approverName || null,
-			date: formatDateDisplay(req.ceoApproval?.date),
-		});
-	}
-
-	// Ticket Booked (always last)
-	steps.push({
-		label: 'Ticket Booked',
-		show: true,
-		done: ['approved', 'confirmed'].includes(req.status),
-		active: req.status === 'pending_ticket_send',
-		name: req.financeApproval?.approverName || null,
-		date: formatDateDisplay(req.updatedAt || req.updated_at),
-	});
-
-	const flowSteps = steps;
+	const flowSteps = buildApprovalFlowSteps(req, approvalSettings);
 
 	const canAct = (
 		user?.role === 'ADMIN' ||
@@ -307,6 +440,14 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 				<Tooltip title="Share Ticket">
 					<IconButton size="small" onClick={(e) => handleShareTicket(e, req)} sx={{ color: '#0ea5e9', '&:hover': { color: '#0284c7' } }}>
 						<ShareIcon sx={{ fontSize: 18 }} />
+					</IconButton>
+				</Tooltip>
+			)}
+
+			{user?.id === req.userId && !['APPROVED', 'REJECTED', 'CANCELLED'].includes(String(req.status).toUpperCase()) && (
+				<Tooltip title="Cancel Request">
+					<IconButton size="small" onClick={() => handleCancelReq(req)} sx={{ color: '#f59e0b', '&:hover': { color: '#ffa200' } }}>
+						<CancelIcon sx={{ fontSize: 18 }} />
 					</IconButton>
 				</Tooltip>
 			)}
@@ -411,36 +552,28 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 
 							<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
 								<Typography sx={{ fontWeight: 800, fontSize: 13, color: '#334155' }}>Approval Flow</Typography>
-								{(isRejected || isReturned) && (
+								{(isRejected || isReturned || isCancelled) && (
 									<Chip
 										size="small"
-										label={isRejected ? 'Rejected' : 'Returned'}
-										sx={{ bgcolor: isRejected ? '#fee2e2' : '#fffbeb', color: isRejected ? '#b91c1c' : '#b45309', fontWeight: 700 }}
+										label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'}
+										sx={{ bgcolor: isRejected ? '#fee2e2' : isReturned ? '#fffbeb' : '#fef2f2', color: isRejected ? '#b91c1c' : isReturned ? '#b45309' : '#dc2626', fontWeight: 700 }}
 									/>
 								)}
 							</Box>
 
 							<Stepper orientation="horizontal" alternativeLabel sx={{ '& .MuiStepLabel-label': { fontSize: 11, fontWeight: 700 } }}>
 								{flowSteps.map((step, stepIndex) => (
-									<Step key={`${step.label}-${stepIndex}`} active={step.active} completed={step.done}>
-										<StepLabel>
+									<Step key={`${step.label}-${stepIndex}`} active={step.active} completed={step.done} error={step.isError}>
+										<StepLabel error={step.isError} StepIconProps={{ sx: { color: `${step.color} !important` } }}>
 											{step.label}
-											{step.name && (
-												<Typography sx={{ fontSize: 10, color: '#64748b', mt: 0.4 }}>{step.name}</Typography>
-											)}
-											{step.date && (
-												<Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{step.date}</Typography>
-											)}
+											{step.name && <Typography sx={{ fontSize: 10, color: '#64748b', mt: 0.4 }}>{step.name}</Typography>}
+											{step.date && <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{step.date}</Typography>}
 										</StepLabel>
 									</Step>
 								))}
 							</Stepper>
 
-							{(isRejected || isReturned) && req.approvalComments && (
-								<Alert sx={{ mt: 2 }} severity={isRejected ? 'error' : 'warning'}>
-									{req.approvalComments}
-								</Alert>
-							)}
+
 						</Box>
 					</Collapse>
 				</TableCell>
@@ -541,7 +674,11 @@ const TravelReqDetails = () => {
 	const [selectedRequest, setSelectedRequest] = useState(null);
 	const [viewOpen, setViewOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [cancelOpen, setCancelOpen] = useState(false);
 	const [isDeleting, setIsDeleting] = useState(false);
+	const [isCanceling, setIsCanceling] = useState(false);
+	const [cancelReason, setCancelReason] = useState('');
+
 	const user = useSelector((state) => state.auth.user);
 
 
@@ -784,6 +921,7 @@ const TravelReqDetails = () => {
 	const [toDate, setToDate] = useState(null);
 	const [anchorElDate, setAnchorElDate] = useState(null);
 	const [availableUsers, setAvailableUsers] = useState([]);
+	const [approvalSettings, setApprovalSettings] = useState([]);
 
 	const selectedDateRange = useMemo(() => ({
 		startDate: fromDate || new Date(),
@@ -873,6 +1011,14 @@ const TravelReqDetails = () => {
 				if (analyticsRes.data.success) {
 					setAnalyticsData(analyticsRes.data.data);
 				}
+
+				// 4. Fetch approval flow settings
+				try {
+					const settingsRes = await approvalFlowSettingsAPI.getSettings().catch(() => null);
+					if (settingsRes?.data?.success) setApprovalSettings(settingsRes.data.data || []);
+				} catch (e) {
+					// ignore
+				}
 			} catch (error) {
 				console.error('? Error fetching data:', error);
 				setSnackbar({
@@ -895,6 +1041,7 @@ const TravelReqDetails = () => {
 		approved: requests.filter((r) => r.status === 'approved').length,
 		rejected: requests.filter((r) => r.status === 'rejected').length,
 		returned: requests.filter((r) => r.status === 'returned').length,
+		cancelled: requests.filter((r) => r.status === 'cancelled').length,
 	}), [requests]);
 
 	const filteredRequests = useMemo(() => {
@@ -905,7 +1052,8 @@ const TravelReqDetails = () => {
 				(activeTab === 'pending' && String(req.status).includes('pending')) ||
 				(activeTab === 'approved' && req.status === 'approved') ||
 				(activeTab === 'rejected' && req.status === 'rejected') ||
-				(activeTab === 'returned' && req.status === 'returned');
+				(activeTab === 'returned' && req.status === 'returned') ||
+				(activeTab === 'cancelled' && req.status === 'cancelled');
 
 			// Search Filter
 			const q = search.toLowerCase();
@@ -998,6 +1146,12 @@ const TravelReqDetails = () => {
 		setDeleteOpen(true);
 	};
 
+	const handleCancelReq = (request) => {
+		setCancelOpen(true);
+		setSelectedRequest(request);
+	}
+
+
 	const handleConfirmDelete = async () => {
 		if (!selectedRequest?.id) return;
 
@@ -1016,6 +1170,30 @@ const TravelReqDetails = () => {
 			});
 		} finally {
 			setIsDeleting(false);
+		}
+	};
+
+	const handleConfirmCancel = async () => {
+		console.log('Canceling request with reason:', cancelReason);
+		if (!selectedRequest?.id) {
+			console.log('Bailing out — no selectedRequest.id!'); // add this
+			return;
+		}
+		if (!cancelReason.trim()) {
+			setSnackbar({ open: true, message: 'Please enter a reason for cancellation', severity: 'warning' });
+			return;
+		}
+		setIsCanceling(true);
+		try {
+			await travelRequestAPI.cancelRequest(selectedRequest.id, cancelReason.trim());
+			setSnackbar({ open: true, message: 'Request cancelled successfully', severity: 'success' });
+			setCancelOpen(false);
+			setCancelReason('');
+			fetchRequests();
+		} catch (error) {
+			setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to cancel request', severity: 'error' });
+		} finally {
+			setIsCanceling(false);
 		}
 	};
 
@@ -1766,6 +1944,7 @@ const TravelReqDetails = () => {
 											handleView={handleView}
 											handleEdit={handleEdit}
 											handleAskDelete={handleAskDelete}
+											handleCancelReq={handleCancelReq}
 											handleApprove={handleApprove}
 											setReasonModal={setReasonModal}
 											setTicketModal={setTicketModal}
@@ -2101,102 +2280,41 @@ const TravelReqDetails = () => {
 										const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
 										const fmtDate = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
 
-										const STATUS_ORDER = ['pending_manager', 'pending_ceo', 'pending_finance', 'pending_ticket_send', 'approved'];
+										const creatorRole = (req.requester?.role || '').toUpperCase();
 										const isRejected = req.status === 'rejected';
 										const isReturned = req.status === 'returned';
+										const isCancelled = req.status === 'cancelled';
 
-										// Dedicated fields for rejection/return history
-										const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || 'Approver');
-										const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || 'Approver');
+										const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+										const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
 
-										const rejectedAtManager = (isRejected || isReturned) && !req.managerApproval;
-										const rejectedAtCeo = (isRejected || isReturned) && req.managerApproval && !req.ceoApproval;
-										const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
-										const rejectionColor = isRejected ? '#dc2626' : '#d97706';
-
-										const steps = [
-											{
-												label: 'Request Created',
-												name: creatorName,
-												date: fmtDate(req.createdAt || req.created_at),
-												status: 'done',
-												color: '#10b981',
-											},
-											{
-												label: rejectedAtManager ? `Manager — ${rejectionActionLabel}` : 'Manager Approval',
-												name: rejectedAtManager ? (isRejected ? rejecterName : returnerName) : (req.managerApproval?.approverName || null),
-												date: rejectedAtManager ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.managerApproval?.date),
-												status: rejectedAtManager ? (isRejected ? 'rejected' : 'returned') : (req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting')),
-												color: rejectedAtManager ? rejectionColor : (req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af')),
-												reason: rejectedAtManager ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-											},
-											{
-												label: rejectedAtCeo ? `CEO — ${rejectionActionLabel}` : 'CEO Approval',
-												name: rejectedAtCeo ? (isRejected ? rejecterName : returnerName) : (req.ceoApproval?.approverName || null),
-												date: rejectedAtCeo ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.ceoApproval?.date),
-												status: rejectedAtCeo ? (isRejected ? 'rejected' : 'returned') : (req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : (req.managerApproval ? 'waiting' : 'hidden'))),
-												color: rejectedAtCeo ? rejectionColor : (req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af')),
-												reason: rejectedAtCeo ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-											},
-											{
-												label: 'Finance Price Check',
-												name: req.financeApproval?.approverName || null,
-												date: fmtDate(req.financeApproval?.date),
-												status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : ((isRejected || isReturned) ? 'hidden' : (req.ceoApproval ? 'waiting' : 'hidden'))),
-												color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
-											},
-											{
-												label: 'Ticket Sent & Approved',
-												name: req.status === 'approved' ? (req.financeApproval?.approverName || 'Finance') : null,
-												date: req.status === 'approved' ? fmtDate(req.updatedAt || req.updated_at) : null,
-												status: req.status === 'approved' ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : ((isRejected || isReturned) ? 'hidden' : 'waiting')),
-												color: req.status === 'approved' ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
-											},
-										];
+										const steps = buildApprovalFlowSteps(req, approvalSettings);
 
 										return (
 											<Box sx={{ border: '1px solid #e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
 												<Box sx={{ px: 2, py: 1, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
 													<Typography sx={{ fontWeight: 700, fontSize: 13, color: '#374151' }}>Approval Progress</Typography>
-													{(isRejected || isReturned) && (
-														<Chip
-															size="small"
-															label={isRejected ? 'Rejected' : 'Returned'}
-															sx={{ bgcolor: isRejected ? '#fef2f2' : '#fffbeb', color: isRejected ? '#dc2626' : '#d97706', fontWeight: 700, fontSize: 11 }}
-														/>
+													{(isRejected || isReturned || isCancelled) && (
+														<Chip size="small" label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'}
+															sx={{ bgcolor: isRejected ? '#fee2e2' : isReturned ? '#fffbeb' : '#fef2f2', color: isRejected ? '#b91c1c' : isReturned ? '#b45309' : '#dc2626', fontWeight: 700 }} />
 													)}
 												</Box>
 												<Box sx={{ p: 2 }}>
-													{(isRejected || isReturned) && req.approvalComments && (
-														<Box sx={{ mb: 2, p: 1.5, bgcolor: isRejected ? '#fef2f2' : '#fffbeb', borderRadius: 1.5, border: `1px solid ${isRejected ? '#fca5a5' : '#fde68a'}` }}>
-															<Typography variant="caption" sx={{ fontWeight: 700, color: isRejected ? '#dc2626' : '#d97706' }}>
-																{isRejected ? 'Rejection' : 'Return'} Reason:
-															</Typography>
-															<Typography sx={{ fontSize: 12, mt: 0.3 }}>{req.approvalComments}</Typography>
-														</Box>
-													)}
 													<Stepper orientation="vertical" sx={{ '& .MuiStepConnector-line': { minHeight: 16 } }}>
 														{steps.filter(s => s.status !== 'hidden' && s.status !== 'waiting').map((step, i) => (
 															<Step key={i} active={step.status === 'active'} completed={step.status === 'done'}>
-																<StepLabel
-																	StepIconProps={{
-																		sx: {
-																			color: `${step.color} !important`,
-																			'&.Mui-completed': { color: `${step.color} !important` },
-																			'&.Mui-active': { color: `${step.color} !important` },
-																		},
-																	}}
-																>
+																<StepLabel StepIconProps={{ sx: { color: `${step.color} !important`, '&.Mui-completed': { color: `${step.color} !important` }, '&.Mui-active': { color: `${step.color} !important` } } }}>
 																	<Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
-																		<Typography sx={{ fontWeight: 700, fontSize: 12, color: (step.status === 'rejected' || step.status === 'returned') ? step.color : '#374151' }}>{step.label}</Typography>
+																		<Typography sx={{ fontWeight: 700, fontSize: 12, color: ['rejected', 'returned', 'cancelled'].includes(step.status) ? step.color : '#374151' }}>{step.label}</Typography>
 																		{step.status === 'active' && <Chip label="Pending" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																		{step.status === 'rejected' && <Chip label="Rejected Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																		{step.status === 'returned' && <Chip label="Returned Here" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
+																		{step.status === 'cancelled' && <Chip label="Cancelled Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																	</Box>
 																	{step.name && <Typography variant="caption" sx={{ color: '#6b7280', display: 'block' }}>{step.name}</Typography>}
 																	{step.date && <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: 10 }}>{step.date}</Typography>}
 																	{step.reason && (
-																		<Box sx={{ mt: 0.5, p: 1, bgcolor: step.status === 'rejected' ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${step.status === 'rejected' ? '#fca5a5' : '#fde68a'}` }}>
+																		<Box sx={{ mt: 0.5, p: 1, bgcolor: ['rejected', 'cancelled'].includes(step.status) ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${['rejected', 'cancelled'].includes(step.status) ? '#fca5a5' : '#fde68a'}` }}>
 																			<Typography sx={{ fontSize: 11, color: step.color, fontWeight: 600 }}>Reason: {step.reason}</Typography>
 																		</Box>
 																	)}
@@ -2537,6 +2655,45 @@ const TravelReqDetails = () => {
 						<Button onClick={() => setDeleteOpen(false)} disabled={isDeleting}>Cancel</Button>
 						<Button color="error" variant="contained" onClick={handleConfirmDelete} disabled={isDeleting}>
 							{isDeleting ? 'Deleting...' : 'Delete'}
+						</Button>
+					</DialogActions>
+				</Dialog>
+
+				<Dialog
+					open={cancelOpen}
+					onClose={() => { setCancelOpen(false); setCancelReason(''); }}
+					maxWidth="xs"
+					fullWidth
+				>
+					<DialogTitle>Cancel Advance Request</DialogTitle>
+					<DialogContent>
+						<Typography sx={{ mb: 2 }}>
+							Are you sure you want to cancel this request
+							{selectedRequest?.requestCode ? ` (${selectedRequest.requestCode})` : ''}?
+						</Typography>
+						<TextField
+							label="Reason for cancellation"
+							placeholder="Please explain why you're cancelling this request..."
+							value={cancelReason}
+							onChange={(e) => setCancelReason(e.target.value)}
+							fullWidth
+							multiline
+							rows={3}
+							required
+							autoFocus
+						/>
+					</DialogContent>
+					<DialogActions>
+						<Button onClick={() => { setCancelOpen(false); setCancelReason(''); }} disabled={isCanceling}>
+							Keep Request
+						</Button>
+						<Button
+							color="error"
+							variant="contained"
+							onClick={handleConfirmCancel}
+							disabled={isCanceling || !cancelReason.trim()}
+						>
+							{isCanceling ? 'Canceling...' : 'Cancel Request'}
 						</Button>
 					</DialogActions>
 				</Dialog>

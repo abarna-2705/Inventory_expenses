@@ -63,6 +63,7 @@ const AddEmployeeAssets = () => {
         model: '',
         brand: '',
         status: '',
+        remarks: '',
 
         purchase_date: '',
         purchase_cost: '',
@@ -188,13 +189,13 @@ const AddEmployeeAssets = () => {
         const selectedUser = assetUsers.find(u => u.id === uId);
 
         if (selectedUser) {
-            const isExecutive = selectedUser.role === 'CEO' || selectedUser.role === 'ADMIN';
+            // const isExecutive = selectedUser.role === 'CEO' || selectedUser.role === 'ADMIN';
             const matchedDept = allDepartments.find(dept => dept.name === selectedUser.department);
 
             setFormData(prev => ({
                 ...prev,
                 assigned_to: uId,
-                department: isExecutive ? '' : (matchedDept ? matchedDept.id : ''),
+                department: matchedDept ? matchedDept.id : '',
                 location: selectedUser.location || ''
             }));
         }
@@ -208,7 +209,7 @@ const AddEmployeeAssets = () => {
         try {
             const res = await api.get('/hoAssets/next-asset-code');
             const code = res.data.nextCode;
-            if (code && code.startsWith('NMC_AST_')) {
+            if (code && code.startsWith('NMC_AST_EMP_')) {
                 const seq = parseInt(code.match(/(\d+)$/)[1], 10);
                 if (!isNaN(seq)) {
                     setBaseAssetCodeSequence(seq);
@@ -216,10 +217,11 @@ const AddEmployeeAssets = () => {
                     setAssetEntries([{
                         id: Date.now(),
                         assets_type: '',
-                        assets_code: `NMC_AST_${String(seq).padStart(3, '0')}`,
+                        assets_code: `NMC_AST_EMP_${String(seq).padStart(3, '0')}`,
                         category: '',
                         brand: '',
                         model: '',
+                        remarks: '',
                         router_name: '',
                         status: '',
                         mobile_number: '',
@@ -241,10 +243,11 @@ const AddEmployeeAssets = () => {
             setAssetEntries([{
                 id: Date.now(),
                 assets_type: '',
-                assets_code: 'NMC_AST_001',
+                assets_code: 'NMC_AST_EMP_001',
                 category: '',
                 brand: '',
                 model: '',
+                remarks: '',
                 router_name: '',
                 status: '',
                 mobile_number: '',
@@ -273,7 +276,7 @@ const AddEmployeeAssets = () => {
         let maxLocal = base - 1;
 
         currentEntries.forEach(entry => {
-            if (entry.assets_code && entry.assets_code.startsWith('NMC_AST_')) {
+            if (entry.assets_code && entry.assets_code.startsWith('NMC_AST_EMP_')) {
                 const match = entry.assets_code.match(/(\d+)$/);
                 if (match) {
                     const num = parseInt(match[1], 10);
@@ -283,7 +286,7 @@ const AddEmployeeAssets = () => {
         });
 
         const nextNum = maxLocal + 1;
-        return `NMC_AST_${String(nextNum).padStart(3, '0')}`;
+        return `NMC_AST_EMP_${String(nextNum).padStart(3, '0')}`;
     };
 
     const handleOpenAddDialog = () => {
@@ -299,6 +302,7 @@ const AddEmployeeAssets = () => {
             model: '',
             brand: '',
             status: '',
+            remarks: '',
             purchase_date: '',
             purchase_cost: '',
             purchased_by: '',
@@ -318,6 +322,7 @@ const AddEmployeeAssets = () => {
                 category: '',
                 brand: '',
                 model: '',
+                remarks: '',
                 router_name: '',
                 status: '',
                 mobile_number: '',
@@ -408,6 +413,7 @@ const AddEmployeeAssets = () => {
                 model: '',
                 router_name: '',
                 status: '',
+                remarks: '',
                 mobile_number: '',
                 sim_name: '',
                 purchase_date: '',
@@ -919,363 +925,381 @@ const AddEmployeeAssets = () => {
                     </Box>
                 </Box>
 
-                    {/* Asset Items List (Scrollable) */}
-                    <Box sx={{
-                        flex: 1,
-                        overflowY: 'auto',
-                        p: { xs: 2, md: 4 },
-                        pt: 2,
-                        backgroundColor: '#fdfdff',
-                        '&::-webkit-scrollbar': { width: '8px' },
-                        '&::-webkit-scrollbar-thumb': { backgroundColor: '#cbd5e1', borderRadius: '10px' },
-                        '&::-webkit-scrollbar-thumb:hover': { backgroundColor: '#94a3b8' }
-                    }}>
-                        <Typography variant="h6" sx={{ mb: 3, fontWeight: 700, color: '#2A3547', display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                            <Box sx={{ width: 4, height: 24, bgcolor: '#5D87FF', borderRadius: 1 }} />
-                            Asset Items (Bulk Entry)
-                        </Typography>
+                {/* Asset Items List (Scrollable) */}
+                <Box sx={{
+                    flex: 1,
+                    overflowY: 'auto',
+                    p: { xs: 2, md: 4 },
+                    pt: 2,
+                    backgroundColor: '#fdfdff',
+                    '&::-webkit-scrollbar': { width: '8px' },
+                    '&::-webkit-scrollbar-thumb': { backgroundColor: '#cbd5e1', borderRadius: '10px' },
+                    '&::-webkit-scrollbar-thumb:hover': { backgroundColor: '#94a3b8' }
+                }}>
+                    <Typography variant="h6" sx={{ mb: 3, fontWeight: 700, color: '#2A3547', display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                        <Box sx={{ width: 4, height: 24, bgcolor: '#5D87FF', borderRadius: 1 }} />
+                        Asset Items (Bulk Entry)
+                    </Typography>
 
-                        {assetEntries.map((entry, index) => (
-                            <Paper key={entry.id} elevation={0} sx={{ p: { xs: '0px', sm: '24px' }, mb: 3, position: 'relative', borderRadius: '16px', border: { xs: '0px', sm: '1px solid #EAEFF4' }, backgroundColor: { xs: 'none', sm: '#F9F9F9' } }}>
-                                <IconButton size="small" color="error" onClick={() => handleRemoveAssetEntry(entry.id)} sx={{ position: 'absolute', top: 5, right: 5 }}>
-                                    <CloseIcon />
-                                </IconButton>
-                                <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', mb: 1 }}>Asset #{index + 1}</Typography>
+                    {assetEntries.map((entry, index) => (
+                        <Paper key={entry.id} elevation={0} sx={{ p: { xs: '0px', sm: '24px' }, mb: 3, position: 'relative', borderRadius: '16px', border: { xs: '0px', sm: '1px solid #EAEFF4' }, backgroundColor: { xs: 'none', sm: '#F9F9F9' } }}>
+                            <IconButton size="small" color="error" onClick={() => handleRemoveAssetEntry(entry.id)} sx={{ position: 'absolute', top: 5, right: 5 }}>
+                                <CloseIcon />
+                            </IconButton>
+                            <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', mb: 1 }}>Asset #{index + 1}</Typography>
 
-                                <Grid container spacing={3}>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Type *</Typography>
-                                        <div className="relative w-full custom-dropdown">
-                                            <button
-                                                type="button"
-                                                onClick={() => setOpenDropdown(openDropdown === `asset_type_${entry.id}` ? null : `asset_type_${entry.id}`)}
-                                                className={dropdownTriggerStyle}
-                                            >
-                                                <span className={entry.assets_type ? 'text-gray-800 font-medium' : 'text-gray-400'}>
-                                                    {entry.assets_type || 'Select Type'}
-                                                </span>
-                                                <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `asset_type_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                                </svg>
-                                            </button>
-                                            {openDropdown === `asset_type_${entry.id}` && (
-                                                <div className={dropdownPanelStyle}>
-                                                    <div className="p-2 border-b border-gray-100">
-                                                        <input
-                                                            autoFocus
-                                                            type="text"
-                                                            placeholder="Search type..."
-                                                            value={searchTerms.asset_type}
-                                                            onChange={(e) => setSearchTerms({ ...searchTerms, asset_type: e.target.value })}
-                                                            className={dropdownSearchInputStyle}
-                                                        />
-                                                    </div>
-                                                    <div className="max-h-60 overflow-y-auto">
-                                                        {uniqueAssetTypes.filter(t => t.toLowerCase().includes(searchTerms.asset_type.toLowerCase())).map((type) => (
-                                                            <button
-                                                                key={type}
-                                                                type="button"
-                                                                className={dropdownItemStyle}
-                                                                onClick={() => {
-                                                                    handleAssetTypeChange(entry.id, 'assets_type', type);
-                                                                    setOpenDropdown(null);
-                                                                    setSearchTerms({ ...searchTerms, asset_type: '' });
-                                                                }}
-                                                            >
-                                                                {type}
-                                                            </button>
-                                                        ))}
-                                                    </div>
+                            <Grid container spacing={3}>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Type *</Typography>
+                                    <div className="relative w-full custom-dropdown">
+                                        <button
+                                            type="button"
+                                            onClick={() => setOpenDropdown(openDropdown === `asset_type_${entry.id}` ? null : `asset_type_${entry.id}`)}
+                                            className={dropdownTriggerStyle}
+                                        >
+                                            <span className={entry.assets_type ? 'text-gray-800 font-medium' : 'text-gray-400'}>
+                                                {entry.assets_type || 'Select Type'}
+                                            </span>
+                                            <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `asset_type_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </button>
+                                        {openDropdown === `asset_type_${entry.id}` && (
+                                            <div className={dropdownPanelStyle}>
+                                                <div className="p-2 border-b border-gray-100">
+                                                    <input
+                                                        autoFocus
+                                                        type="text"
+                                                        placeholder="Search type..."
+                                                        value={searchTerms.asset_type}
+                                                        onChange={(e) => setSearchTerms({ ...searchTerms, asset_type: e.target.value })}
+                                                        className={dropdownSearchInputStyle}
+                                                    />
                                                 </div>
-                                            )}
-                                        </div>
-                                    </Grid>
-
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Category *</Typography>
-                                        <div className="relative w-full custom-dropdown">
-                                            <button
-                                                type="button"
-                                                onClick={() => setOpenDropdown(openDropdown === `category_${entry.id}` ? null : `category_${entry.id}`)}
-                                                className={dropdownTriggerStyle}
-                                            >
-                                                <span className={entry.category ? 'text-gray-800 font-medium' : 'text-gray-400'}>
-                                                    {allCategories.find(c => String(c.id) === String(entry.category))?.name || 'Select Category'}
-                                                </span>
-                                                <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `category_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                                </svg>
-                                            </button>
-                                            {openDropdown === `category_${entry.id}` && (
-                                                <div className={dropdownPanelStyle}>
-                                                    <div className="p-2 border-b border-gray-100">
-                                                        <input
-                                                            autoFocus
-                                                            type="text"
-                                                            placeholder="Search category..."
-                                                            value={searchTerms.category}
-                                                            onChange={(e) => setSearchTerms({ ...searchTerms, category: e.target.value })}
-                                                            className={dropdownSearchInputStyle}
-                                                        />
-                                                    </div>
-                                                    <div className="max-h-60 overflow-y-auto">
-                                                        {allCategories.filter(c => c.name.toLowerCase().includes(searchTerms.category.toLowerCase())).map((cat) => (
-                                                            <button
-                                                                key={cat.id}
-                                                                type="button"
-                                                                className={dropdownItemStyle}
-                                                                onClick={() => {
-                                                                    handleAssetDetailsChange(entry.id, 'category', cat.id);
-                                                                    setOpenDropdown(null);
-                                                                    setSearchTerms({ ...searchTerms, category: '' });
-                                                                }}
-                                                            >
-                                                                {cat.name}
-                                                            </button>
-                                                        ))}
-                                                    </div>
+                                                <div className="max-h-60 overflow-y-auto">
+                                                    {uniqueAssetTypes.filter(t => t.toLowerCase().includes(searchTerms.asset_type.toLowerCase())).map((type) => (
+                                                        <button
+                                                            key={type}
+                                                            type="button"
+                                                            className={dropdownItemStyle}
+                                                            onClick={() => {
+                                                                handleAssetTypeChange(entry.id, 'assets_type', type);
+                                                                setOpenDropdown(null);
+                                                                setSearchTerms({ ...searchTerms, asset_type: '' });
+                                                            }}
+                                                        >
+                                                            {type}
+                                                        </button>
+                                                    ))}
                                                 </div>
-                                            )}
-                                        </div>
-                                    </Grid>
+                                            </div>
+                                        )}
+                                    </div>
+                                </Grid>
 
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Code *</Typography>
-                                        <TextField fullWidth size="small" value={entry.assets_code}
-                                            InputProps={{
-                                                readOnly: true,
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Category *</Typography>
+                                    <div className="relative w-full custom-dropdown">
+                                        <button
+                                            type="button"
+                                            onClick={() => setOpenDropdown(openDropdown === `category_${entry.id}` ? null : `category_${entry.id}`)}
+                                            className={dropdownTriggerStyle}
+                                        >
+                                            <span className={entry.category ? 'text-gray-800 font-medium' : 'text-gray-400'}>
+                                                {allCategories.find(c => String(c.id) === String(entry.category))?.name || 'Select Category'}
+                                            </span>
+                                            <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `category_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </button>
+                                        {openDropdown === `category_${entry.id}` && (
+                                            <div className={dropdownPanelStyle}>
+                                                <div className="p-2 border-b border-gray-100">
+                                                    <input
+                                                        autoFocus
+                                                        type="text"
+                                                        placeholder="Search category..."
+                                                        value={searchTerms.category}
+                                                        onChange={(e) => setSearchTerms({ ...searchTerms, category: e.target.value })}
+                                                        className={dropdownSearchInputStyle}
+                                                    />
+                                                </div>
+                                                <div className="max-h-60 overflow-y-auto">
+                                                    {allCategories.filter(c => c.name.toLowerCase().includes(searchTerms.category.toLowerCase())).map((cat) => (
+                                                        <button
+                                                            key={cat.id}
+                                                            type="button"
+                                                            className={dropdownItemStyle}
+                                                            onClick={() => {
+                                                                handleAssetDetailsChange(entry.id, 'category', cat.id);
+                                                                setOpenDropdown(null);
+                                                                setSearchTerms({ ...searchTerms, category: '' });
+                                                            }}
+                                                        >
+                                                            {cat.name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </Grid>
+
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Code *</Typography>
+                                    <TextField fullWidth size="small" value={entry.assets_code}
+                                        InputProps={{
+                                            readOnly: true,
+                                        }}
+                                        sx={{
+                                            '& .MuiInputBase-root': {
+                                                backgroundColor: '#f5f5f5',
+                                                cursor: 'not-allowed',
+                                            }
+                                        }}
+                                        onChange={(e) => handleAssetDetailsChange(entry.id, 'assets_code', e.target.value)} />
+                                </Grid>
+
+                                {(() => {
+                                    const categoryName = allCategories.find(c => c.id === entry.category)?.name;
+                                    const isSim = categoryName === 'SIM Cards' || categoryName === 'SIM Card'; // Handling potential plural/singular
+                                    const isRouter = categoryName === 'WIFI Router' || categoryName === 'Wifi Router';
+
+                                    return (
+                                        <>
+                                            {isSim && (
+                                                <>
+                                                    <Grid item xs={12} sm={3}>
+                                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Mobile Number</Typography>
+                                                        <TextField fullWidth size="small" value={entry.mobile_number} onChange={(e) => handleAssetDetailsChange(entry.id, 'mobile_number', e.target.value)} inputProps={{ maxLength: 10 }} />
+                                                    </Grid>
+                                                    <Grid item xs={12} sm={3}>
+                                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>SIM Name</Typography>
+                                                        <TextField fullWidth size="small" value={entry.sim_name} onChange={(e) => handleAssetDetailsChange(entry.id, 'sim_name', e.target.value)} />
+                                                    </Grid>
+                                                </>
+                                            )}
+
+                                            {isRouter && (
+                                                <Grid item xs={12} sm={3}>
+                                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Router Name</Typography>
+                                                    <TextField fullWidth size="small" value={entry.router_name || ''} onChange={(e) => handleAssetDetailsChange(entry.id, 'router_name', e.target.value)} />
+                                                </Grid>
+                                            )}
+
+                                            {!isSim && !isRouter && (
+                                                <>
+                                                    <Grid item xs={12} sm={3}>
+                                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Model</Typography>
+                                                        <TextField fullWidth size="small" value={entry.model} onChange={(e) => handleAssetDetailsChange(entry.id, 'model', e.target.value)} />
+                                                    </Grid>
+                                                    <Grid item xs={12} sm={3}>
+                                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Brand</Typography>
+                                                        <TextField fullWidth size="small" value={entry.brand} onChange={(e) => handleAssetDetailsChange(entry.id, 'brand', e.target.value)} />
+                                                    </Grid>
+                                                </>
+                                            )}
+                                        </>
+                                    );
+                                })()}
+
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Status</Typography>
+                                    <div className="relative w-full custom-dropdown">
+                                        <button
+                                            type="button"
+                                            onClick={() => setOpenDropdown(openDropdown === `status_${entry.id}` ? null : `status_${entry.id}`)}
+                                            className={dropdownTriggerStyle}
+                                        >
+                                            <span className={entry.status ? 'text-gray-800 font-medium' : 'text-gray-400'}>
+                                                {entry.status || 'Select Status'}
+                                            </span>
+                                            <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `status_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </button>
+                                        {openDropdown === `status_${entry.id}` && (
+                                            <div className={dropdownPanelStyle}>
+                                                <div className="max-h-60 overflow-y-auto">
+                                                    {['Available', 'Assigned', 'In Repair', 'Damaged', 'Retired'].map((stat) => (
+                                                        <button
+                                                            key={stat}
+                                                            type="button"
+                                                            className={dropdownItemStyle}
+                                                            onClick={() => {
+                                                                handleAssetDetailsChange(entry.id, 'status', stat);
+                                                                setOpenDropdown(null);
+                                                            }}
+                                                        >
+                                                            {stat}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </Grid>
+
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Document</Typography>
+                                    <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'assets_document', e.target.files[0])} />
+                                </Grid>
+
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>
+                                        Remarks
+                                    </Typography>
+                                    <TextField
+                                        fullWidth
+                                        multiline
+                                        minRows={1}
+                                        size="small"
+                                        value={entry.remarks}
+                                        onChange={(e) => handleAssetDetailsChange(entry.id, 'remarks', e.target.value)}
+                                        sx={{
+                                            '& .MuiInputBase-root': { alignItems: 'flex-start' },
+                                            '& .MuiInputBase-input': { resize: 'vertical', overflow: 'auto' },
+                                        }}
+                                    />
+                                </Grid>
+                            </Grid>
+
+                            <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', mt: 3, mb: 1 }}>Purchase & Warranty Details :</Typography>
+                            <Grid container spacing={3}>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Purchase Date *</Typography>
+                                    <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.purchase_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchase_date', e.target.value)} required />
+                                </Grid>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Purchase Cost *</Typography>
+                                    <TextField fullWidth value={entry.purchase_cost} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchase_cost', e.target.value)} required />
+                                </Grid>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Who Purchased</Typography>
+                                    <TextField fullWidth value={entry.purchased_by} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchased_by', e.target.value)} />
+                                </Grid>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Vendor / Supplier *</Typography>
+                                    <Box sx={{ position: 'relative' }}>
+                                        <Autocomplete
+                                            freeSolo
+                                            disablePortal
+                                            openOnFocus
+                                            options={suppliersList}
+                                            inputValue={entry.vendor_supplier || ''}
+                                            onInputChange={(_, newVal) => handleAssetDetailsChange(entry.id, 'vendor_supplier', newVal || '')}
+                                            onChange={(_, newValue) => {
+                                                const resolvedValue = typeof newValue === 'string' ? newValue : (newValue || '');
+                                                handleAssetDetailsChange(entry.id, 'vendor_supplier', resolvedValue);
+                                            }}
+                                            ListboxProps={{
+                                                style: {
+                                                    maxHeight: 220,
+                                                    fontSize: '0.9rem',
+                                                    color: '#1A335E',
+                                                    fontWeight: 600,
+                                                },
                                             }}
                                             sx={{
-                                                '& .MuiInputBase-root': {
-                                                    backgroundColor: '#f5f5f5',
-                                                    cursor: 'not-allowed',
-                                                }
+                                                '& .MuiAutocomplete-popper': {
+                                                    zIndex: 1600,
+                                                },
+                                                '& .MuiAutocomplete-paper': {
+                                                    mt: '4px',
+                                                    border: '1px solid #E2E8F0',
+                                                    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
+                                                },
+                                                '& .MuiAutocomplete-option': {
+                                                    color: '#1A335E',
+                                                    fontWeight: 600,
+                                                },
                                             }}
-                                            onChange={(e) => handleAssetDetailsChange(entry.id, 'assets_code', e.target.value)} />
-                                    </Grid>
-
-                                    {(() => {
-                                        const categoryName = allCategories.find(c => c.id === entry.category)?.name;
-                                        const isSim = categoryName === 'SIM Cards' || categoryName === 'SIM Card'; // Handling potential plural/singular
-                                        const isRouter = categoryName === 'WIFI Router' || categoryName === 'Wifi Router';
-
-                                        return (
-                                            <>
-                                                {isSim && (
-                                                    <>
-                                                        <Grid item xs={12} sm={3}>
-                                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Mobile Number</Typography>
-                                                            <TextField fullWidth size="small" value={entry.mobile_number} onChange={(e) => handleAssetDetailsChange(entry.id, 'mobile_number', e.target.value)} inputProps={{ maxLength: 10 }} />
-                                                        </Grid>
-                                                        <Grid item xs={12} sm={3}>
-                                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>SIM Name</Typography>
-                                                            <TextField fullWidth size="small" value={entry.sim_name} onChange={(e) => handleAssetDetailsChange(entry.id, 'sim_name', e.target.value)} />
-                                                        </Grid>
-                                                    </>
-                                                )}
-
-                                                {isRouter && (
-                                                    <Grid item xs={12} sm={3}>
-                                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Router Name</Typography>
-                                                        <TextField fullWidth size="small" value={entry.router_name || ''} onChange={(e) => handleAssetDetailsChange(entry.id, 'router_name', e.target.value)} />
-                                                    </Grid>
-                                                )}
-
-                                                {!isSim && !isRouter && (
-                                                    <>
-                                                        <Grid item xs={12} sm={3}>
-                                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Model</Typography>
-                                                            <TextField fullWidth size="small" value={entry.model} onChange={(e) => handleAssetDetailsChange(entry.id, 'model', e.target.value)} />
-                                                        </Grid>
-                                                        <Grid item xs={12} sm={3}>
-                                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Brand</Typography>
-                                                            <TextField fullWidth size="small" value={entry.brand} onChange={(e) => handleAssetDetailsChange(entry.id, 'brand', e.target.value)} />
-                                                        </Grid>
-                                                    </>
-                                                )}
-                                            </>
-                                        );
-                                    })()}
-
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Status</Typography>
-                                        <div className="relative w-full custom-dropdown">
-                                            <button
-                                                type="button"
-                                                onClick={() => setOpenDropdown(openDropdown === `status_${entry.id}` ? null : `status_${entry.id}`)}
-                                                className={dropdownTriggerStyle}
-                                            >
-                                                <span className={entry.status ? 'text-gray-800 font-medium' : 'text-gray-400'}>
-                                                    {entry.status || 'Select Status'}
-                                                </span>
-                                                <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === `status_${entry.id}` ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                                </svg>
-                                            </button>
-                                            {openDropdown === `status_${entry.id}` && (
-                                                <div className={dropdownPanelStyle}>
-                                                    <div className="max-h-60 overflow-y-auto">
-                                                        {['Available', 'Assigned', 'In Repair', 'Damaged', 'Retired'].map((stat) => (
-                                                            <button
-                                                                key={stat}
-                                                                type="button"
-                                                                className={dropdownItemStyle}
-                                                                onClick={() => {
-                                                                    handleAssetDetailsChange(entry.id, 'status', stat);
-                                                                    setOpenDropdown(null);
-                                                                }}
-                                                            >
-                                                                {stat}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                </div>
+                                            renderInput={(params) => (
+                                                <TextField
+                                                    {...params}
+                                                    fullWidth
+                                                    required
+                                                    size="small"
+                                                    placeholder="Select or type supplier"
+                                                    InputProps={{
+                                                        ...params.InputProps,
+                                                        sx: {
+                                                            color: '#1A335E',
+                                                            fontWeight: 600,
+                                                            backgroundColor: '#fff',
+                                                        },
+                                                    }}
+                                                />
                                             )}
-                                        </div>
-                                    </Grid>
-
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Asset Document</Typography>
-                                        <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'assets_document', e.target.files[0])} />
-                                    </Grid>
+                                        />
+                                    </Box>
+                                </Grid>
+                                <Grid item xs={12} sm={3}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Billing Document</Typography>
+                                    <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'billing_document', e.target.files[0])} />
                                 </Grid>
 
-                                <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', mt: 3, mb: 1 }}>Purchase & Warranty Details :</Typography>
-                                <Grid container spacing={3}>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Purchase Date *</Typography>
-                                        <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.purchase_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchase_date', e.target.value)} required />
-                                    </Grid>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Purchase Cost *</Typography>
-                                        <TextField fullWidth value={entry.purchase_cost} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchase_cost', e.target.value)} required />
-                                    </Grid>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Who Purchased</Typography>
-                                        <TextField fullWidth value={entry.purchased_by} onChange={(e) => handleAssetDetailsChange(entry.id, 'purchased_by', e.target.value)} />
-                                    </Grid>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Vendor / Supplier *</Typography>
-                                        <Box sx={{ position: 'relative' }}>
-                                            <Autocomplete
-                                                freeSolo
-                                                disablePortal
-                                                openOnFocus
-                                                options={suppliersList}
-                                                inputValue={entry.vendor_supplier || ''}
-                                                onInputChange={(_, newVal) => handleAssetDetailsChange(entry.id, 'vendor_supplier', newVal || '')}
-                                                onChange={(_, newValue) => {
-                                                    const resolvedValue = typeof newValue === 'string' ? newValue : (newValue || '');
-                                                    handleAssetDetailsChange(entry.id, 'vendor_supplier', resolvedValue);
-                                                }}
-                                                ListboxProps={{
-                                                    style: {
-                                                        maxHeight: 220,
-                                                        fontSize: '0.9rem',
-                                                        color: '#1A335E',
-                                                        fontWeight: 600,
-                                                    },
-                                                }}
-                                                sx={{
-                                                    '& .MuiAutocomplete-popper': {
-                                                        zIndex: 1600,
-                                                    },
-                                                    '& .MuiAutocomplete-paper': {
-                                                        mt: '4px',
-                                                        border: '1px solid #E2E8F0',
-                                                        boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
-                                                    },
-                                                    '& .MuiAutocomplete-option': {
-                                                        color: '#1A335E',
-                                                        fontWeight: 600,
-                                                    },
-                                                }}
-                                                renderInput={(params) => (
-                                                    <TextField
-                                                        {...params}
-                                                        fullWidth
-                                                        required
-                                                        size="small"
-                                                        placeholder="Select or type supplier"
-                                                        InputProps={{
-                                                            ...params.InputProps,
-                                                            sx: {
-                                                                color: '#1A335E',
-                                                                fontWeight: 600,
-                                                                backgroundColor: '#fff',
-                                                            },
-                                                        }}
-                                                    />
-                                                )}
-                                            />
-                                        </Box>
-                                    </Grid>
-                                    <Grid item xs={12} sm={3}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Billing Document</Typography>
-                                        <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'billing_document', e.target.files[0])} />
-                                    </Grid>
+                            </Grid>
 
+                            <Grid item xs={12} mt={2}>
+                                <FormControl>
+                                    <FormLabel sx={{ fontSize: '0.75rem', fontWeight: 600 }}>Assets Have a Warranty?</FormLabel>
+                                    <RadioGroup row value={entry.warranty_details} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_details', e.target.value)}>
+                                        <FormControlLabel value="Yes" control={<Radio size="small" />} label="Yes" />
+                                        <FormControlLabel value="No" control={<Radio size="small" />} label="No" />
+                                    </RadioGroup>
+                                </FormControl>
+                            </Grid>
+
+                            {entry.warranty_details === "Yes" && (
+                                <Grid container spacing={3} mt={0.5}>
+                                    <Grid item xs={12} sm={3}>
+                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty Document</Typography>
+                                        <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_document', e.target.files[0])} />
+                                    </Grid>
+                                    <Grid item xs={12} sm={3}>
+                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty Start Date</Typography>
+                                        <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.warranty_start_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_start_date', e.target.value)} />
+                                    </Grid>
+                                    <Grid item xs={12} sm={3}>
+                                        <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty End Date</Typography>
+                                        <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.warranty_end_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_end_date', e.target.value)} />
+                                    </Grid>
+                                    {entry.daysDifference >= 0 && (
+                                        <Grid item xs={12}>
+                                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#5D87FF' }}>Warranty Period : {entry.daysDifference} days</Typography>
+                                        </Grid>
+                                    )}
                                 </Grid>
+                            )}
+                        </Paper>
+                    ))}
 
-                                <Grid item xs={12} mt={2}>
-                                    <FormControl>
-                                        <FormLabel sx={{ fontSize: '0.75rem', fontWeight: 600 }}>Assets Have a Warranty?</FormLabel>
-                                        <RadioGroup row value={entry.warranty_details} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_details', e.target.value)}>
-                                            <FormControlLabel value="Yes" control={<Radio size="small" />} label="Yes" />
-                                            <FormControlLabel value="No" control={<Radio size="small" />} label="No" />
-                                        </RadioGroup>
-                                    </FormControl>
-                                </Grid>
 
-                                {entry.warranty_details === "Yes" && (
-                                    <Grid container spacing={3} mt={0.5}>
-                                        <Grid item xs={12} sm={3}>
-                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty Document</Typography>
-                                            <TextField fullWidth type="file" size="small" InputLabelProps={{ shrink: true }} sx={fileInputStyle} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_document', e.target.files[0])} />
-                                        </Grid>
-                                        <Grid item xs={12} sm={3}>
-                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty Start Date</Typography>
-                                            <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.warranty_start_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_start_date', e.target.value)} />
-                                        </Grid>
-                                        <Grid item xs={12} sm={3}>
-                                            <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Warranty End Date</Typography>
-                                            <TextField fullWidth type="date" InputLabelProps={{ shrink: true }} value={entry.warranty_end_date} onChange={(e) => handleAssetDetailsChange(entry.id, 'warranty_end_date', e.target.value)} />
-                                        </Grid>
-                                        {entry.daysDifference >= 0 && (
-                                            <Grid item xs={12}>
-                                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5D87FF' }}>Warranty Period : {entry.daysDifference} days</Typography>
-                                            </Grid>
-                                        )}
-                                    </Grid>
-                                )}
-                            </Paper>
-                        ))}
 
-                        
-
-                        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3, mb: 1 }}>
-                            <Button
-                                variant="contained"
-                                startIcon={<AddIcon />}
-                                onClick={handleAddAssetEntry}
-                                sx={{
-                                    py: 1,
-                                    px: 3,
-                                    borderRadius: '8px',
-                                    backgroundColor: '#ECF2FF',
-                                    color: '#5D87FF',
-                                    fontWeight: 700,
-                                    border: '2px dashed #5D87FF',
-                                    boxShadow: 'none',
-                                    textTransform: 'none',
-                                    '&:hover': { backgroundColor: '#DDE7FF' }
-                                }}
-                            >
-                                Add Another Asset Item
-                            </Button>
-                        </Box>
-
+                    <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3, mb: 1 }}>
+                        <Button
+                            variant="contained"
+                            startIcon={<AddIcon />}
+                            onClick={handleAddAssetEntry}
+                            sx={{
+                                py: 1,
+                                px: 3,
+                                borderRadius: '8px',
+                                backgroundColor: '#ECF2FF',
+                                color: '#5D87FF',
+                                fontWeight: 700,
+                                border: '2px dashed #5D87FF',
+                                boxShadow: 'none',
+                                textTransform: 'none',
+                                '&:hover': { backgroundColor: '#DDE7FF' }
+                            }}
+                        >
+                            Add Another Asset Item
+                        </Button>
                     </Box>
+
+                </Box>
 
                 {/* FIXED FOOTER SECTION */}
                 <Box sx={{

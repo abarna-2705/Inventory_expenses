@@ -47,6 +47,7 @@ import {
     WhatsApp as WhatsAppIcon,
     Email as EmailIcon,
     AccountTree as FlowIcon,
+    Cancel as CancelIcon,
 } from '@mui/icons-material';
 import {
     Stepper,
@@ -63,7 +64,7 @@ import {
 } from '@mui/icons-material';
 import jsPDF from 'jspdf';
 import { useSelector } from 'react-redux';
-import { advanceRequestAPI, userAPI, expensesDashboardAPI } from '../../services/api';
+import { advanceRequestAPI, userAPI, expensesDashboardAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, ResponsiveContainer,
     PieChart, Pie, Cell, Tooltip as RechartsTooltip
@@ -88,6 +89,7 @@ const getStatusChipSx = (status) => {
     const v = String(status || '').toLowerCase();
     if (v === 'approved') return { bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' };
     if (v === 'rejected') return { bgcolor: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' };
+    if (v === 'cancelled') return { bgcolor: '#fef2f2', color: '#dc2626', border: '1px solid #fecdd3' };
     if (v.includes('pending')) return { bgcolor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' };
     if (v === 'draft') return { bgcolor: '#e2e8f0', color: '#334155', border: '1px solid #cbd5e1' };
     return { bgcolor: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' };
@@ -137,7 +139,8 @@ const TABS = [
     { key: 'pending', label: 'Pending' },
     { key: 'approved', label: 'Approved' },
     { key: 'rejected', label: 'Rejected' },
-    { key: 'returned', label: 'Returned' }
+    { key: 'returned', label: 'Returned' },
+    { key: 'cancelled', label: 'Cancelled' },
 ];
 
 const CHART_COLORS = [
@@ -147,7 +150,7 @@ const CHART_COLORS = [
 
 // --- Row Component for Collapsible Table --------------------------------------
 
-const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleShareTicket }) => {
+const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleCancelReq, handleShareTicket, approvalSettings }) => {
     const [open, setOpen] = useState(false);
     const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
     const isIphoneCompact = useMediaQuery('(max-width:301px)');
@@ -186,9 +189,35 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
         });
     }
 
+    // Determine if CEO approval is required for this advance request
+    const moduleSetting = (approvalSettings || []).find(s => String(s.module || '').toLowerCase() === 'advance');
+    const computeAmountForReq = () => {
+        try {
+            const baseLines = parsePurposeLines(req.purposeLines);
+            const topUp = Array.isArray(req.topUpEntries) ? [...req.topUpEntries].reverse().find(e => e && e.status && e.status !== 'approved' && e.status !== 'rejected') : null;
+            if (topUp && typeof topUp.amount !== 'undefined') return Number(topUp.amount) || 0;
+            const sum = baseLines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
+            return sum || Number(req.totalAmount) || 0;
+        } catch (e) { return Number(req.totalAmount) || 0; }
+    };
+    const amountForDecision = computeAmountForReq();
+    const compareByOp = (op, a, b) => {
+        const A = Number(a || 0);
+        const B = Number(b || 0);
+        switch (op) {
+            case 'gt': return A > B;
+            case 'gte': return A >= B;
+            case 'eq': return A === B;
+            case 'lte': return A <= B;
+            case 'lt': return A < B;
+            default: return A >= B;
+        }
+    };
+    const shouldRequireCeo = moduleSetting ? (Boolean(moduleSetting.ceoApprovalEnabled) && compareByOp(moduleSetting.ceoComparison || 'gte', amountForDecision, moduleSetting.ceoAmountThreshold || 0)) : true;
+
     const workflowSteps = [
         { id: 'pending_manager', label: 'Dept Manager Approval', name: req.managerApproval?.approverName, date: fmtDate(req.managerApproval?.date), done: !!req.managerApproval, active: req.status === 'pending_manager', color: req.managerApproval ? '#10b981' : '#f59e0b' },
-        { id: 'pending_ceo', label: 'CEO Approval', name: req.ceoApproval?.approverName, date: fmtDate(req.ceoApproval?.date), done: !!req.ceoApproval, active: req.status === 'pending_ceo', color: req.ceoApproval ? '#10b981' : '#f59e0b' },
+        ...(shouldRequireCeo ? [{ id: 'pending_ceo', label: 'CEO Approval', name: req.ceoApproval?.approverName, date: fmtDate(req.ceoApproval?.date), done: !!req.ceoApproval, active: req.status === 'pending_ceo', color: req.ceoApproval ? '#10b981' : '#f59e0b' }] : []),
         { id: 'pending_payment', label: 'Payment Clearance', name: req.paymentCleared?.approverName, date: fmtDate(req.paymentCleared?.date), done: req.status === 'approved', active: req.status === 'pending_payment', color: req.status === 'approved' ? '#10b981' : '#6366f1' },
     ];
 
@@ -220,6 +249,29 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
         }
     }
 
+    const isCancelled = req.status === 'cancelled';
+
+    if (isCancelled) {
+        const activeIdx = steps.findIndex(s => !s.done);
+        const cancelStep = {
+            label: 'Request Cancelled',
+            name: creatorName,
+            date: fmtDate(req.cancelledAt),
+            reason: req.cancelReason || 'No reason provided',
+            done: false,
+            active: false,
+            isError: true,
+            color: '#ef4444'
+        };
+        if (activeIdx !== -1) {
+            steps[activeIdx] = cancelStep;
+            steps = steps.slice(0, activeIdx + 1);
+        } else {
+            steps.push(cancelStep);
+        }
+    }
+
+
     const flowSteps = steps;
 
     const actions = (
@@ -248,6 +300,14 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                 <Tooltip title="Share Details">
                     <IconButton size="small" onClick={(e) => handleShareTicket(e, req)} sx={{ color: '#0ea5e9', '&:hover': { color: '#0284c7' } }}>
                         <ShareIcon sx={{ fontSize: 18 }} />
+                    </IconButton>
+                </Tooltip>
+            )}
+
+            {user?.id === req.userId && !['APPROVED', 'REJECTED', 'CANCELLED'].includes(String(req.status).toUpperCase()) && (
+                <Tooltip title="Cancel Request">
+                    <IconButton size="small" onClick={() => handleCancelReq(req)} sx={{ color: '#f59e0b', '&:hover': { color: '#ffa200' } }}>
+                        <CancelIcon sx={{ fontSize: 18 }} />
                     </IconButton>
                 </Tooltip>
             )}
@@ -286,18 +346,17 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                 <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, fontSize: 13 }}>
                     {(() => {
                         const history = safeParse(req.paymentHistory) || [];
-                        const historyTotal = history.reduce((sum, h) => sum + (parseFloat(h.amount) || 0), 0);
-                        const cumulativeTotal = historyTotal + (parseFloat(req.totalAmount) || 0);
+                        // Total Advance = sum of all actual payment amounts from paymentHistory
+                        // (base payment + supplementary payments + extend trip payments)
+                        // If nothing paid yet → use initial requested amount
+                        const totalAdvance = history.length > 0
+                            ? history.reduce((sum, h) => sum + (parseFloat(h.amount) || 0), 0)
+                            : (parseFloat(req.totalAmount) || 0);
 
                         return (
-                            <Box sx={{ textAlign: 'right' }}>
-                                {historyTotal > 0 && (
-                                    <Typography sx={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, mb: -0.5 }}>
-                                        Chain Total:
-                                    </Typography>
-                                )}
+                            <Box sx={{ textAlign: 'left' }}>
                                 <Typography sx={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>
-                                    {formatCurrency(cumulativeTotal)}
+                                    {formatCurrency(totalAdvance)}
                                 </Typography>
                             </Box>
                         );
@@ -363,11 +422,15 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
                                 <Typography sx={{ fontWeight: 800, fontSize: 13, color: '#334155' }}>Approval Flow</Typography>
-                                {(isRejected || isReturned) && (
+                                {(isRejected || isReturned || isCancelled) && (
                                     <Chip
                                         size="small"
-                                        label={isRejected ? 'Rejected' : 'Returned'}
-                                        sx={{ bgcolor: isRejected ? '#fee2e2' : '#fffbeb', color: isRejected ? '#b91c1c' : '#b45309', fontWeight: 700 }}
+                                        label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'}
+                                        sx={{
+                                            bgcolor: isRejected ? '#fee2e2' : isReturned ? '#fffbeb' : '#fef2f2',
+                                            color: isRejected ? '#b91c1c' : isReturned ? '#b45309' : '#dc2626',
+                                            fontWeight: 700
+                                        }}
                                     />
                                 )}
                             </Box>
@@ -391,14 +454,16 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                                 ))}
                             </Stepper>
 
-                            {(isRejected || isReturned) && (req.approvalComments || req.returnComments) && (
-                                <Alert sx={{ mt: 2 }} severity={isRejected ? 'error' : 'warning'}>
+                            {/* {(isRejected || isReturned || isCancelled) && (req.approvalComments || req.returnComments || req.cancelReason) && (
+                                <Alert sx={{ mt: 2 }} severity={isRejected ? 'error' : isCancelled ? 'error' : 'warning'}>
                                     {isRejected
                                         ? (rejData?.reason || (typeof req.approvalComments === 'string' && !req.approvalComments.includes('{') ? req.approvalComments : 'No reason provided'))
-                                        : (retData?.reason || (typeof req.returnComments === 'string' && !req.returnComments.includes('{') ? req.returnComments : 'Please update the details as requested'))
+                                        : isCancelled
+                                            ? req.cancelReason
+                                            : (retData?.reason || (typeof req.returnComments === 'string' && !req.returnComments.includes('{') ? req.returnComments : 'Please update the details as requested'))
                                     }
                                 </Alert>
-                            )}
+                            )} */}
                         </Box>
                     </Collapse>
                 </TableCell>
@@ -479,6 +544,9 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                                 {isReturned && (retData?.reason || req.returnComments) && (
                                     <Alert sx={{ mt: 1 }} severity="warning">{retData?.reason || req.returnComments}</Alert>
                                 )}
+                                {isCancelled && req.cancelReason && (
+                                    <Alert sx={{ mt: 1 }} severity="error">{req.cancelReason}</Alert>
+                                )}
                             </Box>
                         </Box>
                     </Collapse>
@@ -508,10 +576,14 @@ const AdvanceReqDetail = () => {
     const [selectedRequest, setSelectedRequest] = useState(null);
     const [viewOpen, setViewOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
+    const [cancelOpen, setCancelOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isCanceling, setIsCanceling] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const [reason, setReason] = useState('');
     const [reasonModal, setReasonModal] = useState({ open: false, type: '', id: null });
+
+    const [cancelReason, setCancelReason] = useState('');
 
     // Analytics State
     const [analyticsData, setAnalyticsData] = useState(null);
@@ -662,6 +734,8 @@ const AdvanceReqDetail = () => {
         return isCEO || isFinance || isManager;
     }, [user]);
 
+    const [approvalSettings, setApprovalSettings] = useState([]);
+
     useEffect(() => {
         const fetchData = async () => {
             try {
@@ -699,6 +773,12 @@ const AdvanceReqDetail = () => {
 
                 // 3. Fetch Analytics
                 fetchAnalytics();
+
+                // 4. Fetch approval flow settings
+                try {
+                    const settingsRes = await approvalFlowSettingsAPI.getSettings().catch(() => null);
+                    if (settingsRes?.data?.success) setApprovalSettings(settingsRes.data.data || []);
+                } catch (e) {}
             } catch (error) {
                 setSnackbar({
                     open: true,
@@ -740,6 +820,7 @@ const AdvanceReqDetail = () => {
             approved: activeRequests.filter((r) => r.status === 'approved').length,
             rejected: activeRequests.filter((r) => r.status === 'rejected').length,
             returned: activeRequests.filter((r) => r.status === 'returned').length,
+            cancelled: activeRequests.filter((r) => r.status === 'cancelled').length,
         };
     }, [requests]);
 
@@ -751,7 +832,8 @@ const AdvanceReqDetail = () => {
                 (activeTab === 'pending' && String(req.status).includes('pending')) ||
                 (activeTab === 'approved' && req.status === 'approved') ||
                 (activeTab === 'rejected' && req.status === 'rejected') ||
-                (activeTab === 'returned' && req.status === 'returned');
+                (activeTab === 'returned' && req.status === 'returned') ||
+                (activeTab === 'cancelled' && req.status === 'cancelled');
 
             // 2. User Filter
             const matchesUser = userFilter === 'all' || Number(req.userId) === Number(userFilter);
@@ -812,6 +894,11 @@ const AdvanceReqDetail = () => {
         setSelectedRequest(request);
         setDeleteOpen(true);
     };
+
+    const handleCancelReq = (request) => {
+        setCancelOpen(true);
+        setSelectedRequest(request);
+    }
 
     const [page, setPage] = useState(1);
     const rowsPerPage = 5;
@@ -1080,6 +1167,30 @@ const AdvanceReqDetail = () => {
             setSnackbar({ open: true, message: 'Delete failed', severity: 'error' });
         } finally {
             setIsDeleting(false);
+        }
+    };
+
+    const handleConfirmCancel = async () => {
+        console.log('Canceling request with reason:', cancelReason);
+        if (!selectedRequest?.id) {
+            console.log('Bailing out — no selectedRequest.id!'); // add this
+            return;
+        }
+        if (!cancelReason.trim()) {
+            setSnackbar({ open: true, message: 'Please enter a reason for cancellation', severity: 'warning' });
+            return;
+        }
+        setIsCanceling(true);
+        try {
+            await advanceRequestAPI.cancelRequest(selectedRequest.id, cancelReason.trim());
+            setSnackbar({ open: true, message: 'Request cancelled successfully', severity: 'success' });
+            setCancelOpen(false);
+            setCancelReason('');
+            fetchRequests();
+        } catch (error) {
+            setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to cancel request', severity: 'error' });
+        } finally {
+            setIsCanceling(false);
         }
     };
 
@@ -1502,7 +1613,9 @@ const AdvanceReqDetail = () => {
                                             handleView={handleView}
                                             handleEdit={handleEdit}
                                             handleAskDelete={handleAskDelete}
+                                            handleCancelReq={handleCancelReq}
                                             handleShareTicket={handleShareTicket}
+                                            approvalSettings={approvalSettings}
                                         />
                                     ))
                                 )}
@@ -1787,6 +1900,33 @@ const AdvanceReqDetail = () => {
                         const isFinanceManagerStage = selectedRequest.status === 'pending_payment' && (user?.department?.toLowerCase() === 'accounts' || user?.department?.toLowerCase() === 'finance') && user?.role === 'MANAGER';
                         const isCreator = Number(selectedRequest.userId) === Number(user?.id);
 
+                        // The supplementary entry currently awaiting action (not yet approved/rejected)
+                        const pendingTopUpEntry = Array.isArray(selectedRequest.topUpEntries)
+                            ? [...selectedRequest.topUpEntries].reverse().find(e => e.status && e.status !== 'approved' && e.status !== 'rejected')
+                            : null;
+                        const activePurposeLines = pendingTopUpEntry ? parsePurposeLines(pendingTopUpEntry.purposeLines) : selectedPurposeLines;
+                        const activeAmount = pendingTopUpEntry ? pendingTopUpEntry.amount : selectedRequest.totalAmount;
+                        const activeLabel = pendingTopUpEntry
+                            ? `Supplementary (${pendingTopUpEntry.type === 'extend' ? 'Trip Extension' : 'Same Trip'}) — ${formatCurrency(pendingTopUpEntry.amount)}`
+                            : `Current Request: ${selectedRequest.requestCode}`;
+
+                        // True cumulative total = base originally-approved amount + all supplementary amounts (finalAmount if cleared, else requested amount)
+                        const baseApprovedAmount = (() => {
+                            const history = safeParse(selectedRequest.paymentHistory) || [];
+                            if (history.length > 0) return history.reduce((s, h) => s + (parseFloat(h.amount) || 0), 0);
+                            // No history yet: base amount is whatever the first (non-topup) purposeLines totalled,
+                            // OR if base itself is already cleared use paymentCleared.finalAmount when there are no topUpEntries pending after it
+                            if (!Array.isArray(selectedRequest.topUpEntries) || selectedRequest.topUpEntries.length === 0) {
+                                return parseFloat(selectedRequest.totalAmount) || 0;
+                            }
+                            // base was requested at whatever selectedRequest.purposeLines originally summed to
+                            return parsePurposeLines(selectedRequest.purposeLines).reduce((s, l) => s + (parseFloat(l.originalAmount !== undefined ? l.originalAmount : l.amount) || 0), 0);
+                        })();
+                        const supplementaryTotal = Array.isArray(selectedRequest.topUpEntries)
+                            ? selectedRequest.topUpEntries.reduce((s, e) => s + (parseFloat(e.finalAmount !== undefined ? e.finalAmount : e.amount) || 0), 0)
+                            : 0;
+                        const grandTotal = baseApprovedAmount + supplementaryTotal;
+
                         return (
                             <Stack spacing={2.5}>
                                 {/* Trip Details Card */}
@@ -1822,22 +1962,20 @@ const AdvanceReqDetail = () => {
                                             <Grid item xs={6} md={4}>
                                                 <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase', mb: 0.5, display: 'block' }}>Total Advance</Typography>
                                                 {(() => {
-                                                    const currentTotal = editingPurposeLines.length > 0
-                                                        ? editingPurposeLines.reduce((sum, l) => sum + (parseFloat(l.amount) || 0), 0)
-                                                        : selectedRequest.totalAmount;
-                                                    const hasChanged = parseFloat(currentTotal) !== parseFloat(selectedRequest.totalAmount);
+                                                    // Total Advance = sum of all actual payment amounts from paymentHistory
+                                                    // (base payment + supplementary payments + extend trip payments)
+                                                    // If nothing paid yet → use initial requested amount from purposeLines
+                                                    const historyPayments = safeParse(selectedRequest.paymentHistory) || [];
+                                                    const totalAdvance = historyPayments.length > 0
+                                                        ? historyPayments.reduce((sum, h) => sum + (parseFloat(h.amount) || 0), 0)
+                                                        : parsePurposeLines(selectedRequest.purposeLines).reduce(
+                                                            (sum, l) => sum + (parseFloat(l.amount) || 0), 0
+                                                          ) || parseFloat(selectedRequest.totalAmount) || 0;
 
                                                     return (
-                                                        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
-                                                            {hasChanged && (
-                                                                <Typography sx={{ fontSize: 13, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600 }}>
-                                                                    {formatCurrency(selectedRequest.totalAmount)}
-                                                                </Typography>
-                                                            )}
-                                                            <Typography sx={{ fontWeight: 800, fontSize: 16, color: hasChanged ? '#10b981' : '#1d4ed8' }}>
-                                                                {formatCurrency(currentTotal)}
-                                                            </Typography>
-                                                        </Box>
+                                                        <Typography sx={{ fontWeight: 800, fontSize: 16, color: '#1d4ed8' }}>
+                                                            {formatCurrency(totalAdvance)}
+                                                        </Typography>
                                                     );
                                                 })()}
                                             </Grid>
@@ -1855,7 +1993,7 @@ const AdvanceReqDetail = () => {
                                                 variant="outlined"
                                                 startIcon={<EditIcon sx={{ fontSize: 14 }} />}
                                                 onClick={() => {
-                                                    setEditingPurposeLines([...selectedPurposeLines]);
+                                                    setEditingPurposeLines([...activePurposeLines]);
                                                     setIsEditingLines(true);
                                                 }}
                                                 sx={{ borderRadius: 1.5, textTransform: 'none', fontWeight: 700 }}
@@ -1988,67 +2126,115 @@ const AdvanceReqDetail = () => {
                                         ) : (
                                             (() => {
                                                 const history = safeParse(selectedRequest.paymentHistory) || [];
-                                                const currentLines = (editingPurposeLines.length > 0 ? editingPurposeLines : selectedPurposeLines);
+                                                const topUps = Array.isArray(selectedRequest.topUpEntries) ? selectedRequest.topUpEntries : [];
+
+                                                // ─── Build expenditure blocks in CREATION order ───
+                                                // Block 0: Base request
+                                                const baseHistEntry = history.find(h => h.entryType === 'base' || (!h.entryType && h.entryIndex == null));
+                                                const baseLines = parsePurposeLines(selectedRequest.purposeLines);
+                                                // Finance changed the base amount if the cleared amount ≠ sum of purpose lines
+                                                const baseLinesSum = baseLines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
+                                                const baseFinanceChanged = baseHistEntry && Math.round(parseFloat(baseHistEntry.amount)) !== Math.round(baseLinesSum);
+
+                                                const expendBlocks = [
+                                                    {
+                                                        key: 'base',
+                                                        header: `Current Request: ${selectedRequest.requestCode}`,
+                                                        headerColor: '#0085db',
+                                                        headerBg: '#f0f9ff',
+                                                        borderColor: '#0085db',
+                                                        lines: baseLines,
+                                                        clearedAmount: baseHistEntry ? parseFloat(baseHistEntry.amount) : null,
+                                                        requestedTotal: baseLinesSum,
+                                                        financeChanged: baseFinanceChanged,
+                                                    },
+                                                    ...topUps.map((entry, idx) => {
+                                                        const isExtend = entry.type === 'extend';
+                                                        const entryLines = parsePurposeLines(entry.purposeLines);
+                                                        const entryLinesSum = entryLines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
+                                                        // The payment for this topup is the history entry that matches its index
+                                                        const entryHistEntry = history.find(h => h.entryIndex === idx);
+                                                        const requestedAmt = parseFloat(entry.amount) || entryLinesSum;
+                                                        const clearedAmt = entry.finalAmount !== undefined ? parseFloat(entry.finalAmount) : (entryHistEntry ? parseFloat(entryHistEntry.amount) : null);
+                                                        const financeChanged = clearedAmt !== null && Math.round(clearedAmt) !== Math.round(requestedAmt);
+                                                        return {
+                                                            key: `topup-${idx}`,
+                                                            header: isExtend
+                                                                ? `Extend Trip #${idx + 1}`
+                                                                : `Supplementary #${idx + 1} (Same Trip)`,
+                                                            headerColor: isExtend ? '#c2410c' : '#0085db',
+                                                            headerBg: isExtend ? '#fff7ed' : '#f0f9ff',
+                                                            borderColor: isExtend ? '#fed7aa' : '#bae6fd',
+                                                            lines: entryLines,
+                                                            clearedAmount: clearedAmt,
+                                                            requestedTotal: requestedAmt,
+                                                            financeChanged,
+                                                            status: entry.status,
+                                                        };
+                                                    }),
+                                                ];
 
                                                 return (
                                                     <Stack spacing={2}>
-                                                        {/* History Lines */}
-                                                        {history.map((h, hIdx) => {
-                                                            const hLines = parsePurposeLines(h.purposeLines);
-                                                            return (
-                                                                <Box key={`h-${hIdx}`} sx={{ border: '1px solid #e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
-                                                                    <Box sx={{ px: 2, py: 0.5, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                                                        <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#94a3b8' }}>History: {h.requestCode}</Typography>
-                                                                    </Box>
-                                                                    <Stack spacing={1} sx={{ p: 1 }}>
-                                                                        {hLines.map((line, lIdx) => (
-                                                                            <Box key={lIdx} sx={{ px: 1, py: 0.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                                <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>
-                                                                                    {lIdx + 1}. {(line.purpose === 'Others' || line.purpose === 'General Advance') ? line.othersDescription : line.purpose}
-                                                                                </Typography>
-                                                                                <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#475569' }}>
-                                                                                    {formatCurrency(line.amount)}
-                                                                                </Typography>
-                                                                            </Box>
-                                                                        ))}
-                                                                    </Stack>
+                                                        {expendBlocks.map((block) => (
+                                                            <Box key={block.key} sx={{ border: `1px solid ${block.borderColor}`, borderRadius: 2, overflow: 'hidden' }}>
+                                                                {/* Block header */}
+                                                                <Box sx={{ px: 2, py: 0.75, bgcolor: block.headerBg, borderBottom: `1px solid ${block.borderColor}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                                    <Typography sx={{ fontSize: 11, fontWeight: 700, color: block.headerColor }}>
+                                                                        {block.header}
+                                                                    </Typography>
+                                                                    {block.status && block.status !== 'approved' && (
+                                                                        <Chip size="small" label={formatStatusLabel(block.status)} sx={{ ...getStatusChipSx(block.status), fontWeight: 700, fontSize: 10, height: 18 }} />
+                                                                    )}
+                                                                    {block.status === 'approved' && (
+                                                                        <Chip size="small" label="Approved" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, fontSize: 10, height: 18 }} />
+                                                                    )}
                                                                 </Box>
-                                                            );
-                                                        })}
 
-                                                        {/* Current Lines */}
-                                                        <Box sx={{ border: '1px solid #0085db', borderRadius: 2, overflow: 'hidden' }}>
-                                                            <Box sx={{ px: 2, py: 0.5, bgcolor: '#f0f9ff', borderBottom: '1px solid #0085db' }}>
-                                                                <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#0085db' }}>Current Request: {selectedRequest.requestCode}</Typography>
-                                                            </Box>
-                                                            <Stack spacing={1} sx={{ p: 1.5 }}>
-                                                                {isEditingLines ? (
-                                                                    <Typography sx={{ fontSize: 12, color: '#94a3b8' }}>Lines are being edited...</Typography>
-                                                                ) : (
-                                                                    currentLines.map((line, idx) => {
-                                                                        const originalLine = selectedPurposeLines[idx];
-                                                                        const hasChanged = originalLine && parseFloat(originalLine.amount) !== parseFloat(line.amount);
+                                                                {/* Purpose lines */}
+                                                                <Stack spacing={0.5} sx={{ px: 1.5, pt: 1.5, pb: block.financeChanged ? 0.5 : 1.5 }}>
+                                                                    {block.lines.map((line, idx) => {
+                                                                        // originalAmount stored on line if finance edited it before approval
+                                                                        const lineOriginal = line.originalAmount !== undefined ? parseFloat(line.originalAmount) : null;
+                                                                        const lineHasChanged = lineOriginal !== null && Math.round(lineOriginal) !== Math.round(parseFloat(line.amount) || 0);
                                                                         return (
-                                                                            <Box key={idx} sx={{ px: 1, py: 0.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                                <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
+                                                                            <Box key={idx} sx={{ px: 0.5, py: 0.25, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                                <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>
                                                                                     {idx + 1}. {(line.purpose === 'Others' || line.purpose === 'General Advance') ? line.othersDescription : line.purpose}
                                                                                 </Typography>
                                                                                 <Box sx={{ textAlign: 'right' }}>
-                                                                                    {hasChanged && (
-                                                                                        <Typography sx={{ fontSize: 11, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600, mb: -0.5 }}>
-                                                                                            {formatCurrency(originalLine.amount)}
+                                                                                    {lineHasChanged && (
+                                                                                        <Typography sx={{ fontSize: 11, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600, lineHeight: 1.2 }}>
+                                                                                            {formatCurrency(lineOriginal)}
                                                                                         </Typography>
                                                                                     )}
-                                                                                    <Typography sx={{ fontSize: 15, fontWeight: 800, color: hasChanged ? '#10b981' : '#1d4ed8' }}>
+                                                                                    <Typography sx={{ fontSize: 14, fontWeight: 800, color: lineHasChanged ? '#10b981' : '#1d4ed8' }}>
                                                                                         {formatCurrency(line.amount)}
                                                                                     </Typography>
                                                                                 </Box>
                                                                             </Box>
                                                                         );
-                                                                    })
+                                                                    })}
+                                                                </Stack>
+
+                                                                {/* If finance changed total — show strikethrough row + final cleared amount */}
+                                                                {block.financeChanged && block.clearedAmount !== null && (
+                                                                    <Box sx={{ mx: 1.5, mb: 1.5, mt: 0.5, px: 1.5, py: 1, bgcolor: '#f0fdf4', borderRadius: 1.5, border: '1px dashed #86efac', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                        <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                                                            Finance Adjusted
+                                                                        </Typography>
+                                                                        <Box sx={{ textAlign: 'right' }}>
+                                                                            <Typography sx={{ fontSize: 11, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600, lineHeight: 1.2 }}>
+                                                                                {formatCurrency(block.requestedTotal)}
+                                                                            </Typography>
+                                                                            <Typography sx={{ fontSize: 15, fontWeight: 900, color: '#059669' }}>
+                                                                                {formatCurrency(block.clearedAmount)}
+                                                                            </Typography>
+                                                                        </Box>
+                                                                    </Box>
                                                                 )}
-                                                            </Stack>
-                                                        </Box>
+                                                            </Box>
+                                                        ))}
                                                     </Stack>
                                                 );
                                             })()
@@ -2056,86 +2242,231 @@ const AdvanceReqDetail = () => {
                                     </Stack>
                                 </Box>
 
-                                {/* Financial Summary Section */}
-                                <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
-                                    <Box sx={{ px: 2, py: 1, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                                        <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#64748b', textTransform: 'uppercase' }}>Financial Summary</Typography>
-                                    </Box>
-                                    <Box sx={{ p: 2 }}>
-                                        <Grid container spacing={2}>
-                                            {(() => {
-                                                const history = safeParse(selectedRequest.paymentHistory) || [];
-                                                const historyItems = history.map((h, idx) => (
-                                                    <Grid item xs={12} md={4} key={idx}>
-                                                        <Box sx={{ p: 1.5, bgcolor: '#f1f5f9', borderRadius: 2, border: '1px solid #e2e8f0' }}>
-                                                            <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block' }}>
-                                                                Payment {idx + 1} ({h.requestCode})
+                                {/* Top-up / Extension Entries */}
+                                {Array.isArray(selectedRequest.topUpEntries) && selectedRequest.topUpEntries.length > 0 && (
+                                    <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+                                        <Box sx={{ px: 2.5, py: 1.5, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                            <Typography sx={{ fontWeight: 700, fontSize: 14, color: '#1e293b' }}>Supplementary Requests</Typography>
+                                        </Box>
+                                        <Stack spacing={1.5} sx={{ p: 2 }}>
+                                            {selectedRequest.topUpEntries.map((entry, idx) => {
+                                                const entryLines = parsePurposeLines(entry.purposeLines);
+                                                const isExtend = entry.type === 'extend';
+                                                const entryStatus = entry.status || 'pending_manager';
+                                                return (
+                                                    <Box key={idx} sx={{ border: '1px solid #e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
+                                                        <Box sx={{ px: 2, py: 1, bgcolor: isExtend ? '#fff7ed' : '#f0f9ff', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                            <Typography sx={{ fontSize: 12, fontWeight: 700, color: isExtend ? '#c2410c' : '#0085db' }}>
+                                                                {isExtend ? 'Trip Extension' : 'Additional Advance (Same Trip)'} #{idx + 1}
                                                             </Typography>
-                                                            <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#1e293b' }}>
-                                                                {formatCurrency(h.amount)}
+                                                            <Chip
+                                                                size="small"
+                                                                label={formatStatusLabel(entryStatus)}
+                                                                sx={{ ...getStatusChipSx(entryStatus), fontWeight: 700, fontSize: 11, height: 22 }}
+                                                            />
+                                                        </Box>
+                                                        <Box sx={{ p: 1.5 }}>
+                                                            {isExtend ? (
+                                                                <Typography sx={{ fontSize: 12, color: '#64748b', mb: 1 }}>
+                                                                    Trip end date extended: <b>{entry.previousEndDate}</b> → <b>{entry.newEndDate}</b>
+                                                                </Typography>
+                                                            ) : (
+                                                                <Typography sx={{ fontSize: 12, color: '#64748b', mb: 1 }}>
+                                                                    In-between dates: <b>{entry.startDate}</b> to <b>{entry.endDate}</b>
+                                                                </Typography>
+                                                            )}
+                                                            {entry.justification && (
+                                                                <Typography sx={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic', mb: 1 }}>
+                                                                    "{entry.justification}"
+                                                                </Typography>
+                                                            )}
+                                                            <Stack spacing={0.5}>
+                                                                {entryLines.map((line, lIdx) => (
+                                                                    <Box key={lIdx} sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                                                                        <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>
+                                                                            {(line.purpose === 'Others' || line.purpose === 'General Advance') ? line.othersDescription : line.purpose}
+                                                                        </Typography>
+                                                                        <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#1e293b' }}>
+                                                                            {formatCurrency(line.amount)}
+                                                                        </Typography>
+                                                                    </Box>
+                                                                ))}
+                                                            </Stack>
+                                                            <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1, pt: 1, borderTop: '1px dashed #e2e8f0' }}>
+                                                                <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#64748b' }}>Amount Added</Typography>
+                                                                <Typography sx={{ fontSize: 13, fontWeight: 800, color: '#1d4ed8' }}>{formatCurrency(entry.amount)}</Typography>
+                                                            </Box>
+                                                            <Typography sx={{ fontSize: 10, color: '#94a3b8', mt: 0.5 }}>
+                                                                Requested on {entry.requestedAt ? new Date(entry.requestedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'}
                                                             </Typography>
                                                         </Box>
-                                                    </Grid>
-                                                ));
-
-                                                // If no history but it has originalAmount (legacy)
-                                                if (history.length === 0 && selectedRequest.originalAmount) {
-                                                    historyItems.push(
-                                                        <Grid item xs={12} md={4} key="legacy">
-                                                            <Box sx={{ p: 1.5, bgcolor: '#f1f5f9', borderRadius: 2, border: '1px solid #e2e8f0' }}>
-                                                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block' }}>
-                                                                    Prev. Approved ({selectedRequest.originalRequestCode})
-                                                                </Typography>
-                                                                <Typography sx={{ fontWeight: 700, fontSize: 15, color: '#1e293b' }}>
-                                                                    {formatCurrency(selectedRequest.originalAmount)}
-                                                                </Typography>
-                                                            </Box>
-                                                        </Grid>
-                                                    );
-                                                }
-
-                                                return (
-                                                    <>
-                                                        {historyItems}
-                                                        <Grid item xs={12} md={4}>
-                                                            <Box sx={{ p: 1.5, bgcolor: selectedRequest.originalAmount ? '#fff7ed' : '#f1f5f9', borderRadius: 2, border: selectedRequest.originalAmount ? '1px solid #fb923c' : 'none' }}>
-                                                                <Typography variant="caption" sx={{ color: selectedRequest.originalAmount ? '#c2410c' : '#64748b', fontWeight: 600, display: 'block' }}>
-                                                                    {selectedRequest.originalAmount ? 'Additional Requested' : 'Initial Requested'}
-                                                                </Typography>
-                                                                <Typography sx={{ fontWeight: 700, fontSize: 15, color: selectedRequest.originalAmount ? '#c2410c' : '#1e293b' }}>
-                                                                    {(() => {
-                                                                        const currentTotal = parsePurposeLines(selectedRequest.purposeLines).reduce((sum, l) => sum + (parseFloat(l.originalAmount !== undefined ? l.originalAmount : l.amount) || 0), 0);
-                                                                        return formatCurrency(currentTotal);
-                                                                    })()}
-                                                                </Typography>
-                                                            </Box>
-                                                        </Grid>
-                                                    </>
+                                                    </Box>
                                                 );
-                                            })()}
-                                            {selectedRequest.financeApproval && (
-                                                <Grid item xs={12} md={4}>
-                                                    <Box sx={{ p: 1.5, bgcolor: '#ecfdf5', borderRadius: 2, border: '1px solid #10b981' }}>
-                                                        <Typography variant="caption" sx={{ color: '#059669', fontWeight: 600, display: 'block' }}>Finance Adjusted</Typography>
-                                                        <Typography sx={{ fontWeight: 800, fontSize: 15, color: '#059669' }}>
-                                                            {formatCurrency(selectedRequest.totalAmount)}
-                                                        </Typography>
-                                                    </Box>
-                                                </Grid>
-                                            )}
-                                            {paymentCleared && (
-                                                <Grid item xs={12} md={4}>
-                                                    <Box sx={{ p: 1.5, bgcolor: '#eff6ff', borderRadius: 2, border: '1px solid #3b82f6' }}>
-                                                        <Typography variant="caption" sx={{ color: '#2563eb', fontWeight: 600, display: 'block' }}>Final Paid Amount</Typography>
-                                                        <Typography sx={{ fontWeight: 900, fontSize: 16, color: '#1d4ed8' }}>
-                                                            {formatCurrency(parseFloat(paymentCleared.finalAmount) || parseFloat(selectedRequest.totalAmount))}
-                                                        </Typography>
-                                                    </Box>
-                                                </Grid>
-                                            )}
-                                        </Grid>
+                                            })}
+                                        </Stack>
+                                    </Box>
+                                )}
+
+                                {/* Financial Summary Section */}
+                                <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+                                    <Box sx={{ px: 2, py: 1.5, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                        <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#64748b', textTransform: 'uppercase' }}>Financial Summary</Typography>
+                                    </Box>
+                                    <Box sx={{ p: 2.5 }}>
+                                        {(() => {
+                                            const history = safeParse(selectedRequest.paymentHistory) || [];
+                                            const topUpEntries = Array.isArray(selectedRequest.topUpEntries) ? selectedRequest.topUpEntries : [];
+
+                                            // ─── Build a true chronological interleaved timeline ───
+                                            // Order: InitialAmount → Payment1(base) → Supplementary#1 amount → Payment2 → ExtendTrip amount → Payment3 → ...
+                                            // paymentHistory[0] = base payment
+                                            // paymentHistory[1] = topUpEntries[0] payment
+                                            // paymentHistory[2] = topUpEntries[1] payment  etc.
+
+                                            const financialSteps = [];
+
+                                            // ── Step 1: Initial requested amount (base) ──
+                                            const basePurposeLines = parsePurposeLines(selectedRequest.purposeLines);
+                                            const baseInitialAmount = basePurposeLines.reduce(
+                                                (sum, l) => sum + (parseFloat(l.originalAmount !== undefined ? l.originalAmount : l.amount) || 0), 0
+                                            ) || parseFloat(selectedRequest.totalAmount) || 0;
+
+                                            financialSteps.push({
+                                                label: 'Initial Amount',
+                                                amount: baseInitialAmount,
+                                                isRequest: true,
+                                                done: true,
+                                            });
+
+                                            // ── Step 2: Payment for base request (paymentHistory[0]) ──
+                                            const basePayment = history.find(h => h.entryType === 'base' || (h.entryType == null && h.entryIndex == null)) || history[0] || null;
+                                            if (basePayment) {
+                                                const basePayAmt = parseFloat(basePayment.amount) || 0;
+                                                const baseWasChanged = Math.round(basePayAmt) !== Math.round(baseInitialAmount);
+                                                financialSteps.push({
+                                                    label: 'Payment 1',
+                                                    amount: basePayAmt,
+                                                    originalAmount: baseWasChanged ? baseInitialAmount : null,
+                                                    isPayment: true,
+                                                    done: true,
+                                                    highlight: topUpEntries.length === 0,
+                                                });
+                                            }
+
+                                            // ── Steps 3..N: Each topup — its request amount then its payment ──
+                                            topUpEntries.forEach((entry, idx) => {
+                                                const isExtend = entry.type === 'extend';
+                                                const typeLabel = isExtend ? 'Extend Trip' : 'Supplementary';
+                                                const entryStatus = entry.status || 'pending_manager';
+                                                const isApproved = entryStatus === 'approved';
+                                                const requestedAmt = parseFloat(entry.amount) || 0;
+
+                                                // Show the topup's requested amount
+                                                financialSteps.push({
+                                                    label: `${typeLabel} #${idx + 1} Amount`,
+                                                    amount: requestedAmt,
+                                                    isRequest: true,
+                                                    done: isApproved,
+                                                    statusLabel: !isApproved ? formatStatusLabel(entryStatus) : null,
+                                                    statusSx: !isApproved ? getStatusChipSx(entryStatus) : null,
+                                                    isExtend,
+                                                });
+
+                                                // Show the payment for this topup if it has been cleared
+                                                if (isApproved) {
+                                                    const entryPayment = history.find(h => h.entryIndex === idx)
+                                                        || history[idx + 1]
+                                                        || null;
+                                                    const clearedAmt = entry.finalAmount !== undefined
+                                                        ? parseFloat(entry.finalAmount)
+                                                        : (entryPayment ? parseFloat(entryPayment.amount) : null);
+
+                                                    if (clearedAmt !== null) {
+                                                        const wasChanged = Math.round(clearedAmt) !== Math.round(requestedAmt);
+                                                        const isLastTopup = idx === topUpEntries.length - 1;
+                                                        financialSteps.push({
+                                                            label: `Payment ${idx + 2}`,
+                                                            amount: clearedAmt,
+                                                            originalAmount: wasChanged ? requestedAmt : null,
+                                                            isPayment: true,
+                                                            done: true,
+                                                            highlight: isLastTopup,
+                                                        });
+                                                    }
+                                                }
+                                            });
+
+                                            if (financialSteps.length === 0) return null;
+
+                                            // Determine the final amount = last payment step's amount
+                                            const lastPayStep = [...financialSteps].reverse().find(s => s.isPayment);
+
+                                            return (
+                                                <Stack spacing={0}>
+                                                    {financialSteps.map((step, idx) => {
+                                                        const isFinalStep = step.isPayment && step === lastPayStep;
+                                                        return (
+                                                            <Box key={idx} sx={{ display: 'flex', gap: 1.5, pb: idx < financialSteps.length - 1 ? 2.5 : 0 }}>
+                                                                {/* Icon + connector line */}
+                                                                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                                                                    <Box sx={{
+                                                                        width: 26, height: 26, borderRadius: '50%',
+                                                                        bgcolor: step.isPayment
+                                                                            ? (isFinalStep ? '#10b981' : '#2563eb')
+                                                                            : (step.done ? (step.isExtend ? '#ea580c' : '#0085db') : '#e5e7eb'),
+                                                                        color: '#fff',
+                                                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                                        flexShrink: 0,
+                                                                    }}>
+                                                                        {step.isPayment
+                                                                            ? <DoneIcon sx={{ fontSize: 15 }} />
+                                                                            : step.done
+                                                                                ? <DoneIcon sx={{ fontSize: 15 }} />
+                                                                                : <Typography sx={{ fontSize: 11, fontWeight: 800, color: '#64748b' }}>{idx + 1}</Typography>
+                                                                        }
+                                                                    </Box>
+                                                                    {idx < financialSteps.length - 1 && (
+                                                                        <Box sx={{ width: 2, flex: 1, bgcolor: '#e2e8f0', mt: 0.5, minHeight: 22 }} />
+                                                                    )}
+                                                                </Box>
+
+                                                                {/* Content */}
+                                                                <Box sx={{ flex: 1, pb: 0.5 }}>
+                                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                                                        <Typography sx={{ fontWeight: 700, fontSize: 13, color: '#1e293b' }}>{step.label}</Typography>
+                                                                        {step.statusLabel && (
+                                                                            <Chip size="small" label={step.statusLabel} sx={{ ...step.statusSx, fontWeight: 700, fontSize: 10, height: 18 }} />
+                                                                        )}
+                                                                        {isFinalStep && (
+                                                                            <Chip size="small" label="Final Amount" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, fontSize: 10, height: 18 }} />
+                                                                        )}
+                                                                    </Box>
+                                                                    <Box sx={{
+                                                                        mt: 0.5, display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start',
+                                                                        px: 1.5, py: 0.5, borderRadius: 1.5,
+                                                                        bgcolor: isFinalStep ? '#ecfdf5' : (step.isRequest ? '#f0f9ff' : '#f8fafc'),
+                                                                        border: `1px solid ${isFinalStep ? '#10b981' : (step.isRequest ? '#bae6fd' : '#e2e8f0')}`,
+                                                                    }}>
+                                                                        {/* Show strikethrough requested amount if finance changed payment */}
+                                                                        {step.originalAmount !== null && step.originalAmount !== undefined && (
+                                                                            <Typography sx={{ fontSize: 11, color: '#94a3b8', textDecoration: 'line-through', fontWeight: 600, lineHeight: 1.2 }}>
+                                                                                {formatCurrency(step.originalAmount)}
+                                                                            </Typography>
+                                                                        )}
+                                                                        <Typography sx={{ fontWeight: 800, fontSize: 14, color: isFinalStep ? '#059669' : (step.isRequest ? '#0085db' : '#1e293b') }}>
+                                                                            {formatCurrency(step.amount)}
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            </Box>
+                                                        );
+                                                    })}
+                                                </Stack>
+                                            );
+                                        })()}
                                     </Box>
                                 </Box>
+
 
                                 {/* Show Adjustment Reason (from Finance Staff) if exists */}
                                 {(financeApproval?.reason || selectedRequest.financeUpdateReason) && (
@@ -2186,9 +2517,23 @@ const AdvanceReqDetail = () => {
                                     }
 
                                     // Regular workflow steps
+                                    // Determine if CEO approval is required
+                                    const moduleSetting = (approvalSettings || []).find(s => String(s.module || '').toLowerCase() === 'advance');
+                                    const computeAmountForReq = () => {
+                                        try {
+                                            const baseLines = parsePurposeLines(req.purposeLines);
+                                            const topUp = Array.isArray(req.topUpEntries) ? [...req.topUpEntries].reverse().find(e => e && e.status && e.status !== 'approved' && e.status !== 'rejected') : null;
+                                            if (topUp && typeof topUp.amount !== 'undefined') return Number(topUp.amount) || 0;
+                                            const sum = baseLines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
+                                            return sum || Number(req.totalAmount) || 0;
+                                        } catch (e) { return Number(req.totalAmount) || 0; }
+                                    };
+                                    const amountForDecision = computeAmountForReq();
+                                    const shouldRequireCeo = moduleSetting ? (Boolean(moduleSetting.ceoApprovalEnabled) && Number(amountForDecision || 0) >= Number(moduleSetting.ceoAmountThreshold || 0)) : true;
+
                                     const workflowSteps = [
                                         { id: 'pending_manager', label: 'Dept Manager Approval', name: req.managerApproval?.approverName, date: fmtDate(req.managerApproval?.date), status: req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting'), color: req.managerApproval ? '#10b981' : '#f59e0b' },
-                                        { id: 'pending_ceo', label: 'CEO Approval', name: req.ceoApproval?.approverName, date: fmtDate(req.ceoApproval?.date), status: req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : 'waiting'), color: req.ceoApproval ? '#10b981' : '#f59e0b' },
+                                        ...(shouldRequireCeo ? [{ id: 'pending_ceo', label: 'CEO Approval', name: req.ceoApproval?.approverName, date: fmtDate(req.ceoApproval?.date), status: req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : 'waiting'), color: req.ceoApproval ? '#10b981' : '#f59e0b' }] : []),
                                         { id: 'pending_payment', label: 'Payment Clearance', name: req.paymentCleared?.approverName, date: fmtDate(req.paymentCleared?.date), status: req.status === 'approved' ? 'done' : (req.status === 'pending_payment' ? 'active' : 'waiting'), color: req.status === 'approved' ? '#10b981' : '#6366f1' },
                                     ];
 
@@ -2216,6 +2561,26 @@ const AdvanceReqDetail = () => {
                                         if (activeIdx !== -1) {
                                             steps[activeIdx].status = 'error';
                                             steps = steps.slice(0, activeIdx + 1);
+                                        }
+                                    }
+
+                                    const isCancelled = req.status === 'cancelled';
+
+                                    if (isCancelled) {
+                                        const activeIdx = steps.findIndex(s => s.status === 'active' || s.status === 'waiting');
+                                        const cancelStep = {
+                                            label: 'Request Cancelled',
+                                            name: creatorName,
+                                            date: fmtDate(req.cancelledAt),
+                                            reason: req.cancelReason || 'No reason provided',
+                                            status: 'error',
+                                            color: '#ef4444'
+                                        };
+                                        if (activeIdx !== -1) {
+                                            steps[activeIdx] = cancelStep;
+                                            steps = steps.slice(0, activeIdx + 1);
+                                        } else {
+                                            steps.push(cancelStep);
                                         }
                                     }
 
@@ -2251,10 +2616,15 @@ const AdvanceReqDetail = () => {
 
                                 {(() => {
                                     const history = safeParse(selectedRequest.paymentHistory) || [];
-                                    const items = [...history];
+                                    // Exclude the latest entry once the request is fully approved —
+                                    // it's already shown in the "Final Payment Proof" section below.
+                                    // Only show *earlier* payments here (true "previous" proofs).
+                                    const items = selectedRequest.status === 'approved'
+                                        ? history.slice(0, -1)
+                                        : [...history];
 
                                     // If no history but it has legacy originalPaymentImage
-                                    if (items.length === 0 && selectedRequest.originalPaymentImage) {
+                                    if (items.length === 0 && selectedRequest.originalPaymentImage && selectedRequest.status !== 'approved') {
                                         items.push({
                                             requestCode: selectedRequest.originalRequestCode,
                                             amount: selectedRequest.originalAmount,
@@ -2316,8 +2686,11 @@ const AdvanceReqDetail = () => {
                                 {/* Payment Screenshot Section */}
                                 {isFinanceManagerStage && (
                                     <Box sx={{ p: 3, border: '2px dashed #3b82f6', borderRadius: 4, bgcolor: '#eff6ff' }}>
-                                        <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 2, color: '#1e40af', display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.5, color: '#1e40af', display: 'flex', alignItems: 'center', gap: 1 }}>
                                             <CloudUploadIcon /> Clear Payment & Finalize
+                                        </Typography>
+                                        <Typography variant="caption" sx={{ display: 'block', mb: 2, color: '#1e40af', fontWeight: 600 }}>
+                                            {activeLabel}
                                         </Typography>
                                         <Stack spacing={2.5}>
                                             <Box>
@@ -2330,8 +2703,8 @@ const AdvanceReqDetail = () => {
                                                 type="number"
                                                 value={finalPaidAmount}
                                                 onChange={e => setFinalPaidAmount(e.target.value)}
-                                                placeholder={String(selectedRequest.totalAmount)}
-                                                helperText="Defaults to requested amount if left empty"
+                                                placeholder={String(activeAmount)}
+                                                helperText={pendingTopUpEntry ? `Clearing supplementary amount — defaults to ${formatCurrency(activeAmount)}` : 'Defaults to requested amount if left empty'}
                                             />
                                             <TextField
                                                 fullWidth
@@ -2387,61 +2760,42 @@ const AdvanceReqDetail = () => {
                                                 return (
                                                     <>
                                                         <Typography variant="caption" sx={{ color: '#64748b', display: 'block', mb: 2 }}>
-                                                            Total Advance Paid (Chain of {history.length + 1} payments): <b>{formatCurrency(prevTotal + currentFinal)}</b>
+                                                            Total Advance Paid (Chain of {history.length} payments): <b>{formatCurrency(history.reduce((s, h) => s + (parseFloat(h.amount) || 0), 0))}</b>
                                                         </Typography>
 
-                                                        <Stack spacing={3}>
-                                                            {/* Historical Payments */}
-                                                            {history.map((h, idx) => (
-                                                                <Box key={idx} sx={{ border: '1px solid #e2e8f0', borderRadius: 3, overflow: 'hidden', bgcolor: '#f8fafc' }}>
-                                                                    <Box sx={{ px: 2, py: 1, bgcolor: '#f1f5f9', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                        <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#64748b' }}>
-                                                                            Payment {idx + 1}: {h.requestCode}
+                                                        {(() => {
+                                                            const latest = history[history.length - 1];
+                                                            if (!latest) return null;
+                                                            return (
+                                                                <Box sx={{ border: '1px solid #10b981', borderRadius: 3, overflow: 'hidden', bgcolor: '#ecfdf5' }}>
+                                                                    <Box sx={{ px: 2, py: 1, bgcolor: '#d1fae5', borderBottom: '1px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                                        <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#065f46' }}>
+                                                                            Latest Payment: {latest.label || `Payment ${history.length}`} — {latest.requestCode}
                                                                         </Typography>
-                                                                        <Typography sx={{ fontWeight: 800, fontSize: 13, color: '#1e293b' }}>
-                                                                            {formatCurrency(h.amount)}
+                                                                        <Typography sx={{ fontWeight: 800, fontSize: 13, color: '#065f46' }}>
+                                                                            {formatCurrency(latest.amount)}
                                                                         </Typography>
                                                                     </Box>
                                                                     <Box sx={{ p: 1.5, textAlign: 'center' }}>
-                                                                        {h.image ? (
+                                                                        {latest.image ? (
                                                                             <img
-                                                                                src={`${API_BASE}/${h.image}`}
-                                                                                alt={`Proof ${h.requestCode}`}
-                                                                                style={{ maxWidth: '100%', maxHeight: 200, cursor: 'zoom-in', borderRadius: 6 }}
-                                                                                onClick={() => window.open(`${API_BASE}/${h.image}`, '_blank')}
+                                                                                src={`${API_BASE}/${latest.image}`}
+                                                                                alt={latest.label}
+                                                                                style={{ maxWidth: '100%', maxHeight: 250, cursor: 'zoom-in', borderRadius: 6 }}
+                                                                                onClick={() => window.open(`${API_BASE}/${latest.image}`, '_blank')}
                                                                             />
                                                                         ) : (
                                                                             <Typography sx={{ color: '#94a3b8', fontSize: 11, fontStyle: 'italic' }}>No screenshot available</Typography>
                                                                         )}
+                                                                        {latest.description && (
+                                                                            <Typography sx={{ mt: 1, fontSize: 12, color: '#065f46', fontStyle: 'italic' }}>
+                                                                                "{latest.description}"
+                                                                            </Typography>
+                                                                        )}
                                                                     </Box>
                                                                 </Box>
-                                                            ))}
-
-                                                            {/* Current Payment (The final one in the chain) */}
-                                                            <Box sx={{ border: '1px solid #10b981', borderRadius: 3, overflow: 'hidden', bgcolor: '#ecfdf5' }}>
-                                                                <Box sx={{ px: 2, py: 1, bgcolor: '#d1fae5', borderBottom: '1px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                    <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#065f46' }}>
-                                                                        Latest Payment: {selectedRequest.requestCode}
-                                                                    </Typography>
-                                                                    <Typography sx={{ fontWeight: 800, fontSize: 13, color: '#065f46' }}>
-                                                                        {formatCurrency(currentFinal)}
-                                                                    </Typography>
-                                                                </Box>
-                                                                <Box sx={{ p: 1.5, textAlign: 'center' }}>
-                                                                    <img
-                                                                        src={`${API_BASE}/${paymentCleared.screenshot}`}
-                                                                        alt="Current Proof"
-                                                                        style={{ maxWidth: '100%', maxHeight: 250, cursor: 'zoom-in', borderRadius: 6 }}
-                                                                        onClick={() => window.open(`${API_BASE}/${paymentCleared.screenshot}`, '_blank')}
-                                                                    />
-                                                                    {paymentCleared.description && (
-                                                                        <Typography sx={{ mt: 1, fontSize: 12, color: '#065f46', fontStyle: 'italic' }}>
-                                                                            "{paymentCleared.description}"
-                                                                        </Typography>
-                                                                    )}
-                                                                </Box>
-                                                            </Box>
-                                                        </Stack>
+                                                            );
+                                                        })()}
                                                     </>
                                                 );
                                             })()}
@@ -2576,6 +2930,45 @@ const AdvanceReqDetail = () => {
                     <Button onClick={() => setDeleteOpen(false)} disabled={isDeleting}>Cancel</Button>
                     <Button color="error" variant="contained" onClick={handleConfirmDelete} disabled={isDeleting}>
                         {isDeleting ? 'Deleting...' : 'Delete'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog
+                open={cancelOpen}
+                onClose={() => { setCancelOpen(false); setCancelReason(''); }}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle>Cancel Advance Request</DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ mb: 2 }}>
+                        Are you sure you want to cancel this request
+                        {selectedRequest?.requestCode ? ` (${selectedRequest.requestCode})` : ''}?
+                    </Typography>
+                    <TextField
+                        label="Reason for cancellation"
+                        placeholder="Please explain why you're cancelling this request..."
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                        fullWidth
+                        multiline
+                        rows={3}
+                        required
+                        autoFocus
+                    />
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => { setCancelOpen(false); setCancelReason(''); }} disabled={isCanceling}>
+                        Keep Request
+                    </Button>
+                    <Button
+                        color="error"
+                        variant="contained"
+                        onClick={handleConfirmCancel}
+                        disabled={isCanceling || !cancelReason.trim()}
+                    >
+                        {isCanceling ? 'Canceling...' : 'Cancel Request'}
                     </Button>
                 </DialogActions>
             </Dialog>

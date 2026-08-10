@@ -29,6 +29,9 @@ import {
     ToggleButton,
     ToggleButtonGroup
 } from '@mui/material';
+import AssignmentReturnIcon from '@mui/icons-material/AssignmentReturn';
+import LocalAtmIcon from '@mui/icons-material/LocalAtm';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import { DragIndicator, Save as SaveIcon, ViewColumn, ViewStream } from '@mui/icons-material';
 import NinjaLogo from '../assets/images/Ninja_media_logo.png';
 import { useParams, useNavigate } from "react-router-dom";
@@ -215,6 +218,7 @@ const UserDefinedTemplate = () => {
             { id: 'amount_in_words', label: 'Amount in Words', visible: true, width: 100 },
             { id: 'totals', label: 'Totals Section', visible: true, width: 100 },
 
+            { id: 'product_info', label: 'Product Information', visible: true, width: 100 },
             { id: 'terms', label: 'Terms & Conditions', visible: true, width: 100 },
             { id: 'payment_terms', label: 'Payment Terms', visible: true, width: 100 },
             { id: 'signature', label: 'Authorised Signature', visible: true, width: 100 },
@@ -903,6 +907,48 @@ const UserDefinedTemplate = () => {
         );
     };
 
+    // 8.5 Product Information (Return Policy / COD / Warranty)
+    const ProductInfoSection = () => {
+        const catalogProductInfo = poData?.extra?.catalogProductInfo;
+        if (!catalogProductInfo) return null;
+
+        const { returnPolicy, returnPolicyDays, cashOnDelivery, warranty, warrantyValue, warrantyUnit } = catalogProductInfo;
+
+        return (
+            <Box sx={{ mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontSize: '11px', fontWeight: 'bold', mb: 0.5 }}>
+                    Product Information
+                </Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+                    {returnPolicy && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                            <AssignmentReturnIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                            <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                                Return Policy: {returnPolicyDays || 0} Day{Number(returnPolicyDays) === 1 ? '' : 's'}
+                            </Typography>
+                        </Box>
+                    )}
+
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                        <LocalAtmIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                        <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                            Cash on Delivery: {cashOnDelivery ? 'Available' : 'Not Available'}
+                        </Typography>
+                    </Box>
+
+                    {warranty && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                            <VerifiedUserIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                            <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                                Warranty: {warrantyValue} {warrantyUnit}{Number(warrantyValue) === 1 ? '' : 'S'}
+                            </Typography>
+                        </Box>
+                    )}
+                </Box>
+            </Box>
+        );
+    };
+
     // 9. Terms  Section
     const TermsSection = () => (
         <Box sx={{ mb: 2 }}>
@@ -1027,6 +1073,7 @@ const UserDefinedTemplate = () => {
             case 'items': return <ItemsTableSection />;
             case 'amount_in_words': return <AmountInWordsSection />;
             case 'totals': return <TotalsSection />;
+            case 'product_info': return <ProductInfoSection />;
             case 'additional_notes': return <AdditionalNotesSection />;
             case 'attachments': return <AttachmentsSection />;
             case 'additional_info': return <AdditionalInfoSection />;

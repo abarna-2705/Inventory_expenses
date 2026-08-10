@@ -47,7 +47,8 @@ const Register = () => {
     lastName: '',
     department: '',
     phone: '',
-    role: 'staff' // Default role, will be overridden by admin approval
+    location: '',
+    role: ''
   });
 
   const [showPassword, setShowPassword] = useState(false);
@@ -80,8 +81,31 @@ const Register = () => {
     'Administration'
   ];
 
+  const roles = [
+    { label: 'Staff', value: 'STAFF' },
+    { label: 'Manager', value: 'MANAGER' },
+    { label: 'Admin', value: 'ADMIN' }
+  ];
+
   const validateForm = () => {
     const errors = {};
+
+    // Name-only regex (letters and spaces only, no digits/special chars)
+    const nameRegex = /^[A-Za-z\s]+$/;
+
+    // First name validation
+    if (!formData.firstName.trim()) {
+      errors.firstName = 'First name is required';
+    } else if (!nameRegex.test(formData.firstName.trim())) {
+      errors.firstName = 'First name must not contain numbers or special characters';
+    }
+
+    // Last name validation
+    if (!formData.lastName.trim()) {
+      errors.lastName = 'Last name is required';
+    } else if (!nameRegex.test(formData.lastName.trim())) {
+      errors.lastName = 'Last name must not contain numbers or special characters';
+    }
 
     // Username validation
     if (!formData.username.trim()) {
@@ -90,21 +114,20 @@ const Register = () => {
       errors.username = 'Username must be at least 3 characters';
     }
 
-    // Email validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    // Email validation - must contain @ and end in .com or .in
+    const emailRegex = /^[^\s@]+@[^\s@]+\.(com|in)$/i;
     if (!formData.email.trim()) {
       errors.email = 'Email is required';
-    } else if (!emailRegex.test(formData.email)) {
-      errors.email = 'Please enter a valid email address';
+    } else if (!emailRegex.test(formData.email.trim())) {
+      errors.email = 'Email must be valid and end with .com or .in';
     }
 
-    // Password validation
+    // Password validation - min 8 chars, 1 uppercase, 1 number, 1 special char
+    const passwordRegex = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=[\]{};:'",.<>/?\\|`~]).{8,}$/;
     if (!formData.password) {
       errors.password = 'Password is required';
-    } else if (formData.password.length < 6) {
-      errors.password = 'Password must be at least 6 characters';
-    } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(formData.password)) {
-      errors.password = 'Password must contain at least one lowercase letter, one uppercase letter, and one number';
+    } else if (!passwordRegex.test(formData.password)) {
+      errors.password = 'Password must be at least 8 characters and include one uppercase letter, one number, and one special character';
     }
 
     // Confirm password validation
@@ -114,23 +137,29 @@ const Register = () => {
       errors.confirmPassword = 'Passwords do not match';
     }
 
-    // Name validation
-    if (!formData.firstName.trim()) {
-      errors.firstName = 'First name is required';
-    }
-
-    if (!formData.lastName.trim()) {
-      errors.lastName = 'Last name is required';
-    }
-
     // Department validation
     if (!formData.department) {
       errors.department = 'Department is required';
     }
 
-    // Phone validation (optional but if provided, should be valid)
-  if (formData.phone && !/^\+?[\d\s-()]+$/.test(formData.phone)) {
-      errors.phone = 'Please enter a valid phone number';
+    // Role validation
+    if (!formData.role) {
+      errors.role = 'Role is required';
+    }
+
+    // Location validation - text only, required
+    const locationRegex = /^[A-Za-z\s]+$/;
+    if (!formData.location.trim()) {
+      errors.location = 'Location is required';
+    } else if (!locationRegex.test(formData.location.trim())) {
+      errors.location = 'Location must contain letters only';
+    }
+
+    // Phone validation - exactly 10 digits, numbers only
+    if (!formData.phone.trim()) {
+      errors.phone = 'Phone number is required';
+    } else if (!/^\d{10}$/.test(formData.phone.trim())) {
+      errors.phone = 'Phone number must contain exactly 10 digits';
     }
 
     setFormErrors(errors);
@@ -155,8 +184,9 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+
     if (!validateForm()) {
+      setSnackbar({ open: true, message: 'Please fix the errors highlighted below', severity: 'error' });
       return;
     }
 
@@ -168,8 +198,9 @@ const Register = () => {
         first_name: formData.firstName,
         last_name: formData.lastName,
         department: formData.department,
-        phone: formData.phone || null,
-        role: 'staff' // Will be set during approval process
+        phone: formData.phone,
+        location: formData.location,
+        role: formData.role
       }));
 
       if (register.fulfilled.match(resultAction)) {
@@ -185,7 +216,8 @@ const Register = () => {
           lastName: '',
           department: '',
           phone: '',
-          role: 'staff'
+          location: '',
+          role: ''
         });
       }
     } catch (error) {
@@ -342,7 +374,7 @@ const Register = () => {
             )}
           </Box>
 
-          <Box component="form" onSubmit={handleSubmit}>
+          <Box component="form" onSubmit={handleSubmit} noValidate>
             <Grid container spacing={2}>
               {/* Personal Information */}
               <Grid item xs={12}>
@@ -396,6 +428,7 @@ const Register = () => {
 
               <Grid item xs={12} sm={6}>
                 <TextField
+                  required
                   fullWidth
                   name="phone"
                   label="Phone Number"
@@ -411,6 +444,20 @@ const Register = () => {
                       </InputAdornment>
                     ),
                   }}
+                />
+              </Grid>
+
+              <Grid item xs={12}>
+                <TextField
+                  required
+                  fullWidth
+                  name="location"
+                  label="Location"
+                  value={formData.location}
+                  onChange={handleChange}
+                  error={!!formErrors.location}
+                  helperText={formErrors.location}
+                  disabled={loading}
                 />
               </Grid>
 
@@ -516,7 +563,7 @@ const Register = () => {
                 </Typography>
               </Grid>
 
-              <Grid item xs={12}>
+              <Grid item xs={12} sm={6}>
                 <FormControl fullWidth required error={!!formErrors.department}>
                   <InputLabel>Department</InputLabel>
                   <Select
@@ -534,6 +581,28 @@ const Register = () => {
                   </Select>
                   {formErrors.department && (
                     <FormHelperText>{formErrors.department}</FormHelperText>
+                  )}
+                </FormControl>
+              </Grid>
+
+              <Grid item xs={12} sm={6}>
+                <FormControl fullWidth required error={!!formErrors.role}>
+                  <InputLabel>Role</InputLabel>
+                  <Select
+                    name="role"
+                    value={formData.role}
+                    onChange={handleChange}
+                    label="Role"
+                    disabled={loading}
+                  >
+                    {roles.map((r) => (
+                      <MenuItem key={r.value} value={r.value}>
+                        {r.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                  {formErrors.role && (
+                    <FormHelperText>{formErrors.role}</FormHelperText>
                   )}
                 </FormControl>
               </Grid>

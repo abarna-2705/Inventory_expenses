@@ -20,6 +20,12 @@ import {
 import { authAPI } from "../services/api";
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import Inventory2Icon from '@mui/icons-material/Inventory2';
+import StoreIcon from '@mui/icons-material/Store';
+import LocalShippingIcon from '@mui/icons-material/LocalShipping';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
+import AssignmentReturnIcon from '@mui/icons-material/AssignmentReturn';
+import LocalAtmIcon from '@mui/icons-material/LocalAtm';
 
 import SupplierPageHeader from "../components/Supplier/SupplierPageHeader";
 
@@ -69,6 +75,16 @@ const SupplierPODetails = () => {
     const additionalInfo = parseJSON(extra.additionalInfo);
     const signature = parseJSON(extra.signature);
     const totalInWordsObj = parseJSON(purchaseOrders.totalInWords);
+    const catalogProductInfo = parseJSON(extra.catalogProductInfo);
+
+    const catalogExpectedDeliveryDate = (() => {
+        if (!catalogProductInfo?.expectedDeliveryDays || !purchaseOrders.orderDate) return null;
+        const d = new Date(purchaseOrders.orderDate);
+        d.setDate(d.getDate() + Number(catalogProductInfo.expectedDeliveryDays));
+        return d;
+    })();
+
+    const formatDDMMYYYY = (d) => d ? d.toLocaleDateString('en-GB').replace(/\//g, '-') : null;
 
     // ✅ Totals
     const totals = items.reduce((acc, item) => {
@@ -353,6 +369,102 @@ const SupplierPODetails = () => {
                     </Box>
                 </Box>
             </Box>
+
+            {/* ── Product Information (from supplier catalog) ── */}
+            {catalogProductInfo && (
+                <Box sx={{ mt: 2, border: '1px solid #e0e0e0', borderRadius: 2, overflow: 'hidden' }}>
+                    <Box sx={{ px: 2, py: 1.25, bgcolor: '#0085db' }}>
+                        <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: '14px' }}>
+                            Product Information
+                        </Typography>
+                    </Box>
+                    <Grid container spacing={2} sx={{ p: 2 }}>
+                        {catalogProductInfo.productName && (
+                            <Grid item xs={6} sm={4} md={3}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <Inventory2Icon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Product Name
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>{catalogProductInfo.productName}</Typography>
+                            </Grid>
+                        )}
+                        {catalogProductInfo.supplierName && (
+                            <Grid item xs={6} sm={4} md={3}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <StoreIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Supplier Name
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>{catalogProductInfo.supplierName}</Typography>
+                            </Grid>
+                        )}
+                        {catalogProductInfo.expectedDeliveryDays != null && (
+                            <Grid item xs={6} sm={4} md={3}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <LocalShippingIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Expected Delivery
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                    {catalogProductInfo.expectedDeliveryDays} day(s)
+                                    {catalogExpectedDeliveryDate && (
+                                        <Typography component="span" variant="caption" sx={{ display: 'block', color: '#64748b', fontWeight: 600, mt: 0.2 }}>
+                                            by {formatDDMMYYYY(catalogExpectedDeliveryDate)}
+                                        </Typography>
+                                    )}
+                                </Typography>
+                            </Grid>
+                        )}
+                        <Grid item xs={6} sm={4} md={3}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                <VerifiedUserIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                    Warranty
+                                </Typography>
+                            </Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                {catalogProductInfo.warranty
+                                    ? `${catalogProductInfo.warrantyValue || ''} ${(catalogProductInfo.warrantyUnit || '').toLowerCase()}${catalogProductInfo.warrantyValue > 1 ? 's' : ''}`.trim()
+                                    : 'Not Applicable'}
+                            </Typography>
+                        </Grid>
+                        <Grid item xs={6} sm={4} md={3}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                <AssignmentReturnIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                    Return Policy
+                                </Typography>
+                            </Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                {catalogProductInfo.returnPolicy
+                                    ? `${catalogProductInfo.returnPolicyDays || 0} day(s)`
+                                    : 'Not Applicable'}
+                            </Typography>
+                        </Grid>
+                        <Grid item xs={6} sm={4} md={3}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                <LocalAtmIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                    Cash on Delivery
+                                </Typography>
+                            </Box>
+                            <Chip
+                                label={catalogProductInfo.cashOnDelivery ? 'Available' : 'Not Available'}
+                                size="small"
+                                sx={{
+                                    fontWeight: 700, fontSize: '11px',
+                                    bgcolor: catalogProductInfo.cashOnDelivery ? '#EBF9F1' : '#FEF2F2',
+                                    color: catalogProductInfo.cashOnDelivery ? '#10B981' : '#EF4444',
+                                }}
+                            />
+                        </Grid>
+                    </Grid>
+                </Box>
+            )}
 
             {/* ── Total in Words ── */}
             {totalInWordsObj?.show && (

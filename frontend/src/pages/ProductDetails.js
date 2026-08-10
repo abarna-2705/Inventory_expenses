@@ -95,6 +95,9 @@ import api, { supplierAPI } from '../services/api';
 import { DateRange } from 'react-date-range';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
+import AssignmentReturnIcon from '@mui/icons-material/AssignmentReturn';
+import LocalAtmIcon from '@mui/icons-material/LocalAtm';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 
 import {
     fetchPurchaseOrders,
@@ -200,6 +203,8 @@ const ProductDetails = () => {
     const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
     const [rejectionReason, setRejectionReason] = useState('');
     const [expandedId, setExpandedId] = useState(null);
+    const [rejectPoDialogOpen, setRejectPoDialogOpen] = useState(false);
+    const [poIdToReject, setPoIdToReject] = useState(null);
 
     const [openReceive, setOpenReceive] = useState(false);
     // const [selectedOrder, setSelectedOrder] = useState(null);
@@ -217,6 +222,15 @@ const ProductDetails = () => {
     const [supplierOptions, setSupplierOptions] = useState([]);
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('date');
+    const [sortOrder, setSortOrder] = useState('desc');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => { setSortBy(field); handleSortMenuClose(); };
+    const handleOrderSelect = (order) => { setSortOrder(order); handleSortMenuClose(); };
 
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -1218,22 +1232,23 @@ const ProductDetails = () => {
     };
 
 
-    const handleRejectPO = async (id) => {
+    const handleRejectPO = (id) => {
+        setPoIdToReject(id);
+        setRejectPoDialogOpen(true);
+    };
 
-        const confirmDelete = window.confirm(
-            "Are you sure you want to delete this Purchase Order?"
-        );
-
-        if (!confirmDelete) return; // Stop if user clicks Cancel
-
+    const handleConfirmRejectPO = async () => {
+        if (!poIdToReject) return;
         try {
             await dispatch(updatePurchaseOrderStatus({
-                id,
+                id: poIdToReject,
                 status: "REJECTED"
             }));
-
         } catch (error) {
             console.error("Failed to reject PO:", error);
+        } finally {
+            setRejectPoDialogOpen(false);
+            setPoIdToReject(null);
         }
     };
 
@@ -1442,13 +1457,50 @@ const ProductDetails = () => {
         return itemMatch;
     });
 
+    const sortedProducts = useMemo(() => {
+        const arr = [...groupedProducts];
+        arr.sort((a, b) => {
+            const po_a = a.purchaseOrder;
+            const po_b = b.purchaseOrder;
+            let valA, valB;
+            switch (sortBy) {
+                case 'amount':
+                    valA = (po_a?.items || []).reduce((s, it) => s + (it.totalAmount || 0), 0);
+                    valB = (po_b?.items || []).reduce((s, it) => s + (it.totalAmount || 0), 0);
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'supplier':
+                    valA = po_a?.supplier?.name || po_a?.vendor?.name || a.vendorName || '';
+                    valB = po_b?.supplier?.name || po_b?.vendor?.name || b.vendorName || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'status':
+                    valA = a.isComplete ? 1 : 0;
+                    valB = b.isComplete ? 1 : 0;
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'poNumber':
+                    valA = po_a?.poNumber || '';
+                    valB = po_b?.poNumber || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'date':
+                default:
+                    valA = new Date(a.delivered_at || po_a?.actualDeliveryDate || po_a?.updatedAt || po_a?.createdAt || 0).getTime();
+                    valB = new Date(b.delivered_at || po_b?.actualDeliveryDate || po_b?.updatedAt || po_b?.createdAt || 0).getTime();
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+            }
+        });
+        return arr;
+    }, [groupedProducts, sortBy, sortOrder]);
+
     const paginatedProducts = useMemo(() => {
-        return groupedProducts.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-    }, [groupedProducts, page, itemsPerPage]);
+        return sortedProducts.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+    }, [sortedProducts, page, itemsPerPage]);
 
     useEffect(() => {
         setPage(1);
-    }, [filterTab, searchQuery, itemNameFilter, supplierFilter, fromDateFilter, toDateFilter]);
+    }, [filterTab, searchQuery, itemNameFilter, supplierFilter, fromDateFilter, toDateFilter, sortBy, sortOrder]);
 
     const totalValueValue = visibleProducts.reduce((sum, p) => {
         const item = p.purchaseOrder?.items?.find(it => it.id === p.po_item_id);
@@ -1784,6 +1836,58 @@ const ProductDetails = () => {
                             )
                         }}
                     />
+
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={handleSortMenuOpen}
+                        sx={{
+                            height: '40px',
+                            borderColor: '#E2E8F0',
+                            color: '#374151',
+                            bgcolor: 'white',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            borderRadius: '10px',
+                            fontSize: isUltraCompact ? '0.75rem' : undefined
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Popover
+                        open={Boolean(sortAnchorEl)}
+                        anchorEl={sortAnchorEl}
+                        onClose={handleSortMenuClose}
+                        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                    >
+                        <Box sx={{ minWidth: 200, py: 1 }}>
+                            <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                                Sort By
+                            </Typography>
+                            {[
+                                { key: 'date', label: 'Delivered Date' },
+                                { key: 'amount', label: 'Amount' },
+                                { key: 'supplier', label: 'Supplier' },
+                                { key: 'poNumber', label: 'PO Number' },
+                                { key: 'status', label: 'Status' },
+                            ].map((opt) => (
+                                <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                    {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                                </MenuItem>
+                            ))}
+                            <Divider />
+                            {[
+                                { key: 'asc', label: 'Ascending' },
+                                { key: 'desc', label: 'Descending' },
+                            ].map((opt) => (
+                                <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                                    {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                                </MenuItem>
+                            ))}
+                        </Box>
+                    </Popover>
 
                 </Box>
 
@@ -2142,7 +2246,7 @@ const ProductDetails = () => {
                                         </Select>
                                     </Box>
                                     <Pagination
-                                        count={Math.ceil(groupedProducts.length / itemsPerPage)}
+                                        count={Math.ceil(sortedProducts.length / itemsPerPage)}
                                         page={page}
                                         onChange={(e, v) => setPage(v)}
                                         color="primary"
@@ -2985,6 +3089,42 @@ const ProductDetails = () => {
 
                                     )}
 
+                                    {/* PRODUCT INFORMATION (Return Policy / COD / Warranty) */}
+                                    {selectedProducts.purchaseOrder?.extra?.catalogProductInfo && (
+                                        <Box p={1} mt={2}>
+                                            <Typography fontWeight={600} fontSize="14px">
+                                                Product Information
+                                            </Typography>
+                                            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mt: 0.5 }}>
+                                                {selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicy && (
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                        <AssignmentReturnIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                        <Typography fontSize="13px">
+                                                            Return Policy: {selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicyDays || 0} Day
+                                                            {Number(selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicyDays) === 1 ? "" : "s"}
+                                                        </Typography>
+                                                    </Box>
+                                                )}
+
+                                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                    <LocalAtmIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                    <Typography fontSize="13px">
+                                                        Cash on Delivery: {selectedProducts.purchaseOrder.extra.catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"}
+                                                    </Typography>
+                                                </Box>
+
+                                                {selectedProducts.purchaseOrder.extra.catalogProductInfo.warranty && (
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                        <VerifiedUserIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                        <Typography fontSize="13px">
+                                                            Warranty: {selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyValue} {selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyUnit}
+                                                            {Number(selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyValue) === 1 ? "" : "S"}
+                                                        </Typography>
+                                                    </Box>
+                                                )}
+                                            </Box>
+                                        </Box>
+                                    )}
 
                                     <Grid container mt={1}>
                                         {/* LEFT SIDE */}
@@ -3322,6 +3462,19 @@ const ProductDetails = () => {
                     >
                         Received
                     </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog open={rejectPoDialogOpen} onClose={() => setRejectPoDialogOpen(false)} maxWidth="xs" fullWidth>
+                <DialogTitle>Delete Purchase Order</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Are you sure you want to delete this Purchase Order?
+                    </Typography>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setRejectPoDialogOpen(false)}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmRejectPO}>Delete</Button>
                 </DialogActions>
             </Dialog>
 

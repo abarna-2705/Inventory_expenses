@@ -18,6 +18,7 @@ import {
     TableBody,
     TableCell,
     TableContainer,
+    Menu,
     TableHead,
     Stack, Snackbar, Collapse, Pagination, MenuItem, Select,
     TableRow,
@@ -37,10 +38,12 @@ import {
     Visibility as VisibilityIcon,
     Close as CloseIcon,
     CloudUpload as UploadIcon,
+    PendingActions as PendingActionsIcon,
+    Sort as SortIcon,
 } from '@mui/icons-material';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForever';
 import { ChevronDown } from 'lucide-react';
-import { fetchSuppliers, deleteSupplier, permanentDeleteSupplier, approveSupplier, clearError, fetchPoItems, fetchSupplierCategories } from '../store/slices/supplierSlice';
+import { fetchSuppliers, deleteSupplier, permanentDeleteSupplier, approveSupplier, sendSupplierPendingReason, clearError, fetchPoItems, fetchSupplierCategories } from '../store/slices/supplierSlice';
 import InputAdornment from '@mui/material/InputAdornment';
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -67,6 +70,9 @@ const AllSupplier = () => {
     const { suppliers, error, pagination, poItems, supplierCategories } = useSelector((state) => state.suppliers);
     const { user } = useSelector((state) => state.auth);
     const navigate = useNavigate();
+    const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false);
+    const [supplierToDeactivate, setSupplierToDeactivate] = useState(null);
+    const [isDeactivating, setIsDeactivating] = useState(false);
 
     const supplierList = useMemo(() => (Array.isArray(suppliers) ? suppliers : []), [suppliers]);
 
@@ -87,17 +93,30 @@ const AllSupplier = () => {
     const [expandedId, setExpandedId] = useState(null);
     const [permanentDeleteDialogOpen, setPermanentDeleteDialogOpen] = useState(false);
     const [supplierToDelete, setSupplierToDelete] = useState(null);
+    const [pendingReasonDialogOpen, setPendingReasonDialogOpen] = useState(false);
+    const [pendingReasonSupplier, setPendingReasonSupplier] = useState(null);
+    const [pendingReasonText, setPendingReasonText] = useState('');
+    const [pendingReasonError, setPendingReasonError] = useState(null);
     const dropdownRef = React.useRef(null);
     const categoryDropdownRef = React.useRef(null);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortOrder, setSortOrder] = useState('DESC');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => { setSortBy(field); setPage(1); handleSortMenuClose(); };
+    const handleOrderToggle = (order) => { setSortOrder(order); setPage(1); handleSortMenuClose(); };
 
     const buildQuery = useCallback(() => {
         const params = {
             page: page,
             limit: itemsPerPage,
             active: showInactive ? 'false' : 'true',
-            sortBy: 'name',
-            sortOrder: 'ASC'
+            sortBy: sortBy,
+            sortOrder: sortOrder
         };
         const trimmedSearch = searchTerm.trim();
         if (trimmedSearch) {
@@ -110,7 +129,7 @@ const AllSupplier = () => {
             params.categoryId = selectedCategoryId;
         }
         return params;
-    }, [page, rowsPerPage, showInactive, searchTerm, selectedItemId, selectedCategoryId]);
+    }, [page, rowsPerPage, showInactive, searchTerm, selectedItemId, selectedCategoryId, sortBy, sortOrder]);
 
     const refreshSuppliers = useCallback(() => {
         dispatch(fetchSuppliers(buildQuery()));
@@ -162,6 +181,7 @@ const AllSupplier = () => {
 
     const CEOuser = user && user.role === 'CEO';
     const canApprove = CEOuser || (user && user.role === 'FinanceManager');
+    const canEditPendingReason = user && ['ADMIN', 'CEO'].includes(user.role);
     const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
     const handleChangePage = (event, newPage) => {
@@ -182,6 +202,10 @@ const AllSupplier = () => {
         setShowInactive(event.target.checked);
         setPage(1);
     };
+
+    useEffect(() => {
+        setPage(1);
+    }, [sortBy, sortOrder]);
 
     useEffect(() => {
         const handleClickOutside = (event) => {
@@ -342,12 +366,16 @@ const AllSupplier = () => {
         }
     };
 
-    const handleDeleteSupplier = async (id) => {
-        const confirmDelete = window.confirm('Deactivate this supplier? They will no longer appear in active lists.');
-        if (!confirmDelete) {
-            return;
-        }
+    const handleDeleteSupplier = (id) => {
+        const supplier = supplierList.find((s) => (s.id || s._id) === id);
+        setSupplierToDeactivate(supplier || { id });
+        setDeactivateDialogOpen(true);
+    };
 
+    const handleConfirmDeactivate = async () => {
+        if (!supplierToDeactivate) return;
+        const id = supplierToDeactivate.id || supplierToDeactivate._id;
+        setIsDeactivating(true);
         try {
             await dispatch(deleteSupplier(id)).unwrap();
             setSnackbar({ open: true, message: 'Supplier deactivated successfully!', severity: 'success' });
@@ -355,7 +383,16 @@ const AllSupplier = () => {
         } catch (err) {
             setFormError(typeof err === 'string' ? err : 'Failed to deactivate supplier.');
             setSnackbar({ open: true, message: 'Failed to deactivate supplier.', severity: 'error' });
+        } finally {
+            setIsDeactivating(false);
+            setDeactivateDialogOpen(false);
+            setSupplierToDeactivate(null);
         }
+    };
+
+    const handleCancelDeactivate = () => {
+        setDeactivateDialogOpen(false);
+        setSupplierToDeactivate(null);
     };
 
     const handleApproveSupplier = async (id) => {
@@ -367,6 +404,37 @@ const AllSupplier = () => {
         } catch (err) {
             setFormError(typeof err === 'string' ? err : 'Failed to approve supplier.');
             setSnackbar({ open: true, message: typeof err === 'string' ? err : 'Failed to approve supplier.', severity: 'error' });
+        }
+    };
+
+    const handleOpenPendingReasonDialog = (supplier) => {
+        setPendingReasonSupplier(supplier);
+        setPendingReasonText(supplier?.pendingReason || '');
+        setPendingReasonError(null);
+        setPendingReasonDialogOpen(true);
+    };
+
+    const handleClosePendingReasonDialog = () => {
+        setPendingReasonSupplier(null);
+        setPendingReasonText('');
+        setPendingReasonError(null);
+        setPendingReasonDialogOpen(false);
+    };
+
+    const handleSavePendingReason = async () => {
+        if (!pendingReasonText.trim()) {
+            setPendingReasonError('Pending reason is required');
+            return;
+        }
+
+        try {
+            await dispatch(sendSupplierPendingReason({ id: pendingReasonSupplier.id || pendingReasonSupplier._id, pendingReason: pendingReasonText.trim() })).unwrap();
+            setSnackbar({ open: true, message: 'Pending reason sent to supplier successfully!', severity: 'success' });
+            handleClosePendingReasonDialog();
+            refreshSuppliers();
+        } catch (err) {
+            setPendingReasonError(typeof err === 'string' ? err : 'Failed to send pending reason');
+            setSnackbar({ open: true, message: typeof err === 'string' ? err : 'Failed to send pending reason.', severity: 'error' });
         }
     };
 
@@ -657,6 +725,51 @@ const AllSupplier = () => {
                         )}
                     </div>
 
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={handleSortMenuOpen}
+                        startIcon={<SortIcon fontSize="small" />}
+                        sx={{
+                            width: isUltraCompact ? '100%' : 'auto',
+                            minWidth: isUltraCompact ? undefined : '150px',
+                            height: '40px',
+                            borderColor: '#E2E8F0',
+                            color: '#475569',
+                            bgcolor: '#F8FAFC',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            borderRadius: '12px',
+                            fontSize: isUltraCompact ? '0.75rem' : '0.875rem'
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Menu anchorEl={sortAnchorEl} open={Boolean(sortAnchorEl)} onClose={handleSortMenuClose}>
+                        <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                            Sort By
+                        </Typography>
+                        {[
+                            { key: 'createdAt', label: 'Date Created' },
+                            { key: 'name', label: 'Name (A–Z)' },
+                            { key: 'isActive', label: 'Login / Status' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                        <Box sx={{ borderTop: '1px solid #F1F5F9', my: 0.5 }} />
+                        {[
+                            { key: 'ASC', label: 'Ascending' },
+                            { key: 'DESC', label: 'Descending' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleOrderToggle(opt.key)}>
+                                {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                    </Menu>
+
                 </Box>
             </Box>
 
@@ -749,21 +862,33 @@ const AllSupplier = () => {
 
                                         {/* Status — always */}
                                         <TableCell sx={{ py: 2.5 }}>
-                                            <Chip
-                                                label={supplier.isActive ? 'Active' : 'Pending'}
-                                                sx={{
-                                                    bgcolor: supplier.isActive ? '#DCFCE7' : '#FEF3C7',
-                                                    color: supplier.isActive ? '#166534' : '#92400E',
-                                                    fontWeight: 800, fontSize: { xs: '0.6rem', md: '0.7rem' },
-                                                    borderRadius: '8px', textTransform: 'uppercase', height: '24px'
-                                                }}
-                                                size="small"
-                                            />
+                                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                                                <Chip
+                                                    label={supplier.isActive ? 'Active' : 'Pending'}
+                                                    sx={{
+                                                        bgcolor: supplier.isActive ? '#DCFCE7' : '#FEF3C7',
+                                                        color: supplier.isActive ? '#166534' : '#92400E',
+                                                        fontWeight: 800, fontSize: { xs: '0.6rem', md: '0.7rem' },
+                                                        borderRadius: '8px', textTransform: 'uppercase', height: '24px'
+                                                    }}
+                                                    size="small"
+                                                />
+                                                {!supplier.isActive && supplier.pendingReason && (
+                                                    <Typography variant="caption" sx={{ color: '#92400E', fontSize: '0.65rem', lineHeight: 1.2 }}>
+                                                        {supplier.pendingReason.length > 40 ? `${supplier.pendingReason.slice(0, 40)}...` : supplier.pendingReason}
+                                                    </Typography>
+                                                )}
+                                            </Box>
                                         </TableCell>
 
                                         {/* Actions — desktop only */}
                                         <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, py: 2.5 }}>
                                             <Stack direction="row" spacing={1} justifyContent="center">
+                                                {!supplier.isActive && canEditPendingReason && (
+                                                    <IconButton size="small" sx={{ bgcolor: '#FEF3C7', color: '#92400E', '&:hover': { bgcolor: '#FDE68A' } }} onClick={() => handleOpenPendingReasonDialog(supplier)}>
+                                                        <PendingActionsIcon fontSize="small" />
+                                                    </IconButton>
+                                                )}
                                                 {!supplier.isActive && canApprove && (
                                                     <IconButton size="small" sx={{ bgcolor: '#DCFCE7', color: '#166534', '&:hover': { bgcolor: '#BBF7D0' } }} onClick={() => handleApproveSupplier(supplier.id || supplier._id)}>
                                                         <CheckCircleIcon fontSize="small" />
@@ -835,6 +960,9 @@ const AllSupplier = () => {
                                                         <Grid item xs={12}>
                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 600, textTransform: 'uppercase' }}>Actions</Typography>
                                                             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                                                                {!supplier.isActive && canEditPendingReason && (
+                                                                    <Button size="small" variant="outlined" color="warning" onClick={() => handleOpenPendingReasonDialog(supplier)} startIcon={<PendingActionsIcon fontSize="small" />}>Pending reason</Button>
+                                                                )}
                                                                 {!supplier.isActive && canApprove && (
                                                                     <Button size="small" variant="contained" color="success" onClick={() => handleApproveSupplier(supplier.id || supplier._id)} startIcon={<CheckCircleIcon fontSize="small" />}>Approve</Button>
                                                                 )}
@@ -1069,6 +1197,16 @@ const AllSupplier = () => {
                                     size="small"
                                 />
                             </Grid>
+                            {!selectedSupplier?.isActive && selectedSupplier?.pendingReason && (
+                                <Grid item xs={12}>
+                                    <Typography variant="caption" sx={{ color: '#92400E', fontWeight: 700, textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
+                                        Pending reason
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600 }}>
+                                        {selectedSupplier.pendingReason}
+                                    </Typography>
+                                </Grid>
+                            )}
                         </Grid>
                     )}
                 </DialogContent>
@@ -1086,6 +1224,85 @@ const AllSupplier = () => {
                         sx={{ color: '#64748B', fontWeight: 700 }}
                     >
                         Close
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog
+                open={pendingReasonDialogOpen}
+                onClose={handleClosePendingReasonDialog}
+                maxWidth="sm"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1 }}>
+                    <PendingActionsIcon sx={{ color: '#B45309' }} />
+                    <Typography variant="h6" sx={{ fontWeight: 800, color: '#92400E' }}>
+                        Supplier Pending Reason
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#475569', fontWeight: 500, mb: 2 }}>
+                        Provide a reason for why this supplier account is pending approval. This will be emailed to the supplier and available in their notifications.
+                    </Typography>
+                    <TextField
+                        value={pendingReasonText}
+                        onChange={(event) => {
+                            setPendingReasonText(event.target.value);
+                            setPendingReasonError(null);
+                        }}
+                        label="Pending reason"
+                        multiline
+                        minRows={4}
+                        fullWidth
+                        error={Boolean(pendingReasonError)}
+                        helperText={pendingReasonError || 'Explain what needs to change for this supplier approval.'}
+                    />
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button onClick={handleClosePendingReasonDialog} sx={{ color: '#64748B', fontWeight: 700, textTransform: 'none' }}>
+                        Cancel
+                    </Button>
+                    <Button variant="contained" onClick={handleSavePendingReason} sx={{ textTransform: 'none', borderRadius: '12px', fontWeight: 700 }}>
+                        Send Reason
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Deactivate Confirmation Dialog */}
+            <Dialog
+                open={deactivateDialogOpen}
+                onClose={handleCancelDeactivate}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1 }}>
+                    <DeleteIcon sx={{ color: '#991B1B' }} />
+                    <Typography variant="h6" sx={{ fontWeight: 800, color: '#991B1B' }}>
+                        Deactivate Supplier
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#475569', fontWeight: 500 }}>
+                        Deactivate supplier <strong>"{supplierToDeactivate?.name}"</strong>? They will no longer appear in active lists, but their record is kept and can be reactivated later.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDeactivate}
+                        disabled={isDeactivating}
+                        sx={{ color: '#64748B', fontWeight: 700, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        onClick={handleConfirmDeactivate}
+                        disabled={isDeactivating}
+                        sx={{ bgcolor: '#DC2626', '&:hover': { bgcolor: '#B91C1C' }, borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}
+                    >
+                        {isDeactivating ? 'Deactivating...' : 'Deactivate'}
                     </Button>
                 </DialogActions>
             </Dialog>

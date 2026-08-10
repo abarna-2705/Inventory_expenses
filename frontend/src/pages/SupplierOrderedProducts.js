@@ -21,7 +21,8 @@ import {
     Pagination,
     Select,
     MenuItem, Collapse,
-    useMediaQuery
+    useMediaQuery,
+    Dialog,
 } from '@mui/material';
 import { authAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
@@ -30,14 +31,124 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import DownloadIcon from "@mui/icons-material/Download";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
+import { EditIcon, Search as SearchIcon, ChevronDown, Calendar as CalendarIcon, X as CloseIcon } from 'lucide-react';
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { amountInWords } from "../utils/amountInWords";
 import logo from "../assets/images/Ninja_media_logo.png";
-import { EditIcon, Search as SearchIcon, ChevronDown } from 'lucide-react';
 import SupplierPageHeader from '../components/Supplier/SupplierPageHeader';
 import { useMemo } from 'react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
+
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const DateRangePickerButton = ({ label, value, onChange, widthClass = 'w-full sm:w-[240px]' }) => {
+    const [open, setOpen] = useState(false);
+    const [viewDate, setViewDate] = useState(value?.start || new Date());
+    const [tempStart, setTempStart] = useState(value?.start || null);
+    const [tempEnd, setTempEnd] = useState(value?.end || null);
+
+    const handleOpen = () => {
+        setTempStart(value?.start || null);
+        setTempEnd(value?.end || null);
+        setViewDate(value?.start || new Date());
+        setOpen(true);
+    };
+    const handleClose = () => setOpen(false);
+
+    const year = viewDate.getFullYear();
+    const month = viewDate.getMonth();
+
+    const buildGrid = () => {
+        const firstDay = new Date(year, month, 1).getDay();
+        const totalDays = new Date(year, month + 1, 0).getDate();
+        const prevTotal = new Date(year, month, 0).getDate();
+        const cells = [];
+        for (let i = firstDay - 1; i >= 0; i--) cells.push({ day: prevTotal - i, current: false, date: new Date(year, month - 1, prevTotal - i) });
+        for (let d = 1; d <= totalDays; d++) cells.push({ day: d, current: true, date: new Date(year, month, d) });
+        let nextDay = 1;
+        while (cells.length % 7 !== 0) cells.push({ day: nextDay, current: false, date: new Date(year, month + 1, nextDay++) });
+        return cells;
+    };
+    const cells = buildGrid();
+
+    const isSameDay = (a, b) => a && b && a.toDateString() === b.toDateString();
+    const isInRange = (d) => tempStart && tempEnd && d > tempStart && d < tempEnd;
+
+    const handleDayClick = (date) => {
+        if (!tempStart || (tempStart && tempEnd)) { setTempStart(date); setTempEnd(null); }
+        else if (date < tempStart) { setTempStart(date); setTempEnd(null); }
+        else setTempEnd(date);
+    };
+
+    const handleReset = () => { setTempStart(null); setTempEnd(null); onChange({ start: null, end: null }); handleClose(); };
+    const handleDone = () => { onChange({ start: tempStart, end: tempEnd || tempStart }); handleClose(); };
+
+    const fmt = (d) => d ? d.toLocaleDateString('en-GB') : '';
+    const displayText = value?.start && value?.end ? `${fmt(value.start)} – ${fmt(value.end)}` : label;
+
+    return (
+        <div className={`relative ${widthClass}`}>
+            <button
+                onClick={handleOpen}
+                className="flex items-center justify-between w-full h-[42px] px-4 bg-[#F9FBFF] border border-[#E0E7FF] rounded-xl hover:border-[#0085db] focus:outline-none focus:ring-2 focus:ring-[#0085db]/20 transition-all"
+            >
+                <span className="flex items-center gap-2 text-sm font-medium text-gray-700 font-['Plus_Jakarta_Sans',sans-serif] truncate mr-2">
+                    <CalendarIcon size={16} className="text-[#0085db] flex-shrink-0" />
+                    {displayText}
+                </span>
+                {value?.start ? (
+                    <CloseIcon
+                        size={16}
+                        className="text-gray-400 hover:text-gray-600 flex-shrink-0"
+                        onClick={(e) => { e.stopPropagation(); onChange({ start: null, end: null }); }}
+                    />
+                ) : (
+                    <ChevronDown size={18} className="text-gray-400 flex-shrink-0" />
+                )}
+            </button>
+
+            <Dialog open={open} onClose={handleClose} PaperProps={{ sx: { borderRadius: 3, p: 2, width: 340 } }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+                    <IconButton size="small" onClick={() => setViewDate(new Date(year, month - 1, 1))}>‹</IconButton>
+                    <Typography sx={{ fontWeight: 800, fontSize: 14 }}>{viewDate.toLocaleString('en-US', { month: 'long' })} {year}</Typography>
+                    <IconButton size="small" onClick={() => setViewDate(new Date(year, month + 1, 1))}>›</IconButton>
+                </Box>
+                <Grid container columns={7} sx={{ mb: 0.5 }}>
+                    {DAY_LABELS.map(d => (
+                        <Grid item xs={1} key={d}><Typography sx={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textAlign: 'center' }}>{d}</Typography></Grid>
+                    ))}
+                </Grid>
+                <Grid container columns={7}>
+                    {cells.map((c, idx) => {
+                        const isStart = isSameDay(c.date, tempStart);
+                        const isEnd = isSameDay(c.date, tempEnd);
+                        const inRange = isInRange(c.date);
+                        return (
+                            <Grid item xs={1} key={idx} sx={{ py: 0.3 }}>
+                                <Box onClick={() => c.current && handleDayClick(c.date)}
+                                    sx={{
+                                        width: 30, height: 30, mx: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                        borderRadius: (isStart || isEnd) ? '50%' : (inRange ? 0 : '50%'),
+                                        bgcolor: (isStart || isEnd) ? '#0085db' : (inRange ? '#e0f0ff' : 'transparent'),
+                                        color: (isStart || isEnd) ? '#fff' : (c.current ? '#1e293b' : '#cbd5e1'),
+                                        fontWeight: (isStart || isEnd) ? 800 : 600, fontSize: 13,
+                                        cursor: c.current ? 'pointer' : 'default',
+                                    }}>
+                                    {c.day}
+                                </Box>
+                            </Grid>
+                        );
+                    })}
+                </Grid>
+                <Stack direction="row" spacing={1.5} sx={{ mt: 2 }}>
+                    <Button fullWidth variant="outlined" onClick={handleReset} sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}>Reset</Button>
+                    <Button fullWidth variant="contained" onClick={handleDone} sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700, bgcolor: '#0085db' }}>Done</Button>
+                </Stack>
+            </Dialog>
+        </div>
+    );
+};
 
 const SupplierOrderedProducts = () => {
     const [purchaseOrders, setPurchaseOrders] = useState([]);
@@ -55,6 +166,7 @@ const SupplierOrderedProducts = () => {
     const dropdownRef = useRef(null);
     const itemDropdownRef = useRef(null);
     const isIphoneCompact = useMediaQuery('(max-width:314px)');
+    const [orderDateRange, setOrderDateRange] = useState({ start: null, end: null });
 
     const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
@@ -118,7 +230,14 @@ const SupplierOrderedProducts = () => {
             (item) => (item.itemDescription || '').toLowerCase() === selectedItemName.toLowerCase()
         );
 
-        return matchesSearch && matchesStatus && matchesItem;
+        let matchesDate = true;
+        if (orderDateRange.start && orderDateRange.end) {
+            const raw = order.poDate || order.orderDate || order.created_at;
+            const d = raw ? new Date(raw) : null;
+            matchesDate = !!d && !isNaN(d.getTime()) && d >= orderDateRange.start && d <= orderDateRange.end;
+        }
+
+        return matchesSearch && matchesStatus && matchesItem && matchesDate;
     });
 
     const paginatedOrders = React.useMemo(() => {
@@ -127,7 +246,7 @@ const SupplierOrderedProducts = () => {
 
     useEffect(() => {
         setPage(1);
-    }, [searchTerm, statusFilter, selectedItemName]);
+    }, [searchTerm, statusFilter, selectedItemName, orderDateRange]);
 
     // ── Analytics computations ──────────────────────────────────────────────────
     const monthlyPOTrend = useMemo(() => {
@@ -419,6 +538,56 @@ const SupplierOrderedProducts = () => {
             const attachment = parseJSON(extra.attachment);
             const additionalInfo = parseJSON(extra.additionalInfo);
             const signature = parseJSON(extra.signature);
+            const catalogProductInfo = parseJSON(extra.catalogProductInfo);
+
+            // --- 7a. Product Information (from supplier catalog) ---
+            if (catalogProductInfo) {
+                if (y > pageHeight - 50) { doc.addPage(); y = margin; }
+                y += 5;
+                doc.setFont(undefined, "bold");
+                doc.setFontSize(10);
+                doc.setTextColor(0, 133, 219);
+                doc.text("Product Information", margin, y);
+                doc.setTextColor(0);
+                y += 6;
+
+                const poOrderDate = po.orderDate || po.poDate || po.created_at;
+                const expectedDeliveryDate = (() => {
+                    if (!catalogProductInfo.expectedDeliveryDays || !poOrderDate) return null;
+                    const d = new Date(poOrderDate);
+                    d.setDate(d.getDate() + Number(catalogProductInfo.expectedDeliveryDays));
+                    return d;
+                })();
+                const fmtDDMMYYYY = (d) => d ? d.toLocaleDateString('en-GB').replace(/\//g, '-') : null;
+
+                const infoRows = [];
+                if (catalogProductInfo.productName) infoRows.push(["Product Name", catalogProductInfo.productName]);
+                if (catalogProductInfo.supplierName) infoRows.push(["Supplier Name", catalogProductInfo.supplierName]);
+                if (catalogProductInfo.expectedDeliveryDays != null) {
+                    const deliveryText = expectedDeliveryDate
+                        ? `${catalogProductInfo.expectedDeliveryDays} day(s) (by ${fmtDDMMYYYY(expectedDeliveryDate)})`
+                        : `${catalogProductInfo.expectedDeliveryDays} day(s)`;
+                    infoRows.push(["Expected Delivery", deliveryText]);
+                }
+                infoRows.push(["Warranty", catalogProductInfo.warranty
+                    ? `${catalogProductInfo.warrantyValue || ''} ${(catalogProductInfo.warrantyUnit || '').toLowerCase()}${catalogProductInfo.warrantyValue > 1 ? 's' : ''}`.trim()
+                    : "Not Applicable"]);
+                infoRows.push(["Return Policy", catalogProductInfo.returnPolicy
+                    ? `${catalogProductInfo.returnPolicyDays || 0} day(s)`
+                    : "Not Applicable"]);
+                infoRows.push(["Cash on Delivery", catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"]);
+
+                autoTable(doc, {
+                    startY: y,
+                    body: infoRows,
+                    theme: 'plain',
+                    styles: { fontSize: 9, cellPadding: 1.2 },
+                    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 45 }, 1: { cellWidth: pageWidth - 2 * margin - 45 } },
+                    margin: { left: margin, right: margin },
+                    didDrawPage: (data) => { y = data.cursor.y; }
+                });
+                y += 8;
+            }
 
             const sections = [
                 { data: termsAndConditions, title: "Terms and Conditions" },
@@ -665,6 +834,11 @@ const SupplierOrderedProducts = () => {
                                 </div>
                             )}
                         </div>
+                        <DateRangePickerButton
+                            label="Order Date"
+                            value={orderDateRange}
+                            onChange={setOrderDateRange}
+                        />
                     </Box>
 
                     <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>

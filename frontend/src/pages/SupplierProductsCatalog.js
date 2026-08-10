@@ -8,8 +8,7 @@ import {
 import { keyframes } from '@mui/system';
 import { useSelector } from 'react-redux';
 import { authAPI, cartAPI, supplierAPI, procurementAPI } from '../services/api';
-import { Search as SearchIcon, PackageOpen, X, ChevronLeft, ChevronRight, ShoppingCart, Plus, Minus, Trash2, FileText } from 'lucide-react';
-
+import { Search as SearchIcon, PackageOpen, X, ChevronLeft, ChevronRight, ShoppingCart, Plus, Minus, Trash2, FileText, Truck, ShieldCheck, RotateCcw, Wallet, CreditCard, CalendarClock } from 'lucide-react';
 const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
 const getImageUrl = (path) => {
@@ -321,6 +320,38 @@ const SupplierProductsCatalog = () => {
         return `-${Math.round((1 - Number(p.totalPrice) / Number(p.mrpPrice)) * 100)}%`;
     };
 
+    // Calculates an actual calendar date from "expectedDeliveryDays"
+    const getExpectedDeliveryDate = (days) => {
+        if (!days) return null;
+        const d = new Date();
+        d.setDate(d.getDate() + Number(days));
+        return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    };
+
+    const formatWarranty = (product) => {
+        if (!product?.warranty || !product?.warrantyValue) return null;
+        const unit = (product.warrantyUnit || 'YEAR').toLowerCase();
+        return `${product.warrantyValue} ${unit}${Number(product.warrantyValue) > 1 ? 's' : ''}`;
+    };
+
+    // Feeds the horizontal icon strip
+    const buildFeatureBadges = (product) => {
+        const badges = [];
+        if (product?.expectedDeliveryDays) {
+            badges.push({ icon: Truck, label: `Delivery by`, sub: getExpectedDeliveryDate(product.expectedDeliveryDays) });
+        }
+        if (product?.warranty) {
+            badges.push({ icon: ShieldCheck, label: formatWarranty(product) || 'Warranty', sub: 'Warranty' });
+        }
+        if (product?.cashOnDelivery) {
+            badges.push({ icon: Wallet, label: 'Pay on', sub: 'Delivery' });
+        }
+        if (product?.returnPolicy) {
+            badges.push({ icon: RotateCcw, label: `${product.returnPolicyDays || 0}-Day`, sub: 'Return' });
+        }
+        return badges;
+    };
+
     const activeFilters = [supplierFilter, categoryFilter, availOnly].filter(Boolean).length;
 
     if (loading) return (
@@ -391,7 +422,7 @@ const SupplierProductsCatalog = () => {
                         </Box>
                     )}
                 </Box>
-                <Box sx={{display:'flex', gap:'3px'}}>
+                <Box sx={{ display: 'flex', gap: '3px' }}>
                     {/* Category filter */}
                     <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
                         style={{ border: '1.5px solid #e2e8f0', borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#374151', background: '#f8fafc', outline: 'none', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -454,7 +485,7 @@ const SupplierProductsCatalog = () => {
                         const cartItem = cart.find(i => i.productId === p.id);
 
                         return (
-                            <Box key={p.id} onClick={() => { setViewProduct(p); setImgIdx(0); }} sx={{
+                            <Box key={p.id} onClick={() => navigate(`/product_view/${p.id}`)} sx={{
                                 bgcolor: '#fff', borderRadius: 3, overflow: 'hidden',
                                 boxShadow: '0 1px 6px rgba(0,0,0,0.07)',
                                 cursor: 'pointer', transition: 'all 0.45s ease',
@@ -727,6 +758,23 @@ const SupplierProductsCatalog = () => {
                                 </IconButton>
                             </Box>
 
+                            {/* Thumbnail strip (moved up, centered, below hero) */}
+                            <Box sx={{ px: 2.5, pt: 1.5, pb: 0.5, borderBottom: '1px solid #f1f5f9', justifyContent: 'center', alignItems: 'center', alignContent: 'center', display: 'flex' }}>
+                                {imgs.length > 1 && (
+                                    <Box sx={{ display: 'flex', gap: 1, mt: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
+                                        {imgs.map((img, i) => (
+                                            <Box key={i} component="img" src={getImageUrl(img)} alt=""
+                                                onClick={() => setImgIdx(i)}
+                                                sx={{
+                                                    width: 52, height: 52, objectFit: 'cover', borderRadius: 1.5, cursor: 'pointer',
+                                                    border: i === imgIdx ? '2px solid #0085db' : '2px solid #e2e8f0',
+                                                    opacity: i === imgIdx ? 1 : 0.55, transition: 'all 0.15s'
+                                                }} />
+                                        ))}
+                                    </Box>
+                                )}
+                            </Box>
+
                             <DialogContent sx={{ pt: 2.5, pb: 1 }}>
                                 {/* Category + status */}
                                 <Box sx={{ display: 'flex', gap: 1, mb: 1, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -805,6 +853,32 @@ const SupplierProductsCatalog = () => {
                                     )}
                                 </Box>
 
+                                {/* Feature badges strip (Amazon-style) */}
+                                {buildFeatureBadges(viewProduct).length > 0 && (
+                                    <Box sx={{
+                                        display: 'flex', overflowX: 'auto', gap: 2, py: 1.5, mb: 2, justifyContent: 'space-around', alignItems: 'center',
+                                        borderTop: '1px solid #f1f5f9', borderBottom: '1px solid #f1f5f9'
+                                    }}>
+                                        {buildFeatureBadges(viewProduct).map((b, i) => {
+                                            const Icon = b.icon;
+                                            return (
+                                                <Box key={i} sx={{
+                                                    display: 'flex', flexDirection: 'column', alignItems: 'center',
+                                                    minWidth: 76, textAlign: 'center', flexShrink: 0
+                                                }}>
+                                                    <Icon size={20} style={{ color: '#0085db' }} />
+                                                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#1e293b', fontFamily: "'Plus Jakarta Sans', sans-serif", mt: 0.5, fontSize: 11, lineHeight: 1.2 }}>
+                                                        {b.label}
+                                                    </Typography>
+                                                    <Typography variant="caption" sx={{ color: '#64748b', fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: 10 }}>
+                                                        {b.sub}
+                                                    </Typography>
+                                                </Box>
+                                            );
+                                        })}
+                                    </Box>
+                                )}
+
                                 {/* Details grid */}
                                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mb: 1.5 }}>
                                     {[
@@ -820,6 +894,7 @@ const SupplierProductsCatalog = () => {
                                 </Box>
 
                                 {/* Description */}
+                                {/* Description */}
                                 {viewProduct.description && (
                                     <Box sx={{ mb: 1 }}>
                                         <Typography variant="caption" sx={{ color: '#94a3b8', fontFamily: "'Plus Jakarta Sans', sans-serif", display: 'block', mb: 0.5, textTransform: 'uppercase', letterSpacing: '0.4px', fontWeight: 600 }}>Description</Typography>
@@ -827,18 +902,40 @@ const SupplierProductsCatalog = () => {
                                     </Box>
                                 )}
 
-                                {/* Thumbnail strip */}
-                                {imgs.length > 1 && (
-                                    <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
-                                        {imgs.map((img, i) => (
-                                            <Box key={i} component="img" src={getImageUrl(img)} alt=""
-                                                onClick={() => setImgIdx(i)}
-                                                sx={{
-                                                    width: 52, height: 52, objectFit: 'cover', borderRadius: 1.5, cursor: 'pointer',
-                                                    border: i === imgIdx ? '2px solid #0085db' : '2px solid #e2e8f0',
-                                                    opacity: i === imgIdx ? 1 : 0.55, transition: 'all 0.15s'
-                                                }} />
-                                        ))}
+                                {Array.isArray(viewProduct.paymentTerms) && viewProduct.paymentTerms.length > 0 && (
+                                    <Box sx={{ mb: 1.5 }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.75 }}>
+                                            <CreditCard size={14} style={{ color: '#0085db' }} />
+                                            <Typography variant="caption" sx={{ color: '#94a3b8', fontFamily: "'Plus Jakarta Sans', sans-serif", textTransform: 'uppercase', letterSpacing: '0.4px', fontWeight: 600 }}>Payment Terms</Typography>
+                                        </Box>
+                                        <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                                            {viewProduct.paymentTerms.map((t, i) => (
+                                                <Typography key={i} component="li" variant="body2" sx={{ color: '#374151', fontFamily: "'Plus Jakarta Sans', sans-serif", lineHeight: 1.7 }}>{t}</Typography>
+                                            ))}
+                                        </Box>
+                                    </Box>
+                                )}
+
+                                {Array.isArray(viewProduct.termsAndConditions) && viewProduct.termsAndConditions.length > 0 && (
+                                    <Box sx={{ mb: 1.5 }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.75 }}>
+                                            <FileText size={14} style={{ color: '#0085db' }} />
+                                            <Typography variant="caption" sx={{ color: '#94a3b8', fontFamily: "'Plus Jakarta Sans', sans-serif", textTransform: 'uppercase', letterSpacing: '0.4px', fontWeight: 600 }}>Terms & Conditions</Typography>
+                                        </Box>
+                                        <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                                            {viewProduct.termsAndConditions.map((t, i) => (
+                                                <Typography key={i} component="li" variant="body2" sx={{ color: '#374151', fontFamily: "'Plus Jakarta Sans', sans-serif", lineHeight: 1.7 }}>{t}</Typography>
+                                            ))}
+                                        </Box>
+                                    </Box>
+                                )}
+
+                                {viewProduct.expectedDeliveryDays && (
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1.5, bgcolor: '#f0f9ff', borderRadius: 1.5, p: 1.25 }}>
+                                        <CalendarClock size={16} style={{ color: '#0085db' }} />
+                                        <Typography variant="body2" sx={{ color: '#1e293b', fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600 }}>
+                                            Get it by {getExpectedDeliveryDate(viewProduct.expectedDeliveryDays)}
+                                        </Typography>
                                     </Box>
                                 )}
                             </DialogContent>

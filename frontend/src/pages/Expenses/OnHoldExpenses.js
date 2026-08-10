@@ -2,11 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { format } from 'date-fns';
-import { FiAlertTriangle, FiEye, FiEdit, FiSearch, FiClock, FiChevronRight, FiCalendar, FiDownload, FiAlertCircle, FiDollarSign, FiChevronDown, FiChevronUp, FiTrash2 } from 'react-icons/fi';
+import { FiRepeat,FiCheck, FiAlertTriangle, FiEye, FiCheckCircle, FiSearch, FiClock, FiChevronRight, FiCalendar, FiDownload, FiAlertCircle, FiDollarSign, FiChevronDown, FiChevronUp, FiTrash2 } from 'react-icons/fi';
 import { Snackbar, Alert, useMediaQuery } from '@mui/material';
 import { expensesAPI } from '../../services/api';
 import { BarChart, Bar, XAxis, YAxis, Tooltip as ReTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, CartesianGrid } from 'recharts';
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
+
+const canApproveExpense = (expense, authUser) => {
+    if (!authUser) return false;
+    if (expense.user?.id === authUser.id) return false; // creator never sees Approve
+
+    // Only the person who put it on hold (the approver) can approve it to resume
+    return expense.approver?.id === authUser.id;
+};
 
 const StatCard = ({ title, value, icon: Icon, cornerPatternColor = '#ffae1f', className = "" }) => {
     return (
@@ -46,6 +54,7 @@ const OnHoldExpenses = () => {
     const navigate = useNavigate();
     const authUser = useSelector((state) => state.auth.user);
     const [expandedRow, setExpandedRow] = useState(null);
+    const [approveModal, setApproveModal] = useState({ open: false, expense: null, reason: '', loading: false });
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
     const [holdExpenseCount, setHoldExpenseCount] = useState([]);
     const [userWiseData, setUserWiseData] = useState([]);
@@ -53,16 +62,31 @@ const OnHoldExpenses = () => {
     const isUltraCompact = useMediaQuery('(max-width:400px)');
     // ── Responsive table breakpoints ────────────────────────────────────────────
     // Tier 1: 1000-1150px → Employee, Purpose, Period, Amount, Status (5 cols)
-    const isWideTablet  = useMediaQuery('(min-width:1000px) and (max-width:1150px)');
+    const isWideTablet = useMediaQuery('(min-width:1000px) and (max-width:1150px)');
     // Tier 2: 700-999px  → Employee, Purpose, Amount, Status (4 cols)
-    const isMedTablet   = useMediaQuery('(min-width:700px) and (max-width:999px)');
+    const isMedTablet = useMediaQuery('(min-width:700px) and (max-width:999px)');
     // Tier 3: 400-699px  → Employee, Purpose, Amount (3 cols)
-    const isMobileView  = useMediaQuery('(min-width:400px) and (max-width:699px)');
+    const isMobileView = useMediaQuery('(min-width:400px) and (max-width:699px)');
     // Tier 4: < 400px    → Employee, Amount (2 cols)
-    const isUltraSmall  = useMediaQuery('(max-width:399px)');
-    const isReasonExpanded = useMediaQuery('(max-width:999px)'); 
+    const isUltraSmall = useMediaQuery('(max-width:399px)');
+    const isReasonExpanded = useMediaQuery('(max-width:999px)');
     // Combined: any sub-1150px viewport activates expand rows
     const isTableExpanded = isWideTablet || isMedTablet || isMobileView || isUltraSmall;
+
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount' | 'purpose'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     // New states for lifecycle chart
     const [allActiveExpenses, setAllActiveExpenses] = useState([]);
@@ -86,6 +110,28 @@ const OnHoldExpenses = () => {
             })
             .length;
     }, [holdExpenseCount, selectedYear]);
+
+    const sortedExpenses = React.useMemo(() => {
+        const arr = [...filteredExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                const nameA = a.user ? `${a.user.firstName} ${a.user.lastName}` : '';
+                const nameB = b.user ? `${b.user.firstName} ${b.user.lastName}` : '';
+                cmp = nameA.localeCompare(nameB);
+            } else if (sortBy === 'amount') {
+                cmp = calculateTotalAmount(a) - calculateTotalAmount(b);
+            } else if (sortBy === 'purpose') {
+                cmp = String(a.purpose || '').localeCompare(String(b.purpose || ''));
+            } else { // 'date' — sorts by hold/approval date, falling back to start date
+                const dateA = new Date(a.approvalDate || a.startDate || 0);
+                const dateB = new Date(b.approvalDate || b.startDate || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredExpenses, sortBy, sortOrder]);
 
     const availableYears = React.useMemo(() => {
         if (!Array.isArray(holdExpenseCount)) return [new Date().getFullYear()];
@@ -314,16 +360,58 @@ const OnHoldExpenses = () => {
         setFilteredExpenses(result);
     }, [selectedUser, searchTerm, expenses]);
 
-    const handleDelete = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this expense? It will be moved to the recycle bin.')) return;
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    const handleDelete = (id) => {
+        setPendingDeleteId(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteId) return;
+        setIsDeleting(true);
         try {
-            await expensesAPI.deleteExpense(id);
-            const updated = expenses.filter(exp => exp.id !== id);
+            await expensesAPI.deleteExpense(pendingDeleteId);
+            const updated = expenses.filter(exp => exp.id !== pendingDeleteId);
             setExpenses(updated);
             setFilteredExpenses(updated);
             setSnackbar({ open: true, message: 'Expense moved to recycle bin.', severity: 'success' });
         } catch (err) {
             setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to delete expense', severity: 'error' });
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteId(null);
+        }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteId(null);
+    };
+
+    const handleApproveClick = (expense) => {
+        setApproveModal({ open: true, expense, reason: '', loading: false });
+    };
+
+    const handleApproveSubmit = async () => {
+        const { expense, reason } = approveModal;
+        if (!reason.trim()) {
+            setSnackbar({ open: true, message: 'Please enter a reason for approval.', severity: 'warning' });
+            return;
+        }
+        setApproveModal(prev => ({ ...prev, loading: true }));
+        try {
+            await expensesAPI.approveFromHold(expense.id, { comments: reason.trim() });
+            setSnackbar({ open: true, message: 'Expense approved and moved to the next stage!', severity: 'success' });
+            setApproveModal({ open: false, expense: null, reason: '', loading: false });
+            fetchOnHoldExpenses();
+            fetchOnHoldBatches();
+        } catch (err) {
+            setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to approve expense', severity: 'error' });
+            setApproveModal(prev => ({ ...prev, loading: false }));
         }
     };
 
@@ -427,6 +515,58 @@ const OnHoldExpenses = () => {
                                         ]}
                                     />
                                 </div>
+                                {/* Sort dropdown */}
+                                <div className="relative shrink-0" ref={sortMenuRef}>
+                                    <button
+                                        onClick={() => setSortMenuOpen(prev => !prev)}
+                                        className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                                    >
+                                        <FiRepeat className="rotate-90" size={16} />
+                                        Sort
+                                        <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+
+                                    {sortMenuOpen && (
+                                        <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                            <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                            {[
+                                                { key: 'name', label: 'Employee Name' },
+                                                { key: 'date', label: 'Hold Date' },
+                                                { key: 'amount', label: 'Total Amount' },
+                                                { key: 'purpose', label: 'Purpose' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortBy(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+
+                                            <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                            {[
+                                                { key: 'asc', label: 'Ascending' },
+                                                { key: 'desc', label: 'Descending' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortOrder(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
@@ -475,14 +615,14 @@ const OnHoldExpenses = () => {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {filteredExpenses.map((expense) => {
+                                        {sortedExpenses.map((expense) => {
                                             const isExpanded = expandedRow === expense.id;
                                             // colSpan matches the number of visible header cells per tier
                                             const visibleCols = isUltraSmall ? 2
                                                 : isMobileView ? 3
-                                                : isMedTablet  ? 4
-                                                : isWideTablet ? 5
-                                                : 6; // desktop (unused since expand never fires)
+                                                    : isMedTablet ? 4
+                                                        : isWideTablet ? 5
+                                                            : 6; // desktop (unused since expand never fires)
                                             return (
                                                 <React.Fragment key={expense.id}>
                                                     <tr
@@ -602,19 +742,21 @@ const OnHoldExpenses = () => {
                                                                         <FiEye size={18} />
                                                                     </button>
                                                                     <button
-                                                                        onClick={(e) => { e.stopPropagation(); navigate(`/edit_expenses/${expense.id}`); }}
-                                                                        className="p-2.5 bg-[#0085db]/5 text-[#0085db] hover:bg-[#0085db] hover:text-white rounded-xl transition-all shadow-sm"
-                                                                        title="Edit Report"
-                                                                    >
-                                                                        <FiEdit size={18} />
-                                                                    </button>
-                                                                    <button
                                                                         onClick={(e) => { e.stopPropagation(); handleDelete(expense.id); }}
                                                                         className="p-2.5 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-xl transition-all shadow-sm"
                                                                         title="Delete Report"
                                                                     >
                                                                         <FiTrash2 size={18} />
                                                                     </button>
+                                                                    {canApproveExpense(expense, authUser) && (
+                                                                        <button
+                                                                            onClick={(e) => { e.stopPropagation(); handleApproveClick(expense); }}
+                                                                            className="p-2.5 bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white rounded-xl transition-all shadow-sm"
+                                                                            title="Approve & Move Forward"
+                                                                        >
+                                                                            <FiCheckCircle size={18} />
+                                                                        </button>
+                                                                    )}
                                                                 </div>
                                                             </td>
                                                         )}
@@ -689,17 +831,19 @@ const OnHoldExpenses = () => {
                                                                             <FiEye size={15} /> View
                                                                         </button>
                                                                         <button
-                                                                            onClick={(e) => { e.stopPropagation(); navigate(`/edit_expenses/${expense.id}`); }}
-                                                                            className="flex-1 py-3 bg-[#0085db] text-white rounded-xl flex items-center justify-center gap-2 hover:bg-[#0074c4] transition-colors font-bold text-[11px] uppercase tracking-wider shadow-sm"
-                                                                        >
-                                                                            <FiEdit size={15} /> Edit
-                                                                        </button>
-                                                                        <button
                                                                             onClick={(e) => { e.stopPropagation(); handleDelete(expense.id); }}
                                                                             className="py-3 px-4 bg-red-50 text-red-600 rounded-xl flex items-center justify-center hover:bg-red-100 transition-colors"
                                                                         >
                                                                             <FiTrash2 size={15} />
                                                                         </button>
+                                                                        {canApproveExpense(expense, authUser) && (
+                                                                            <button
+                                                                                onClick={(e) => { e.stopPropagation(); handleApproveClick(expense); }}
+                                                                                className="flex-1 py-3 bg-emerald-600 text-white rounded-xl flex items-center justify-center gap-2 hover:bg-emerald-700 transition-colors font-bold text-[11px] uppercase tracking-wider shadow-sm"
+                                                                            >
+                                                                                <FiCheckCircle size={15} /> Approve
+                                                                            </button>
+                                                                        )}
                                                                     </div>
 
                                                                 </div>
@@ -904,6 +1048,106 @@ const OnHoldExpenses = () => {
                         {snackbar.message}
                     </Alert>
                 </Snackbar>
+
+                {/* ── Approve From Hold Modal ── */}
+                {approveModal.open && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                        <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-md p-8 flex flex-col gap-5 animate-in fade-in zoom-in-95 duration-200">
+                            {/* Header */}
+                            <div className="flex items-center gap-3">
+                                <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center">
+                                    <FiCheckCircle className="text-emerald-600" size={22} />
+                                </div>
+                                <div>
+                                    <h2 className="text-[18px] font-black text-[#1E293B] leading-tight">Approve Expense</h2>
+                                    <p className="text-[12px] text-[#94A3B8] font-semibold">Provide a reason to move this expense forward</p>
+                                </div>
+                            </div>
+
+                            {/* Expense info */}
+                            {approveModal.expense && (
+                                <div className="bg-[#F8FAFC] rounded-2xl p-4 border border-[#E2E8F0]">
+                                    <p className="text-[12px] font-black text-[#1E293B] uppercase tracking-tight">{approveModal.expense.purpose || approveModal.expense.tripPurpose}</p>
+                                    <p className="text-[11px] text-[#64748B] font-bold mt-0.5">
+                                        {approveModal.expense.user?.firstName} {approveModal.expense.user?.lastName} &bull; {approveModal.expense.user?.department}
+                                    </p>
+                                    <span className="inline-block mt-2 px-2.5 py-1 rounded-lg bg-[#fff3e0] border border-[#ffcc80] text-[#f57c00] text-[10px] font-bold uppercase tracking-wider">
+                                        ₹{(approveModal.expense.totalAmount || 0).toLocaleString()} &mdash; On Hold
+                                    </span>
+                                </div>
+                            )}
+
+                            {/* Reason textarea */}
+                            <div className="flex flex-col gap-1.5">
+                                <label className="text-[12px] font-black text-[#475569] uppercase tracking-wider">
+                                    Reason for Approval <span className="text-red-500">*</span>
+                                </label>
+                                <textarea
+                                    rows={4}
+                                    placeholder="Explain why you are approving this expense from hold and moving it forward..."
+                                    value={approveModal.reason}
+                                    onChange={(e) => setApproveModal(prev => ({ ...prev, reason: e.target.value }))}
+                                    className="w-full px-4 py-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl text-[14px] font-medium text-[#1E293B] placeholder:text-[#94A3B8] focus:ring-4 focus:ring-emerald-500/10 focus:border-emerald-500 focus:bg-white transition-all outline-none resize-none"
+                                />
+                            </div>
+
+                            {/* Actions */}
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={() => setApproveModal({ open: false, expense: null, reason: '', loading: false })}
+                                    disabled={approveModal.loading}
+                                    className="flex-1 py-3 bg-[#F1F5F9] text-[#64748B] rounded-2xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors disabled:opacity-50"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleApproveSubmit}
+                                    disabled={approveModal.loading || !approveModal.reason.trim()}
+                                    className="flex-1 py-3 bg-emerald-600 text-white rounded-2xl font-bold text-[13px] hover:bg-emerald-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                                >
+                                    {approveModal.loading ? (
+                                        <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Approving...</>
+                                    ) : (
+                                        <><FiCheckCircle size={16} /> Approve & Move Forward</>
+                                    )}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* ── Delete Confirmation Modal ── */}
+                {deleteConfirmOpen && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                        <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center shrink-0">
+                                    <FiAlertTriangle className="text-red-600" size={20} />
+                                </div>
+                                <div>
+                                    <h3 className="text-[16px] font-black text-[#1E293B]">Delete Expense?</h3>
+                                    <p className="text-[12px] text-[#64748B] font-medium">It will be moved to the recycle bin.</p>
+                                </div>
+                            </div>
+                            <div className="flex gap-3 mt-2">
+                                <button
+                                    onClick={handleCancelDelete}
+                                    disabled={isDeleting}
+                                    className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleConfirmDelete}
+                                    disabled={isDeleting}
+                                    className="flex-1 py-2.5 bg-red-600 text-white rounded-xl font-bold text-[13px] hover:bg-red-700 transition-colors shadow-sm disabled:opacity-50"
+                                >
+                                    {isDeleting ? 'Deleting...' : 'Delete'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
 
         </>

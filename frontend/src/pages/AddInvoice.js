@@ -13,6 +13,7 @@ import {
   Chip,
   FormControl,
   useMediaQuery,
+  Autocomplete, Switch, FormControlLabel
 } from '@mui/material';
 import {
   CloudUpload as UploadIcon,
@@ -66,6 +67,10 @@ const AddInvoice = () => {
   const [formError, setFormError] = useState(null);
   const [uploading, setUploading] = useState(false);
   const isUltraCompact = useMediaQuery('(max-width:400px)');
+
+  const [hasPO, setHasPO] = useState(true);
+  const [manualSupplierName, setManualSupplierName] = useState('');
+
 
   // Filtered Suppliers
   const filteredSuppliers = useMemo(() => {
@@ -144,31 +149,13 @@ const AddInvoice = () => {
   }, []);
 
   const handleSubmitInvoice = async () => {
-    // Validate form
-    if (!formData.invoiceNumber.trim()) {
-      setFormError('Invoice number is required');
-      return;
-    }
-    if (!formData.invoiceDate.trim()) {
-      setFormError('Invoice date is required');
-      return;
-    }
-    if (!formData.supplierId) {
-      setFormError('Supplier name is required');
-      return;
-    }
-    if (!formData.poId) {
-      setFormError('Po Number is required');
-      return;
-    }
-    if (!formData.invoiceDescription.trim()) {
-      setFormError('Invoice description is required');
-      return;
-    }
-    if (!formData.invoiceFile) {
-      setFormError('Please select an invoice file');
-      return;
-    }
+    if (!formData.invoiceNumber.trim()) { setFormError('Invoice number is required'); return; }
+    if (!formData.invoiceDate.trim()) { setFormError('Invoice date is required'); return; }
+    if (!formData.supplierId && !manualSupplierName.trim()) { setFormError('Select a supplier or enter a supplier name'); return; }
+    if (hasPO && !formData.poId) { setFormError('Po Number is required'); return; }
+    if (!hasPO && !formData.invoiceAmount) { setFormError('Invoice amount is required when there is no PO'); return; }
+    if (!formData.invoiceDescription.trim()) { setFormError('Invoice description is required'); return; }
+    if (!formData.invoiceFile) { setFormError('Please select an invoice file'); return; }
 
     setUploading(true);
     setFormError(null);
@@ -178,11 +165,14 @@ const AddInvoice = () => {
       formDataToSend.append('file', formData.invoiceFile);
       formDataToSend.append('invoiceNumber', formData.invoiceNumber.trim());
       formDataToSend.append('invoiceDate', formData.invoiceDate.trim());
-      formDataToSend.append('supplierId', formData.supplierId);
-      formDataToSend.append('poId', formData.poId);
+      if (formData.supplierId) formDataToSend.append('supplierId', formData.supplierId);
+      if (!formData.supplierId && manualSupplierName) formDataToSend.append('supplierName', manualSupplierName.trim());
+      if (hasPO && formData.poId) formDataToSend.append('poId', formData.poId);
+      if (!hasPO && formData.invoiceAmount) formDataToSend.append('invoiceAmount', formData.invoiceAmount);
       formDataToSend.append('invoiceDescription', formData.invoiceDescription.trim());
 
       const response = await procurementAPI.uploadInvoice(formDataToSend);
+
       setSnackbar({ open: true, message: 'Invoice Created Successfully', severity: 'success' });
       setFormData({
         invoiceNumber: '',
@@ -227,10 +217,11 @@ const AddInvoice = () => {
         <img
           src="/assets/Invoice-rafiki.svg"
           alt="Invoice"
-          style={{ objectFit: 'contain',
+          style={{
+            objectFit: 'contain',
             width: isUltraCompact ? '100px' : '150px',
             height: isUltraCompact ? '100px' : '150px',
-           }}
+          }}
         />
         <Box>
           <Typography variant="h4" sx={{
@@ -301,80 +292,108 @@ const AddInvoice = () => {
             />
           </Grid>
 
+          <Grid item xs={12}>
+            <Grid container spacing={2} alignItems="center">
+              {/* Left Side - Toggle */}
+              <Grid item xs={12} md={6}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={hasPO}
+                      onChange={(e) => {
+                        setHasPO(e.target.checked);
+
+                        if (!e.target.checked) {
+                          setFormData((prev) => ({
+                            ...prev,
+                            poId: "",
+                          }));
+                          setPurchaseOrders([]);
+                        }
+                      }}
+                    />
+                  }
+                  label="This Invoice has a PO Number"
+                />
+              </Grid>
+
+              {/* Right Side - Invoice Amount (Only when No PO) */}
+              {!hasPO && (
+                <Grid item xs={12} md={6}>
+                  <TextField
+                    fullWidth
+                    label="Invoice Amount"
+                    type="number"
+                    value={formData.invoiceAmount || ""}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        invoiceAmount: e.target.value,
+                      }))
+                    }
+                    placeholder="Enter total invoice amount"
+                    sx={{
+                      "& .MuiOutlinedInput-root": {
+                        borderRadius: "12px",
+                        bgcolor: "#F8FAFC",
+                      },
+                    }}
+                  />
+                </Grid>
+              )}
+            </Grid>
+
+            {/* PO Number Dropdown (Only when PO is enabled) */}
+            {hasPO && (
+              <Grid container sx={{ mt: 0 }}>
+                <Grid item xs={12}>
+                  {/* Your existing PO Number dropdown goes here */}
+                </Grid>
+              </Grid>
+            )}
+          </Grid>
+
           {/* Supplier Name */}
           <Grid item xs={12} sm={6}>
-            <div className="relative" ref={supplierRef}>
-              <label className="block text-[11px] font-bold text-[#64748B] uppercase tracking-wider mb-1.5 ml-1">
-                Supplier Name
-              </label>
-              <div className="relative flex items-center">
-                <Search className="absolute left-4 w-4 h-4 text-[#64748B]" />
-                <input
-                  type="text"
-                  placeholder="Search or select supplier..."
-                  value={isSupplierDropdownOpen ? supplierSearchTerm : (suppliers.find(s => s.id === formData.supplierId)?.name || suppliers.find(s => s.id === formData.supplierId)?.companyName || '')}
-                  onFocus={() => {
-                    setIsSupplierDropdownOpen(true);
-                    setSupplierSearchTerm('');
-                  }}
-                  onChange={(e) => setSupplierSearchTerm(e.target.value)}
-                  className="w-full pl-11 pr-10 py-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-sm font-semibold text-[#1A335E] focus:outline-none focus:border-[#0085db] focus:ring-1 focus:ring-[#0085db]/20 transition-all placeholder:text-[#94A3B8]"
-                />
-                <div className="absolute right-3 flex items-center gap-1">
-                  {formData.supplierId && (
-                    <button
-                      onClick={() => setFormData(prev => ({ ...prev, supplierId: '', poId: '' }))}
-                      className="p-1 hover:bg-[#F1F5F9] rounded-md transition-colors"
-                    >
-                      <X className="w-4 h-4 text-[#64748B]" />
-                    </button>
-                  )}
-                  <ChevronDown className={`w-4 h-4 text-[#64748B] transition-transform duration-200 ${isSupplierDropdownOpen ? 'rotate-180' : ''}`} />
-                </div>
-              </div>
-
-              {isSupplierDropdownOpen && (
-                <div className="absolute top-full left-0 right-0 mt-2 bg-white border border-[#E2E8F0] rounded-xl shadow-xl z-[100] max-h-[250px] overflow-y-auto">
-                  <div className="py-2">
-                    {suppliersLoading ? (
-                      <div className="px-4 py-3 flex items-center justify-center">
-                        <CircularProgress size={20} thickness={4} sx={{ color: '#0085db' }} />
-                      </div>
-                    ) : filteredSuppliers.length === 0 ? (
-                      <div className="px-4 py-3 text-sm font-medium text-[#64748B] text-center italic">
-                        No suppliers found
-                      </div>
-                    ) : (
-                      filteredSuppliers.map((s) => (
-                        <button
-                          key={s.id}
-                          onClick={async () => {
-                            setFormData(prev => ({ ...prev, supplierId: s.id, poId: '' }));
-                            setIsSupplierDropdownOpen(false);
-                            // Fetch POs
-                            try {
-                              const res = await api.get(`/procurement/invoices/purchase-orders?supplierId=${s.id}`);
-                              if (res.data?.success) {
-                                setPurchaseOrders(res.data.data.purchaseOrders || []);
-                              }
-                            } catch (err) {
-                              console.error("Failed to fetch PO:", err);
-                            }
-                          }}
-                          className={`w-full text-left px-4 py-2.5 text-sm font-semibold transition-colors
-                            ${formData.supplierId === s.id
-                              ? 'bg-[#E0F2FE] text-[#0085db]'
-                              : 'text-[#1A335E] hover:bg-[#F8FAFC] hover:text-[#0085db]'
-                            }`}
-                        >
-                          {s.companyName || s.name || 'N/A'}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
+            <label className="block text-[11px] font-bold text-[#64748B] uppercase tracking-wider mb-1.5 ml-1">
+              Supplier Name
+            </label>
+            <Autocomplete
+              freeSolo
+              options={suppliers || []}
+              getOptionLabel={(opt) => typeof opt === 'string' ? opt : (opt.companyName || opt.name || '')}
+              value={suppliers.find(s => s.id === formData.supplierId) || manualSupplierName || null}
+              onChange={(_, val) => {
+                if (typeof val === 'string') {
+                  // user typed a free-text name (not selecting an option)
+                  setManualSupplierName(val);
+                  setFormData(prev => ({ ...prev, supplierId: '', poId: '' }));
+                } else if (val && val.id) {
+                  // user picked an existing supplier
+                  setManualSupplierName('');
+                  setFormData(prev => ({ ...prev, supplierId: val.id, poId: '' }));
+                  api.get(`/procurement/invoices/purchase-orders?supplierId=${val.id}`)
+                    .then(res => { if (res.data?.success) setPurchaseOrders(res.data.data.purchaseOrders || []); })
+                    .catch(() => { });
+                } else {
+                  setManualSupplierName('');
+                  setFormData(prev => ({ ...prev, supplierId: '', poId: '' }));
+                }
+              }}
+              onInputChange={(_, val, reason) => {
+                if (reason === 'input') setManualSupplierName(val);
+              }}
+              renderInput={(params) => (
+                <TextField {...params} placeholder="Search existing or type a new supplier name"
+                  size="small"
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px', bgcolor: '#F8FAFC' } }} />
               )}
-            </div>
+            />
+            {!formData.supplierId && manualSupplierName && (
+              <p className="text-[10px] font-medium text-[#0085db] mt-1 ml-1">
+                This supplier isn't in your records — the invoice will save their name as text only.
+              </p>
+            )}
           </Grid>
 
           {/* PO Number */}

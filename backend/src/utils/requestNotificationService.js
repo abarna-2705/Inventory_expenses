@@ -1,5 +1,6 @@
 const { Notification, NewUser } = require('../models');
 const { sendEmail } = require('./emailService');
+const { sendPushNotification } = require('../services/fcmService');
 const { Op } = require('sequelize');
 
 /**
@@ -29,7 +30,7 @@ const notifyFinanceStaff = async (request, requestName, category, creator) => {
             return;
         }
 
-        const creatorName = `${creator.firstName} ${creator.lastName}`;
+        const creatorName = creator ? `${creator.firstName} ${creator.lastName}` : 'A user';
         const navTitle = `New ${requestName} Submitted`;
         const navMessage = `${creatorName} created a ${requestName} for ${category}`;
 
@@ -39,6 +40,8 @@ const notifyFinanceStaff = async (request, requestName, category, creator) => {
             type: "request_broadcast",
             title: navTitle,
             message: navMessage,
+            entityType: requestName === 'Advance Request' ? 'AdvanceRequest' : requestName === 'Travel Request' ? 'TravelRequest' : requestName === 'Accommodation Request' ? 'AccommodationRequest' : 'Request',
+            entityId: request.id,
             metadata: {
                 requestId: request.id,
                 requestType: requestName,
@@ -49,6 +52,14 @@ const notifyFinanceStaff = async (request, requestName, category, creator) => {
         }));
 
         await Notification.bulkCreate(bulkNotifs);
+
+        // Send Push Notification
+        sendPushNotification({
+            userIds: financeStaff.map(s => s.id),
+            title: navTitle,
+            body: navMessage,
+            data: { type: 'REQUEST_SUBMITTED', requestId: request.id, requestType: requestName }
+        }).catch(err => console.error('[FCM] Error in notifyFinanceStaff:', err.message));
 
         // 3. Prepare Detailed Email Content
         const detailsHtml = generateRequestDetailsHtml(request, requestName, creatorName, category);
@@ -109,7 +120,7 @@ function generateRequestDetailsHtml(req, type, creator, cat) {
                     <tr><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><b>Purpose:</b></td><td style="padding: 8px; border-bottom: 1px solid #edf2f7;">${req.tripPurpose}</td></tr>
                     ${extraRows}
                     <tr><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><b>Total Amount:</b></td><td style="padding: 8px; border-bottom: 1px solid #edf2f7; color: #2c5282; font-weight: bold;">${amount}</td></tr>
-                    <tr><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><b>Status:</b></td><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><span style="background-color: #bee3f8; color: #2c5282; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">${req.status.toUpperCase()}</span></td></tr>
+                    <tr><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><b>Status:</b></td><td style="padding: 8px; border-bottom: 1px solid #edf2f7;"><span style="background-color: #bee3f8; color: #2c5282; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: bold;">${(req.status || '').toUpperCase()}</span></td></tr>
                 </table>
             </div>
 
@@ -128,7 +139,7 @@ const notifyNextStep = async (request, requestName, nextStatus, actor = null) =>
     try {
         let recipients = [];
         let title = `${requestName} Status Update`;
-        let message = `Request ${request.TRnumber || request.requestCode} is now ${nextStatus.replace(/_/g, ' ')}.`;
+        let message = `Request ${request.TRnumber || request.requestCode} status updated to ${nextStatus.replace(/_/g, ' ')}.`;
         let emailHtml = "";
 
         // 1. Pending Manager or CEO Approval
@@ -180,13 +191,13 @@ const notifyNextStep = async (request, requestName, nextStatus, actor = null) =>
             title = `${requestName}: Payment Clearance Pending`;
             message = `Advance Request ${request.requestCode || request.id} has been approved by the CEO and is now pending final payment clearance by the Account Manager.`;
         }
-        // 4. Final Approval (After Payment Clearance)
+        // 5. Final Approval
         else if (nextStatus === 'approved') {
             const requester = await NewUser.findByPk(request.userId);
             if (requester) recipients = [requester];
             
             title = `${requestName} Approved & Cleared`;
-            message = `Your ${requestName} ${request.TRnumber || request.requestCode} has been approved and the payment has been cleared!`;
+            message = `Your ${requestName} ${request.TRnumber || request.requestCode} has been approved and cleared!`;
             
             const paymentDetails = typeof request.paymentCleared === 'string' ? JSON.parse(request.paymentCleared) : request.paymentCleared;
             const paidAmount = paymentDetails?.finalAmount || request.totalAmount;
@@ -196,11 +207,48 @@ const notifyNextStep = async (request, requestName, nextStatus, actor = null) =>
                 <p>Hi ${requester?.firstName || 'User'},</p>
                 <p>Your ${requestName} <b>${request.requestCode || request.id}</b> has been finalized.</p>
                 <p><b>Approved Amount:</b> Rs.${paidAmount}</p>
-                <p>Please check your account or the portal for the payment proof.</p>
+                <p>Please check your account or the portal for details.</p>
             `;
         }
+        // 6. Rejected
+        else if (nextStatus === 'rejected') {
+            const requester = await NewUser.findByPk(request.userId);
+            if (requester) recipients = [requester];
 
-        // Send Navbar Notifications
+            title = `${requestName} Rejected`;
+            message = `Your ${requestName} (${request.TRnumber || request.requestCode}) has been rejected. Reason: ${request.rejectionReason || request.rejection_reason || 'Not specified'}`;
+        }
+        // 7. Returned / Return
+        else if (nextStatus === 'returned' || nextStatus === 'return') {
+            const requester = await NewUser.findByPk(request.userId);
+            if (requester) recipients = [requester];
+
+            title = `${requestName} Returned`;
+            message = `Your ${requestName} (${request.TRnumber || request.requestCode}) has been returned for modification.`;
+        }
+        // 8. Cancelled
+        else if (nextStatus === 'cancelled') {
+            const requester = await NewUser.findByPk(request.userId);
+            if (requester) recipients.push(requester);
+
+            const ceos = await NewUser.findAll({ where: { role: 'CEO' } });
+            ceos.forEach(ceo => {
+                if (!recipients.some(r => r.id === ceo.id)) recipients.push(ceo);
+            });
+
+            title = `${requestName} Cancelled`;
+            message = `${requestName} (${request.TRnumber || request.requestCode}) has been cancelled.`;
+        }
+        // 9. On Hold
+        else if (nextStatus === 'on_hold' || nextStatus === 'onHold') {
+            const requester = await NewUser.findByPk(request.userId);
+            if (requester) recipients = [requester];
+
+            title = `${requestName} On Hold`;
+            message = `Your ${requestName} (${request.TRnumber || request.requestCode}) has been placed on hold.`;
+        }
+
+        // Send Navbar Notifications & Push Notifications
         if (recipients.length > 0) {
             const bulkNotifs = recipients.map(user => ({
                 recipientId: user.id,
@@ -208,6 +256,8 @@ const notifyNextStep = async (request, requestName, nextStatus, actor = null) =>
                 title: title,
                 message: message,
                 isRead: false,
+                entityType: requestName === 'Advance Request' ? 'AdvanceRequest' : requestName === 'Travel Request' ? 'TravelRequest' : requestName === 'Accommodation Request' ? 'AccommodationRequest' : 'Request',
+                entityId: request.id,
                 metadata: {
                     requestId: request.id,
                     requestCode: request.TRnumber || request.requestCode,
@@ -216,6 +266,22 @@ const notifyNextStep = async (request, requestName, nextStatus, actor = null) =>
             }));
 
             await Notification.bulkCreate(bulkNotifs);
+
+            // Send FCM Push Notification
+            const userIds = recipients.map(u => u.id).filter(Boolean);
+            if (userIds.length > 0) {
+                sendPushNotification({
+                    userIds,
+                    title: title,
+                    body: message,
+                    data: {
+                        type: requestName,
+                        requestId: String(request.id),
+                        requestCode: String(request.TRnumber || request.requestCode || ''),
+                        status: String(nextStatus)
+                    }
+                }).catch(err => console.error('[FCM] Push Notification Error:', err.message));
+            }
 
             // Send Emails (Concurrently)
             await Promise.all(recipients.map(user => {

@@ -67,11 +67,13 @@ import {
   Mail
 } from 'lucide-react';
 import { logout } from '../store/slices/authSlice';
+import { expensesNavbarAPI } from '../services/api';
 import { fetchNotifications, markNotificationRead } from '../store/slices/notificationsSlice';
 import { useThemeMode } from '../theme/ThemeContext';
 import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import TrainIcon from '@mui/icons-material/Train';
 import HotelIcon from '@mui/icons-material/Hotel';
+import { canAccessExpenses, canAccessInventory } from '../utils/moduleAccess';
 
 const drawerWidth = 290;
 
@@ -100,6 +102,8 @@ const ExpenseNavbar = () => {
   const [bookingRequestOpen, setBookingRequestOpen] = useState(false);
   const [assetsDetailsOpen, setAssetsDetailsOpen] = useState(location.pathname.startsWith('/inventory/assets_details'));
 
+  const API_Image = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
+
   useEffect(() => {
     if (!user?.id) return;
 
@@ -110,6 +114,28 @@ const ExpenseNavbar = () => {
 
     return () => clearInterval(intervalId);
   }, [dispatch, user?.id]);
+
+  const [statusCounts, setStatusCounts] = useState({ pending: 0, returned: 0, onHold: 0 });
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const fetchStatusCounts = async () => {
+      try {
+        const res = await expensesNavbarAPI.getStatusCounts();
+        if (res?.data?.success) {
+          setStatusCounts(res.data.data);
+        }
+      } catch (err) {
+        console.error('Failed to fetch expense status counts:', err);
+      }
+    };
+
+    fetchStatusCounts();
+    const countsIntervalId = setInterval(fetchStatusCounts, 60000);
+
+    return () => clearInterval(countsIntervalId);
+  }, [user?.id]);
 
   const handleProfileMenuOpen = () => {
     setShowProfileDropdown(!showProfileDropdown);
@@ -123,6 +149,25 @@ const ExpenseNavbar = () => {
       ['MANAGER', 'STAFF'].includes(user?.role) &&
       user?.department === 'Operations'
     );
+
+  const hasInventoryModule = canAccessInventory(user);
+  const hasExpensesModule = canAccessExpenses(user);
+  const isCeo = String(user?.role || '').toUpperCase() === 'CEO';
+  const showBothModuleToggle = (hasInventoryModule && hasExpensesModule) || isCeo;
+
+  const expenseRoutes = [
+    '/expenses',
+    '/expenses_dashboard', '/create_expenses', '/draft_expenses', '/sheet_expenses',
+    '/returned_expenses', '/pending_expenses', '/on_hold_expenses', '/rejected_expenses', '/expense_req_details',
+    '/view_expenses', '/deleted_expenses', '/petty_cash', '/approval_management', '/expense_users', '/my_expenses', '/approved_expenses',
+    '/edit_expenses', '/image_extract_expenses', '/review_expenses', '/add_expenses', '/expense_request',
+    '/renewal_plan_expenses', '/server_plan_expenses', '/travel_expenses_req', '/advance_request',
+    '/travel_req_details', '/advance_req_details', '/accommodation_req_details', '/create_accommodation_req', '/make_my_trip_acc'
+  ];
+
+  const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
+    new URLSearchParams(location.search).get('module') === 'expenses' ||
+    location.state?.module === 'expenses';
 
   const handleMenuClose = () => {
     setAnchorEl(null);
@@ -152,12 +197,26 @@ const ExpenseNavbar = () => {
     }
   };
 
+
+
   const getNotificationRoute = (notification) => {
     const entityType = notification?.entityType;
     const title = notification?.title?.toLowerCase() || '';
     const message = notification?.message?.toLowerCase() || '';
     const text = `${title} ${message}`;
+
+    // Expense Permission Requests
+    if (
+      entityType === 'ExpensePermissionRequest' ||
+      entityType === 'EXPENSE_PERMISSION_REQUEST' ||
+      text.includes('expense access') ||
+      text.includes('expense permission')
+    ) {
+      return '/expense_permission_requests';
+    }
+
     // Travel Requests
+
     if (entityType === 'TravelRequest' || entityType === 'travelRequest') return '/travel_req_details';
     // Accommodation Requests
     if (entityType === 'AccommodationRequest' || entityType === 'accommodationRequest') return '/accommodation_req_details';
@@ -251,37 +310,53 @@ const ExpenseNavbar = () => {
       text: 'Expenses Request',
       icon: <IndianRupee {...iconProps} />,
       children: [
-        { text: 'Advance Request', icon: <CreditCard {...iconProps} />, path: '/advance_req_details' },
-        {
-          text: 'Booking Request',
-          icon: <Plane {...iconProps} />,
-          children: [
-            { text: 'Travel Booking', icon: <TrainIcon />, path: '/travel_req_details' },
-            { text: 'Accommodation Booking', icon: <HotelIcon />, path: '/accommodation_req_details' },
-          ]
-        },
+        { text: 'Create Request', icon: <Plane {...iconProps} />, path: '/expense_request' },
+        { text: 'Booking Details', icon: <CreditCard {...iconProps} />, path: '/expense_req_details' },
+        // { text: 'Advance Request', icon: <CreditCard {...iconProps} />, path: '/advance_req_details' },
+        // {
+        //   text: 'Booking Request',
+        //   icon: <Plane {...iconProps} />,
+        //   children: [
+        //     { text: 'Travel Booking', icon: <TrainIcon />, path: '/travel_req_details' },
+        //     { text: 'Accommodation Booking', icon: <HotelIcon />, path: '/accommodation_req_details' },
+        //   ]
+        // },
         { text: 'MakeMy Trip Acc', path: '/make_my_trip_acc' },
       ]
     },
-    {
-      text: 'Create Expenses',
-      icon: <AddCircleOutline {...iconProps} />,
-      path: '/image_extract_expenses',
-      roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'],
-      children: [
-        { text: 'Expense Scanner', icon: <SearchIcon {...iconProps} />, path: '/image_extract_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-        // { text: 'Renewal Plan', icon: <RotateCcw {...iconProps} />, path: '/renewal_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-        // { text: 'Server Plan', icon: <Timer {...iconProps} />, path: '/server_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-      ]
-    },
+    // {
+    //   text: 'Create Expenses',
+    //   icon: <AddCircleOutline {...iconProps} />,
+    //   path: '/image_extract_expenses',
+    //   roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'],
+    //   children: [
+    //     { text: 'Expense Scanner', icon: <SearchIcon {...iconProps} />, path: '/image_extract_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //     // { text: 'Renewal Plan', icon: <RotateCcw {...iconProps} />, path: '/renewal_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //     // { text: 'Server Plan', icon: <Timer {...iconProps} />, path: '/server_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //   ]
+    // },
+    { text: 'Create Expenses', icon: <AddCircleOutline {...iconProps} />, path: '/image_extract_expenses', roles: ['CEO', 'MANAGER', 'STAFF', 'ADMIN'] },
     { text: 'Approved Expenses', icon: <CheckCircleOutline {...iconProps} />, path: '/approved_expenses', roles: ['CEO', 'MANAGER', 'STAFF', 'ADMIN'] },
+    { text: 'Expense Overview', icon: <FileText {...iconProps} />, path: '/sheet_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
     { text: 'Draft Expenses', icon: <FileText {...iconProps} />, path: '/draft_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-    { text: 'Returned Expenses', icon: <RotateCcw {...iconProps} />, path: '/returned_expenses', roles: ['MANAGER', 'STAFF','CEO'] },
+    { text: 'Returned Expenses', icon: <RotateCcw {...iconProps} />, path: '/returned_expenses', roles: ['MANAGER', 'STAFF', 'CEO'] },
     { text: 'Pending Expenses', icon: <Clock {...iconProps} />, path: '/pending_expenses', roles: ['MANAGER', 'STAFF', 'CEO'] },
     { text: 'On Hold Expenses', icon: <Timer {...iconProps} />, path: '/on_hold_expenses' },
+    { text: 'Rejected Expenses', icon: <X {...iconProps} />, path: '/rejected_expenses' },
     { text: 'View Expenses', icon: <Eye {...iconProps} />, path: '/view_expenses' },
     { text: 'Deleted Expenses', icon: <Trash2 {...iconProps} />, path: '/deleted_expenses', roles: ['ADMIN', 'MANAGER', 'CEO', 'STAFF'] },
     { text: 'Petty Cash', icon: <ReceiptIndianRupee {...iconProps} />, path: '/petty_cash', roles: ['ADMIN', 'CEO'] },
+    { text: 'Approval Management', icon: <SlidersHorizontal {...iconProps} />, path: '/approval_management', roles: ['CEO'] },
+    ...(
+      !hasInventoryModule
+        ? [{ text: 'Raise Permission', icon: <AddCircleOutline {...iconProps} />, path: '/raise_permission?module=INVENTORY', roles: ['CEO', 'ADMIN', 'MANAGER', 'STAFF'] }]
+        : []
+    ),
+    ...(
+      user?.role === 'CEO'
+        ? [{ text: 'Expense Permissions', icon: <SlidersHorizontal {...iconProps} />, path: '/expense_permission_requests?module=expenses' }]
+        : []
+    ),
   ];
 
   const normalizedRole = user?.role ? user.role.toUpperCase() : null;
@@ -376,6 +451,26 @@ const ExpenseNavbar = () => {
                       fontFamily: "'Plus Jakarta Sans', sans-serif"
                     }}
                   />
+                  {!!item.badgeCount && (
+                    <Box
+                      sx={{
+                        bgcolor: selected ? 'rgba(255,255,255,0.25)' : '#FA896B',
+                        color: selected ? '#fff' : '#fff',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        minWidth: 20,
+                        height: 20,
+                        borderRadius: '10px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        px: 0.7,
+                        ml: 1,
+                      }}
+                    >
+                      {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                    </Box>
+                  )}
                   {item.children && (isExpanded ? <ExpandLess /> : <ExpandMore />)}
                 </ListItemButton>
               </ListItem>
@@ -388,7 +483,7 @@ const ExpenseNavbar = () => {
                         if (child.text === 'MakeMy Trip Acc') {
                           const role = user?.role?.toUpperCase();
                           const dept = (user?.department || '').toLowerCase();
-                          return role === 'CEO' || (['MANAGER', 'STAFF'].includes(role) && dept === 'accounts');
+                          return role === 'CEO' || (['MANAGER', 'STAFF'].includes(role) && dept === 'accounts') || role === 'ADMIN';
                         }
                         return !child.roles || child.roles.some(role => role === normalizedRole);
                       })
@@ -506,7 +601,7 @@ const ExpenseNavbar = () => {
           <div className="flex items-center gap-3">
             <div className="w-[40px] h-[40px] rounded-full overflow-hidden flex-shrink-0 bg-white shadow-sm flex items-center justify-center font-bold text-gray-500">
               {user?.profileImage ? (
-                <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
               ) : (
                 <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
               )}
@@ -574,36 +669,26 @@ const ExpenseNavbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             {/* App Toggle */}
             <div className="flex items-center mr-2 bg-[#F2F6FA] rounded-full p-1 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses',
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users', '/my_expenses', '/approved_expenses',
-                  '/edit_expenses', '/image_extract_expenses', '/review_expenses', '/add_expenses',
-                  '/renewal_plan_expenses', '/server_plan_expenses', '/travel_expenses_req', '/advance_request',
-                  '/travel_req_details', '/advance_req_details', '/accommodation_req_details', '/create_accommodation_req', '/make_my_trip_acc'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
-                  new URLSearchParams(location.search).get('module') === 'expenses' ||
-                  location.state?.module === 'expenses';
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Inventory
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Expenses
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Inventory
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Expenses
+                  </button>
+                </>
+              ) : (
+                <span className="px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]">
+                  {hasExpensesModule ? 'Expenses' : 'Inventory'}
+                </span>
+              )}
             </div>
 
             <div className="relative">
@@ -746,7 +831,7 @@ const ExpenseNavbar = () => {
               >
                 <div className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                   {user?.profileImage ? (
-                    <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                    <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-lg">
                       {user?.firstName?.charAt(0).toUpperCase() || 'U'}
@@ -774,7 +859,7 @@ const ExpenseNavbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-xl uppercase font-['Plus_Jakarta_Sans',sans-serif]">
                               {user?.firstName?.charAt(0) || 'U'}
@@ -871,34 +956,26 @@ const ExpenseNavbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             {/* App Toggle (Mobile) */}
             <div className="flex items-center bg-[#F2F6FA] rounded-full p-0.5 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses',
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users', '/my_expenses', '/approved_expenses',
-                  '/edit_expenses', '/image_extract_expenses', '/review_expenses', '/add_expenses',
-                  '/renewal_plan_expenses', '/server_plan_expenses', '/travel_expenses_req', '/advance_request',
-                  '/travel_req_details', '/advance_req_details', '/accommodation_req_details', '/create_accommodation_req', '/make_my_trip_acc'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path));
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Inv
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Exp
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Inv
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Exp
+                  </button>
+                </>
+              ) : (
+                <span className="px-3 py-1 rounded-full text-[12px] font-[600] bg-white text-[#5D87FF] shadow-sm">
+                  {hasExpensesModule ? 'Exp' : 'Inv'}
+                </span>
+              )}
             </div>
 
             <div className="relative">
@@ -1031,7 +1108,7 @@ const ExpenseNavbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-xl uppercase font-['Plus_Jakarta_Sans',sans-serif]">
                               {user?.firstName?.charAt(0) || 'U'}

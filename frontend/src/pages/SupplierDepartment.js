@@ -187,17 +187,37 @@ const SupplierDepartment = () => {
         }
     };
 
-    const deleteDepartment = async (id) => {
-        const confirmDelete = window.confirm("Are you sure you want to delete this department?");
-        if (!confirmDelete) return;
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteDept, setPendingDeleteDept] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
+    const deleteDepartment = (dept) => {
+        const departmentObj = typeof dept === 'object' ? dept : department.find(d => (d.id || d._id) === dept) || { id: dept };
+        setPendingDeleteDept(departmentObj);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteDept) return;
+        setIsDeleting(true);
+        const deptId = pendingDeleteDept.id || pendingDeleteDept._id;
         try {
-            await api.delete(`/suppliers/supplier-department/${id}`);
+            await api.delete(`/suppliers/supplier-department/${deptId}`);
+            setSnackbar({ open: true, message: 'Department deleted successfully', severity: 'success' });
             fetchDepartment();
         } catch (error) {
             console.error("Error deleting department:", error);
             setSnackbar({ open: true, message: 'Failed to delete department', severity: 'error' });
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteDept(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteDept(null);
     };
 
     return (
@@ -480,6 +500,42 @@ const SupplierDepartment = () => {
                         }}
                     >
                         {editDialogOpen ? 'Save Changes' : 'Create Department'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Delete Confirmation Dialog */}
+            <Dialog
+                open={deleteConfirmOpen}
+                onClose={handleCancelDelete}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    Delete Department?
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                        Are you sure you want to delete department <strong>"{pendingDeleteDept?.dept_name || 'this item'}"</strong>? This action cannot be undone.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDelete}
+                        disabled={isDeleting}
+                        sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        color="error"
+                        onClick={handleConfirmDelete}
+                        disabled={isDeleting}
+                        sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+                    >
+                        {isDeleting ? 'Deleting...' : 'Delete Department'}
                     </Button>
                 </DialogActions>
             </Dialog>

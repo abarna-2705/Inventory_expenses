@@ -204,6 +204,11 @@ const Supplier = sequelize.define('Supplier', {
     field: 'rejected_at',
     allowNull: true
   },
+  pendingReason: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    field: 'pending_reason'
+  },
   isPoSupplier: {
     type: DataTypes.BOOLEAN,
     defaultValue: false,

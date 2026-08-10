@@ -40,6 +40,7 @@ import {
   Pagination,
   InputAdornment,
   useMediaQuery,
+  Menu,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -50,6 +51,8 @@ import {
   Visibility as VisibilityIcon,
   KeyboardArrowDown as KeyboardArrowDownIcon,
   KeyboardArrowUp as KeyboardArrowUpIcon,
+  SwapVert as SwapVertIcon,
+  Check as CheckIcon,
 } from '@mui/icons-material';
 import { MapPin, Building2, Users, CheckCircle, ArrowUpRight, Search, Plus } from 'lucide-react';
 import {
@@ -144,6 +147,16 @@ const LocationManagement = () => {
   const [locationToDelete, setLocationToDelete] = useState(null);
   const [removedStationIds, setRemovedStationIds] = useState([]);
   const [addMode, setAddMode] = useState('single'); // 'single' or 'bulk'
+  const [sortBy, setSortBy] = useState("state");
+  const [sortOrder, setSortOrder] = useState("asc");
+
+  const [groupBy, setGroupBy] = useState("none");
+
+  const [filterState, setFilterState] = useState("");
+  const [filterDivision, setFilterDivision] = useState("");
+  const [filterStation, setFilterStation] = useState("");
+
+
 
   const [formData, setFormData] = useState({
     state: '',
@@ -536,6 +549,39 @@ const LocationManagement = () => {
     return matchesState && matchesDivision && matchesStationName && matchesSearch;
   });
 
+  const sortedLocations = [...filteredLocations].sort((a, b) => {
+    let first, second;
+
+    switch (sortBy) {
+      case "state":
+        first = a.state;
+        second = b.state;
+        break;
+
+      case "division":
+        first = a.division;
+        second = b.division;
+        break;
+
+      case "station":
+        first = a.stationName;
+        second = b.stationName;
+        break;
+
+      case "stationCode":
+        first = a.stationCode;
+        second = b.stationCode;
+        break;
+
+      default:
+        return 0;
+    }
+
+    return sortOrder === "asc"
+      ? first.localeCompare(second)
+      : second.localeCompare(first);
+  });
+
   const locationsByState = useMemo(() => {
     return locations.reduce((acc, loc) => {
       const stateName = loc.state;
@@ -563,6 +609,9 @@ const LocationManagement = () => {
   const [viewPage, setViewPage] = useState(1);
   const [viewItemsPerPage, setViewItemsPerPage] = useState(10);
   const [expandedViewRows, setExpandedViewRows] = useState({});
+  const [viewSortBy, setViewSortBy] = useState('state');
+  const [viewSortOrder, setViewSortOrder] = useState('asc');
+  const [sortMenuAnchor, setSortMenuAnchor] = useState(null);
 
   const toggleViewRowExpansion = (rowKey) => {
     setExpandedViewRows((prev) => ({
@@ -703,9 +752,27 @@ const LocationManagement = () => {
     return acc;
   }, {});
 
+  const sortedViewGroups = useMemo(() => {
+    const getSortValue = (group) => {
+      const first = group[0];
+      switch (viewSortBy) {
+        case 'division': return first.division || '';
+        case 'station': return first.stationName || '';
+        case 'stationCode': return first.stationCode || '';
+        default: return first.state || '';
+      }
+    };
+    const arr = Object.values(grouped);
+    arr.sort((a, b) => {
+      const cmp = getSortValue(a).localeCompare(getSortValue(b));
+      return viewSortOrder === 'asc' ? cmp : -cmp;
+    });
+    return arr;
+  }, [grouped, viewSortBy, viewSortOrder]);
+
   const paginatedViewGroups = useMemo(() => {
-    return Object.values(grouped).slice((viewPage - 1) * viewItemsPerPage, viewPage * viewItemsPerPage);
-  }, [grouped, viewPage, viewItemsPerPage]);
+    return sortedViewGroups.slice((viewPage - 1) * viewItemsPerPage, viewPage * viewItemsPerPage);
+  }, [sortedViewGroups, viewPage, viewItemsPerPage]);
 
   const statCardColors = ['#ffae1f', '#5D87FF', '#FA896B', '#13DEB9', '#49BEFF'];
 
@@ -978,7 +1045,7 @@ const LocationManagement = () => {
 
       {/* Summary Metrics Cards */}
       {/* Summary Metrics Cards */}
-      <Grid container spacing={{ xs: 1.5, sm: 2, md: 3 }} sx={{ mb: 6, gap:{lg:4} }} justifyContent="start">
+      <Grid container spacing={{ xs: 1.5, sm: 2, md: 3 }} sx={{ mb: 6, gap: { lg: 4 } }} justifyContent="start">
         {metrics.map((metric, idx) => (
           <Grid
             item
@@ -1308,8 +1375,8 @@ const LocationManagement = () => {
       >
         <DialogTitle sx={{ m: 0, p: 3, pr: 8, display: 'flex', alignItems: 'center', gap: 2 }}>
           <Box sx={{
-            width: {xs: '42px', sm: '50px'},
-            height: {xs: '33px', sm: '50px'},
+            width: { xs: '42px', sm: '50px' },
+            height: { xs: '33px', sm: '50px' },
             borderRadius: '50%',
             backgroundColor: '#5D87FF',
             color: 'white',
@@ -1509,6 +1576,64 @@ const LocationManagement = () => {
                 )}
               />
             </Grid>
+            <Grid item xs={12} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                onClick={(e) => setSortMenuAnchor(e.currentTarget)}
+                startIcon={<SwapVertIcon sx={{ fontSize: 18 }} />}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  color: '#1A335E',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '12px',
+                  px: 2.5,
+                  height: '40px',
+                  '&:hover': { backgroundColor: '#F5F9FF', borderColor: '#0085db' }
+                }}
+              >
+                Sort
+              </Button>
+              <Menu
+                anchorEl={sortMenuAnchor}
+                open={Boolean(sortMenuAnchor)}
+                onClose={() => setSortMenuAnchor(null)}
+                PaperProps={{ sx: { borderRadius: '16px', minWidth: '220px', mt: 1, boxShadow: '0 10px 30px rgba(15,23,42,0.15)' } }}
+              >
+                <Typography sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: '11px', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em' }}>
+                  SORT BY
+                </Typography>
+                {[
+                  { key: 'state', label: 'State/UT' },
+                  { key: 'division', label: 'Division' },
+                  { key: 'station', label: 'Station Name' },
+                  { key: 'stationCode', label: 'Station Code' },
+                ].map((opt) => (
+                  <MenuItem
+                    key={opt.key}
+                    onClick={() => { setViewSortBy(opt.key); setViewPage(1); }}
+                    sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                  >
+                    {viewSortBy === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                    <span style={{ marginLeft: viewSortBy === opt.key ? 0 : 24 }}>{opt.label}</span>
+                  </MenuItem>
+                ))}
+                <Divider sx={{ my: 0.5 }} />
+                {[
+                  { key: 'asc', label: 'Ascending' },
+                  { key: 'desc', label: 'Descending' },
+                ].map((opt) => (
+                  <MenuItem
+                    key={opt.key}
+                    onClick={() => { setViewSortOrder(opt.key); setViewPage(1); }}
+                    sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                  >
+                    {viewSortOrder === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                    <span style={{ marginLeft: viewSortOrder === opt.key ? 0 : 24 }}>{opt.label}</span>
+                  </MenuItem>
+                ))}
+              </Menu>
+            </Grid>
           </Grid>
 
           {loading && locations.length === 0 ? (
@@ -1517,7 +1642,7 @@ const LocationManagement = () => {
             </Box>
           ) : (
             <TableContainer component={Paper} className="mesh-surface" sx={{ backgroundColor: 'transparent', overflowX: 'auto' }}>
-              <Table sx={{ minWidth: { xs: 'auto', md: 650 } }}>
+              <Table sx={{ minWidth: { xs: 'auto', md: 650 }, tableLayout: 'fixed' }}>
                 <TableHead sx={{
                   '& .MuiTableCell-head': {
                     backgroundColor: '#0085db !important',
@@ -1530,11 +1655,11 @@ const LocationManagement = () => {
                   }
                 }}>
                   <TableRow sx={{ backgroundColor: '#0085db !important' }}>
-                    {/* Expand toggle header */}
+                    <TableCell align="center" sx={{ width: { xs: '25%', md: '20%' } }}>State/UT</TableCell>
+                    <TableCell align="center" sx={{ width: { xs: '30%', md: '30%' } }}>Division</TableCell>
+                    <TableCell align="center" sx={{ width: { xs: '35%', md: '45%' } }}>St. Name</TableCell>
+                    {/* Expand toggle header - moved to last column */}
                     <TableCell align="center" sx={{ width: '40px', px: 0.5 }} />
-                    <TableCell align="center">State/UT</TableCell>
-                    <TableCell align="center">Division</TableCell>
-                    <TableCell align="center">St. Name</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -1544,9 +1669,24 @@ const LocationManagement = () => {
                         <Typography variant="body1" color="textSecondary">No locations found</Typography>
                       </TableCell>
                     </TableRow>
-                  ) : (
-                    paginatedViewGroups.map((group, i) =>
-                      group.map((loc, index) => {
+                  ) : (() => {
+                    // Precompute total row count (across all divisions) for each state,
+                    // and mark which group is the FIRST group for its state so the
+                    // State cell only shows its label once (visually) even though every
+                    // row still renders a real <TableCell> to keep columns aligned.
+                    const stateRowSpans = {};
+                    paginatedViewGroups.forEach(group => {
+                      const stateName = group[0].state;
+                      stateRowSpans[stateName] = (stateRowSpans[stateName] || 0) + group.length;
+                    });
+                    const seenStates = new Set();
+
+                    return paginatedViewGroups.map((group, i) => {
+                      const stateName = group[0].state;
+                      const isFirstGroupForState = !seenStates.has(stateName);
+                      if (isFirstGroupForState) seenStates.add(stateName);
+
+                      return group.map((loc, index) => {
                         const rowKey = `${loc.id || i + '_' + index}`;
                         const isExpanded = !!expandedViewRows[rowKey];
                         return (
@@ -1560,7 +1700,35 @@ const LocationManagement = () => {
                               }}
                               onClick={() => toggleViewRowExpansion(rowKey)}
                             >
-                              {/* Expand Icon */}
+                              {/* State - text shown only on first row of first group for this state; cell always present to keep column alignment stable even when rows above get expanded */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, verticalAlign: 'middle' }}>
+                                {isFirstGroupForState && index === 0 && (
+                                  <Chip
+                                    label={loc.state}
+                                    size="small"
+                                    sx={{
+                                      backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                                      color: '#2563EB',
+                                      fontWeight: 700,
+                                      borderRadius: '8px',
+                                      fontSize: { xs: '10px', md: '12px' },
+                                      height: { xs: '22px', md: '24px' },
+                                    }}
+                                  />
+                                )}
+                              </TableCell>
+
+                              {/* Division - text shown only on first row of this group; cell always present to keep column alignment stable */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 500, color: '#374151', verticalAlign: 'middle' }}>
+                                {index === 0 ? loc.division : ''}
+                              </TableCell>
+
+                              {/* Station Name - one row per station */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 600, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {loc.stationName}
+                              </TableCell>
+
+                              {/* Expand Icon - last column */}
                               <TableCell sx={{ px: 0.5, py: 1, width: '40px', textAlign: 'center' }}>
                                 <IconButton
                                   size="small"
@@ -1574,32 +1742,6 @@ const LocationManagement = () => {
                                 >
                                   <KeyboardArrowDownIcon fontSize="small" />
                                 </IconButton>
-                              </TableCell>
-
-                              {/* State */}
-                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2 }}>
-                                <Chip
-                                  label={loc.state}
-                                  size="small"
-                                  sx={{
-                                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                                    color: '#2563EB',
-                                    fontWeight: 700,
-                                    borderRadius: '8px',
-                                    fontSize: { xs: '10px', md: '12px' },
-                                    height: { xs: '22px', md: '24px' },
-                                  }}
-                                />
-                              </TableCell>
-
-                              {/* Division */}
-                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 500, color: '#374151' }}>
-                                {loc.division}
-                              </TableCell>
-
-                              {/* Station Name */}
-                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 600, color: '#111827' }}>
-                                {loc.stationName}
                               </TableCell>
                             </TableRow>
 
@@ -1697,9 +1839,9 @@ const LocationManagement = () => {
                             )}
                           </React.Fragment>
                         );
-                      })
-                    )
-                  )}
+                      });
+                    });
+                  })()}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -1756,7 +1898,7 @@ const LocationManagement = () => {
               </Box>
 
               <Pagination
-                count={Math.ceil(Object.values(grouped).length / viewItemsPerPage)}
+                count={Math.ceil(sortedViewGroups.length / viewItemsPerPage)}
                 page={viewPage}
                 onChange={(e, v) => setViewPage(v)}
                 color="primary"
@@ -2172,7 +2314,7 @@ const LocationManagement = () => {
               mt: 1,
               mb: 2,
               display: 'flex',
-              width: '100%', 
+              width: '100%',
               p: '4px',
               bgcolor: '#F3F4F6',
               borderRadius: '6px',

@@ -26,7 +26,7 @@ const emptyForm = {
     productName: '',
     category: '',
     description: '',
-    sku: '',
+    sku: '', // read-only, filled by server response after save
     mrpPrice: '',
     offerPrice: '',
     offerType: 'RUPEE',
@@ -34,6 +34,15 @@ const emptyForm = {
     unit: '',
     minOrderQty: '1',
     isAvailable: true,
+    returnPolicy: false,
+    returnPolicyDays: '',
+    expectedDeliveryDays: '',
+    cashOnDelivery: false,
+    warranty: false,
+    warrantyValue: '',
+    warrantyUnit: 'MONTH',
+    termsAndConditions: [],
+    paymentTerms: [],
 };
 
 const SupplierCatalog = () => {
@@ -135,6 +144,15 @@ const SupplierCatalog = () => {
             unit: p.unit || '',
             minOrderQty: p.minOrderQty || 1,
             isAvailable: p.isAvailable !== false,
+            returnPolicy: !!p.returnPolicy,
+            returnPolicyDays: p.returnPolicyDays || '',
+            expectedDeliveryDays: p.expectedDeliveryDays || '',
+            cashOnDelivery: !!p.cashOnDelivery,
+            warranty: !!p.warranty,
+            warrantyValue: p.warrantyValue || '',
+            warrantyUnit: p.warrantyUnit || 'MONTH',
+            termsAndConditions: Array.isArray(p.termsAndConditions) ? p.termsAndConditions : [],
+            paymentTerms: Array.isArray(p.paymentTerms) ? p.paymentTerms : [],
         });
         setExistingImages(Array.isArray(p.images) ? p.images : []);
         setNewImages([]);
@@ -172,6 +190,24 @@ const SupplierCatalog = () => {
         setNewImagePreviews(prev => prev.filter((_, i) => i !== idx));
     };
 
+    // ── Terms and Conditions list handlers ─────────────────────────
+    const addTerm = () => setForm(f => ({ ...f, termsAndConditions: [...f.termsAndConditions, ''] }));
+    const updateTerm = (idx, value) => setForm(f => ({
+        ...f, termsAndConditions: f.termsAndConditions.map((t, i) => (i === idx ? value : t))
+    }));
+    const removeTerm = (idx) => setForm(f => ({
+        ...f, termsAndConditions: f.termsAndConditions.filter((_, i) => i !== idx)
+    }));
+
+    // ── Payment Terms list handlers ─────────────────────────────────
+    const addPaymentTerm = () => setForm(f => ({ ...f, paymentTerms: [...f.paymentTerms, ''] }));
+    const updatePaymentTerm = (idx, value) => setForm(f => ({
+        ...f, paymentTerms: f.paymentTerms.map((t, i) => (i === idx ? value : t))
+    }));
+    const removePaymentTerm = (idx) => setForm(f => ({
+        ...f, paymentTerms: f.paymentTerms.filter((_, i) => i !== idx)
+    }));
+
     const handleSubmit = async () => {
         if (!form.productName.trim()) { setFormError('Product name is required'); return; }
         setFormError('');
@@ -181,7 +217,6 @@ const SupplierCatalog = () => {
             fd.append('productName', form.productName.trim());
             fd.append('category', form.category);
             fd.append('description', form.description);
-            fd.append('sku', form.sku);
             fd.append('mrpPrice', form.mrpPrice);
             fd.append('offerPrice', form.offerPrice);
             fd.append('offerType', form.offerType);
@@ -189,6 +224,16 @@ const SupplierCatalog = () => {
             fd.append('unit', form.unit);
             fd.append('minOrderQty', form.minOrderQty);
             fd.append('isAvailable', form.isAvailable);
+            fd.append('returnPolicy', form.returnPolicy);
+            fd.append('returnPolicyDays', form.returnPolicy ? form.returnPolicyDays : '');
+            fd.append('expectedDeliveryDays', form.expectedDeliveryDays);
+            fd.append('cashOnDelivery', form.cashOnDelivery);
+            fd.append('warranty', form.warranty);
+            fd.append('warrantyValue', form.warranty ? form.warrantyValue : '');
+            fd.append('warrantyUnit', form.warranty ? form.warrantyUnit : '');
+            fd.append('termsAndConditions', JSON.stringify(form.termsAndConditions.filter(t => t.trim())));
+            fd.append('paymentTerms', JSON.stringify(form.paymentTerms.filter(t => t.trim())));
+            // Note: sku is intentionally NOT sent — it's generated server-side
             if (editProduct) fd.append('existingImages', JSON.stringify(existingImages));
             newImages.forEach(f => fd.append('images', f));
 
@@ -551,6 +596,30 @@ const SupplierCatalog = () => {
                                                                 <Typography variant="body2" sx={{ fontWeight: 700 }}>{p.unit || '—'}</Typography>
                                                             </Grid>
 
+                                                            {/* Return Policy / Delivery / COD — both mobile & tablet */}
+                                                            <Grid item xs={6} sm={4}>
+                                                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', textTransform: 'uppercase' }}>Return Policy</Typography>
+                                                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                                                    {p.returnPolicy ? `${p.returnPolicyDays || '—'} days` : 'Not applicable'}
+                                                                </Typography>
+                                                            </Grid>
+                                                            <Grid item xs={6} sm={4}>
+                                                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', textTransform: 'uppercase' }}>Delivery</Typography>
+                                                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                                                    {p.expectedDeliveryDays ? `${p.expectedDeliveryDays} days` : '—'}
+                                                                </Typography>
+                                                            </Grid>
+                                                            <Grid item xs={6} sm={4}>
+                                                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', textTransform: 'uppercase' }}>Cash on Delivery</Typography>
+                                                                <Typography variant="body2" sx={{ fontWeight: 700 }}>{p.cashOnDelivery ? 'Yes' : 'No'}</Typography>
+                                                            </Grid>
+                                                            <Grid item xs={6} sm={4}>
+                                                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', textTransform: 'uppercase' }}>Warranty</Typography>
+                                                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                                                    {p.warranty ? `${p.warrantyValue || '—'} ${(p.warrantyUnit || '').toLowerCase()}${p.warrantyValue > 1 ? 's' : ''}` : 'Not applicable'}
+                                                                </Typography>
+                                                            </Grid>
+
                                                             {/* Images — both mobile & tablet */}
                                                             <Grid item xs={12} sm={4}>
                                                                 <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', textTransform: 'uppercase', mb: 0.5 }}>Images</Typography>
@@ -659,16 +728,30 @@ const SupplierCatalog = () => {
                             fullWidth size="small" multiline rows={4}
                             InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }}
                             InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }} />
-                        <Box sx={{ display: 'flex', gap: 2 }}>
-                            <TextField label="SKU / Product Code" value={form.sku}
-                                onChange={e => setForm(f => ({ ...f, sku: e.target.value }))}
-                                fullWidth size="small" InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }}
-                                InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }} />
-                            <TextField label="Unit (e.g. piece, box)" value={form.unit}
-                                onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
-                                fullWidth size="small" InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }}
-                                InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }} />
-                        </Box>
+                        <Grid container spacing={2}>
+                            <Grid item xs={12} sm={6}>
+                                {editProduct ? (
+                                    <TextField label="SKU (auto-generated)" value={form.sku} disabled fullWidth size="small"
+                                        InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }}
+                                        InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }} />
+                                ) : (
+                                    <Box sx={{
+                                        height: 40, display: 'flex', alignItems: 'center', px: 1.75, borderRadius: 1,
+                                        bgcolor: '#f1f5f9', border: '1px solid #e2e8f0', boxSizing: 'border-box'
+                                    }}>
+                                        <Typography variant="body2" sx={{ color: '#64748b', fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 }}>
+                                            SKU auto-generated on save
+                                        </Typography>
+                                    </Box>
+                                )}
+                            </Grid>
+                            <Grid item xs={12} sm={6}>
+                                <TextField label="Unit (e.g. piece, box)" value={form.unit}
+                                    onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+                                    fullWidth size="small" InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }}
+                                    InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, } }} />
+                            </Grid>
+                        </Grid>
                         <Box sx={{ display: 'flex', flexDirection: isUltraCompact ? 'column' : 'row', gap: 2, alignItems: 'flex-start' }}>
                             <TextField
                                 label="MRP Price"
@@ -759,6 +842,145 @@ const SupplierCatalog = () => {
                             InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 700, color: '#10b981' } }}
                             InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif" } }}
                             variant="filled" />
+
+                        {/* Return Policy & Expected Delivery */}
+                        <Box sx={{ display: 'flex', flexDirection: isUltraCompact ? 'column' : 'row', gap: 2, alignItems: 'flex-start' }}>
+                            <Box sx={{ flex: 1, width: isUltraCompact ? '100%' : 'auto' }}>
+                                <FormControlLabel
+                                    control={<Switch checked={form.returnPolicy}
+                                        onChange={e => setForm(f => ({ ...f, returnPolicy: e.target.checked, returnPolicyDays: e.target.checked ? f.returnPolicyDays : '' }))}
+                                        sx={{ '& .MuiSwitch-switchBase.Mui-checked': { color: '#0085db' }, '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: '#0085db' } }} />}
+                                    label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: 14 }}>Return Policy</Typography>}
+                                />
+                                {form.returnPolicy && (
+                                    <TextField
+                                        label="Return window"
+                                        type="number"
+                                        value={form.returnPolicyDays}
+                                        onChange={e => setForm(f => ({ ...f, returnPolicyDays: e.target.value }))}
+                                        fullWidth size="small" sx={{ mt: 1 }}
+                                        InputProps={{
+                                            endAdornment: <InputAdornment position="end">days</InputAdornment>,
+                                            sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 }
+                                        }}
+                                        InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 } }}
+                                    />
+                                )}
+                            </Box>
+                            <TextField
+                                label="Expected Delivery"
+                                type="number"
+                                value={form.expectedDeliveryDays}
+                                onChange={e => setForm(f => ({ ...f, expectedDeliveryDays: e.target.value }))}
+                                sx={{ flex: 1, width: isUltraCompact ? '100%' : 'auto' }}
+                                size="small"
+                                InputProps={{
+                                    endAdornment: <InputAdornment position="end">days</InputAdornment>,
+                                    sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 }
+                                }}
+                                InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 } }}
+                                helperText="No. of days to deliver"
+                                FormHelperTextProps={{ sx: { fontSize: isUltraCompact ? 10 : 12 } }}
+                            />
+                        </Box>
+
+                        <FormControlLabel
+                            control={<Switch checked={form.cashOnDelivery} onChange={e => setForm(f => ({ ...f, cashOnDelivery: e.target.checked }))}
+                                sx={{ '& .MuiSwitch-switchBase.Mui-checked': { color: '#0085db' }, '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: '#0085db' } }} />}
+                            label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: 14 }}>Cash on Delivery Available</Typography>}
+                        />
+
+                        {/* Warranty */}
+                        <Box>
+                            <FormControlLabel
+                                control={<Switch checked={form.warranty}
+                                    onChange={e => setForm(f => ({ ...f, warranty: e.target.checked, warrantyValue: e.target.checked ? f.warrantyValue : '' }))}
+                                    sx={{ '& .MuiSwitch-switchBase.Mui-checked': { color: '#0085db' }, '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: '#0085db' } }} />}
+                                label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: 14 }}>Warranty</Typography>}
+                            />
+                            {form.warranty && (
+                                <TextField
+                                    label="Warranty Period"
+                                    type="number"
+                                    value={form.warrantyValue}
+                                    onChange={e => setForm(f => ({ ...f, warrantyValue: e.target.value }))}
+                                    fullWidth size="small" sx={{ mt: 1 }}
+                                    InputProps={{
+                                        endAdornment: (
+                                            <InputAdornment position="end">
+                                                <Select
+                                                    value={form.warrantyUnit}
+                                                    onChange={e => setForm(f => ({ ...f, warrantyUnit: e.target.value }))}
+                                                    variant="standard"
+                                                    disableUnderline
+                                                    sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14, fontWeight: 600 }}
+                                                >
+                                                    <MenuItem value="DAY">Days</MenuItem>
+                                                    <MenuItem value="MONTH">Month</MenuItem>
+                                                    <MenuItem value="YEAR">Years</MenuItem>
+                                                </Select>
+                                            </InputAdornment>
+                                        ),
+                                        sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 }
+                                    }}
+                                    InputLabelProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 } }}
+                                />
+                            )}
+                        </Box>
+
+                        {/* Terms and Conditions */}
+                        <Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700, mb: 1, color: '#1e293b', fontFamily: "'Plus Jakarta Sans', sans-serif", borderBottom: '1px solid #e2e8f0', pb: 0.5 }}>
+                                Terms and Conditions
+                            </Typography>
+                            {form.termsAndConditions.map((term, idx) => (
+                                <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                                    <Typography variant="body2" sx={{ minWidth: 20, color: '#64748b', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>{idx + 1}.</Typography>
+                                    <TextField
+                                        variant="standard"
+                                        fullWidth
+                                        value={term}
+                                        onChange={e => updateTerm(idx, e.target.value)}
+                                        placeholder="Enter term"
+                                        InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 } }}
+                                    />
+                                    <IconButton size="small" onClick={() => removeTerm(idx)} sx={{ color: '#ef4444' }}>
+                                        <X size={16} />
+                                    </IconButton>
+                                </Box>
+                            ))}
+                            <Button size="small" startIcon={<Plus size={14} />} onClick={addTerm}
+                                sx={{ textTransform: 'none', fontFamily: "'Plus Jakarta Sans', sans-serif", color: '#0085db', fontWeight: 600 }}>
+                                Add New Term
+                            </Button>
+                        </Box>
+
+                        {/* Payment Terms */}
+                        <Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700, mb: 1, color: '#1e293b', fontFamily: "'Plus Jakarta Sans', sans-serif", borderBottom: '1px solid #e2e8f0', pb: 0.5 }}>
+                                Payment Terms
+                            </Typography>
+                            {form.paymentTerms.map((term, idx) => (
+                                <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                                    <Typography variant="body2" sx={{ minWidth: 20, color: '#64748b', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>{idx + 1}.</Typography>
+                                    <TextField
+                                        variant="standard"
+                                        fullWidth
+                                        value={term}
+                                        onChange={e => updatePaymentTerm(idx, e.target.value)}
+                                        placeholder="Enter payment term"
+                                        InputProps={{ sx: { fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? 12 : 14 } }}
+                                    />
+                                    <IconButton size="small" onClick={() => removePaymentTerm(idx)} sx={{ color: '#ef4444' }}>
+                                        <X size={16} />
+                                    </IconButton>
+                                </Box>
+                            ))}
+                            <Button size="small" startIcon={<Plus size={14} />} onClick={addPaymentTerm}
+                                sx={{ textTransform: 'none', fontFamily: "'Plus Jakarta Sans', sans-serif", color: '#0085db', fontWeight: 600 }}>
+                                Add New Payment Term
+                            </Button>
+                        </Box>
 
                         {/* Images */}
                         <Box>

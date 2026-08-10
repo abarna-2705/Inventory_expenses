@@ -52,6 +52,12 @@ const ExtractedExpense = sequelize.define('ExtractedExpense', {
         defaultValue: 0,
         field: 'net_amount'
     },
+    previousBalanceDue: {
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: true,
+        defaultValue: 0,
+        field: 'previous_balance_due'
+    },
     importedSettlement: {
         type: DataTypes.DECIMAL(12, 2),
         allowNull: true,
@@ -63,10 +69,15 @@ const ExtractedExpense = sequelize.define('ExtractedExpense', {
         allowNull: true,
         field: 'trip_purpose'
     },
-    cityLocation: {
+    from: {
         type: DataTypes.STRING(255),
         allowNull: true,
-        field: 'city_location'
+        field: 'from'
+    },
+    to: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+        field: 'to'
     },
     startDate: {
         type: DataTypes.STRING(100),
@@ -77,6 +88,31 @@ const ExtractedExpense = sequelize.define('ExtractedExpense', {
         type: DataTypes.STRING(100),
         allowNull: true,
         field: 'end_date'
+    },
+    originalStartDate: {
+        type: DataTypes.STRING(100),
+        allowNull: true,
+        field: 'original_start_date'
+    },
+    originalEndDate: {
+        type: DataTypes.STRING(100),
+        allowNull: true,
+        field: 'original_end_date'
+    },
+    originalTripPurpose: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+        field: 'original_trip_purpose'
+    },
+    isExtended: {
+        type: DataTypes.BOOLEAN,
+        defaultValue: false,
+        field: 'is_extended'
+    },
+    extensionReason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'extension_reason'
     },
     extractedData: {
         type: DataTypes.JSON,
@@ -163,6 +199,18 @@ const ExtractedExpense = sequelize.define('ExtractedExpense', {
         field: 'bill_sent'
     },
 
+    courierBillPath: {
+        type: DataTypes.STRING,
+        allowNull: true,
+        field: 'courier_bill_path'
+    },
+
+    trackId: {
+        type: DataTypes.STRING,
+        allowNull: true,
+        field: 'track_id'
+    },
+
     returnComments: {
         type: DataTypes.TEXT,
         allowNull: true,
@@ -179,6 +227,24 @@ const ExtractedExpense = sequelize.define('ExtractedExpense', {
         type: DataTypes.DATE,
         allowNull: true,
         field: 'returned_at'
+    },
+
+    rejectedBy: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        field: 'rejected_by'
+    },
+
+    rejectedOn: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'rejected_on'
+    },
+
+    rejectedReason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'rejected_reason'
     },
 
     notes: {

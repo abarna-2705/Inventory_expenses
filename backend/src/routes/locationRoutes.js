@@ -271,6 +271,24 @@ router.post('/',
   asyncHandler(async (req, res) => {
     const { state, division, stationName, stationCode } = req.body;
 
+    const normalize = (str) => (str || '').toLowerCase().replace(/\s+/g, '');
+
+    const existingInDivision = await Location.findAll({
+      where: { state, division }
+    });
+
+    const normalizedNewName = normalize(stationName);
+    const duplicate = existingInDivision.find(
+      loc => normalize(loc.stationName) === normalizedNewName
+    );
+
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `This station is already registered in ${division}, ${state} (as "${duplicate.stationName}")`
+      });
+    }
+
     const location = await Location.create({
       state,
       division,
@@ -339,6 +357,30 @@ router.put('/:id',
         success: false,
         message: 'Location not found'
       });
+    }
+
+    const finalState = state !== undefined ? state : location.state;
+    const finalDivision = division !== undefined ? division : location.division;
+    const finalStationName = stationName !== undefined ? stationName : location.stationName;
+
+    if (stationName !== undefined || division !== undefined || state !== undefined) {
+      const normalize = (str) => (str || '').toLowerCase().replace(/\s+/g, '');
+
+      const existingInDivision = await Location.findAll({
+        where: { state: finalState, division: finalDivision, id: { [Op.ne]: id } }
+      });
+
+      const normalizedNewName = normalize(finalStationName);
+      const duplicate = existingInDivision.find(
+        loc => normalize(loc.stationName) === normalizedNewName
+      );
+
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: `This station is already registered in ${finalDivision}, ${finalState} (as "${duplicate.stationName}")`
+        });
+      }
     }
 
     if (state !== undefined) location.state = state;

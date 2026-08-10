@@ -34,7 +34,10 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const SupplierRegistration = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { loading, error } = useSelector((state) => state.suppliers);
+  // FIX: register/clearError live in supplierAuthSlice, so their loading/error
+  // state is under state.supplierAuth, not state.suppliers. Reading the wrong
+  // slice meant the error/loading effects below never fired.
+  const { loading, error } = useSelector((state) => state.supplierAuth);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [formData, setFormData] = useState({
     name: '',
@@ -42,6 +45,7 @@ const SupplierRegistration = () => {
     category: [],
     contactPerson: '',
     phone: '',
+    temporaryPhone: '', // FIX: was "alternatePhone" — didn't match the Supplier model's field name
     email: '',
     address: '',
     city: '',
@@ -139,6 +143,11 @@ const SupplierRegistration = () => {
         if (!trimmedValue) error = 'Phone number is required';
         else if (!PHONE_REGEX.test(trimmedValue)) error = 'Invalid 10-digit mobile number';
         break;
+      case 'temporaryPhone':
+        // Optional field, but if provided it must match what the DB will accept
+        // (Supplier model only allows digits, optionally prefixed with +, no spaces/dashes)
+        if (trimmedValue && !PHONE_REGEX.test(trimmedValue)) error = 'Invalid phone number';
+        break;
       case 'gstNumber':
         if (trimmedValue && !GSTIN_REGEX.test(trimmedValue)) error = 'Invalid GSTIN format';
         break;
@@ -190,11 +199,22 @@ const SupplierRegistration = () => {
       return;
     }
     try {
-      await dispatch(register(formData)).unwrap();
+      // Strip spaces/dashes from phone numbers before sending — the Supplier
+      // model's temporaryPhone validator only accepts digits (optionally with a
+      // leading +), so "+91 98765 43210" would otherwise fail a DB validation.
+      const payload = {
+        ...formData,
+        phone: formData.phone?.replace(/[\s-]/g, ''),
+        temporaryPhone: formData.temporaryPhone?.replace(/[\s-]/g, '') || undefined,
+      };
+      await dispatch(register(payload)).unwrap();
       setSnackbar({ open: true, message: 'Supplier registration successful! Redirecting to login...', severity: 'success' });
-      setTimeout(() => navigate('/supplier-login'), 500);
+      // FIX: 500ms was too short — the component (and its Snackbar) unmounts on
+      // navigate(), so the success message barely had time to render. Give it
+      // enough time to actually be seen.
+      setTimeout(() => navigate('/supplier-login'), 1800);
     } catch (err) {
-      setSnackbar({ open: true, message: typeof err === 'string' ? err : 'Registration failed. Please try again.', severity: 'error' });
+      setSnackbar({ open: true, message: typeof err === 'string' ? err : (err?.message || 'Registration failed. Please try again.'), severity: 'error' });
     }
   };
 
@@ -293,11 +313,11 @@ const SupplierRegistration = () => {
           </Grid>
           <Grid item xs={12} md={6}>
             <Typography variant="subtitle2" sx={labelStyle}>Phone Number *</Typography>
-            <TextField fullWidth size="small" name="phone" error={!!errors.phone} helperText={errors.phone} placeholder="+91 98765 43210" value={formData.phone} onChange={handleChange} onBlur={handleBlur} sx={inputStyles} />
+            <TextField fullWidth type="number" size="small" name="phone" error={!!errors.phone} helperText={errors.phone} placeholder="+91 98765 43210" value={formData.phone} onChange={handleChange} onBlur={handleBlur} sx={inputStyles} />
           </Grid>
           <Grid item xs={12} md={6}>
-            <Typography variant="subtitle2" sx={labelStyle}>Alternate Phone Number *</Typography>
-            <TextField fullWidth size="small" name="alternatePhone" error={!!errors.alternatePhone} helperText={errors.alternatePhone} placeholder="+91 98765 43210" value={formData.alternatePhone} onChange={handleChange} onBlur={handleBlur} sx={inputStyles} />
+            <Typography variant="subtitle2" sx={labelStyle}>Alternate Phone Number</Typography>
+            <TextField fullWidth size="small" type='number' name="temporaryPhone" error={!!errors.temporaryPhone} helperText={errors.temporaryPhone} placeholder="+91 98765 43210" value={formData.temporaryPhone} onChange={handleChange} onBlur={handleBlur} sx={inputStyles} />
           </Grid>
           {/* Location & Business */}
           <Grid item xs={12} md={8}>
@@ -310,11 +330,11 @@ const SupplierRegistration = () => {
           </Grid>
           <Grid item xs={12} md={4}>
             <Typography variant="subtitle2" sx={labelStyle}>Pincode</Typography>
-            <TextField fullWidth size="small" name="pincode" placeholder="Pincode" value={formData.pincode} onChange={handleChange} sx={inputStyles} />
+            <TextField fullWidth size="small" type='number' name="pincode" placeholder="Pincode" value={formData.pincode} onChange={handleChange} sx={inputStyles} />
           </Grid>
           <Grid item xs={12} md={4}>
             <Typography variant="subtitle2" sx={labelStyle}>State</Typography>
-            <TextField fullWidth size="small" name="state" placeholder="State" value={formData.state} onChange={handleChange} sx={inputStyles} />
+            <TextField fullWidth size="small" type='text' name="state" placeholder="State" value={formData.state} onChange={handleChange} sx={inputStyles} />
           </Grid>
           <Grid item xs={12} md={4}>
             <Typography variant="subtitle2" sx={labelStyle}>Country</Typography>

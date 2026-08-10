@@ -5,6 +5,9 @@ import { useReactToPrint } from "react-to-print";
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import api from "../services/api";
+import AssignmentReturnIcon from "@mui/icons-material/AssignmentReturn";
+import LocalAtmIcon from "@mui/icons-material/LocalAtm";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
 
 const fs = "11px";
 
@@ -110,6 +113,7 @@ const UserTemplate1 = ({ poId: propPoId, theme: themeProp, font: fontProp, saveA
     const additionalInfo = parseJSON(poExtra?.additionalInfo);
     const attachment = parseJSON(poExtra?.attachment);
     const dbAdvancedOptions = parseJSON(poExtra?.advancedOptions);
+    const catalogProductInfo = parseJSON(poExtra?.catalogProductInfo);
 
     const handleDownloadPDF = async () => {
         const loadImg = (url) => new Promise(resolve => {
@@ -325,7 +329,65 @@ const UserTemplate1 = ({ poId: propPoId, theme: themeProp, font: fontProp, saveA
         y = Math.max(ry, summaryStartY + totalSummaryH) + 5;
 
         // ── TERMS & CONDITIONS (full width, plain, no border box) ──
+        // ── PRODUCT INFO (Return Policy / COD / Warranty) with icons ──
+        if (catalogProductInfo) {
+            const infoItems = [];
+            if (catalogProductInfo.returnPolicy) {
+                infoItems.push({
+                    icon: 'return',
+                    text: `Return Policy: ${catalogProductInfo.returnPolicyDays || 0} Day${Number(catalogProductInfo.returnPolicyDays) === 1 ? '' : 's'}`
+                });
+            }
+            infoItems.push({
+                icon: 'cod',
+                text: `Cash on Delivery: ${catalogProductInfo.cashOnDelivery ? 'Available' : 'Not Available'}`
+            });
+            if (catalogProductInfo.warranty) {
+                infoItems.push({
+                    icon: 'warranty',
+                    text: `Warranty: ${catalogProductInfo.warrantyValue} ${catalogProductInfo.warrantyUnit}${Number(catalogProductInfo.warrantyValue) === 1 ? '' : 'S'}`
+                });
+            }
+
+            if (infoItems.length) {
+                checkPage(14);
+                doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(hr, hg, hb);
+                doc.text('Product Information', M + pad, y); y += 6;
+
+                const iconX = M + pad + 1.5;
+                const textX = M + pad + 7;
+
+                infoItems.forEach(({ icon, text }) => {
+                    const lines = doc.splitTextToSize(text, W - pad * 2 - 7);
+                    checkPage(lines.length * lh + 2);
+
+                    doc.setDrawColor(hr, hg, hb);
+                    doc.setFillColor(hr, hg, hb);
+
+                    if (icon === 'return') {
+                        doc.setLineWidth(0.5);
+                        doc.circle(iconX, y - 2, 2, 'S');
+                        doc.line(iconX + 1.4, y - 3.2, iconX + 2.2, y - 2.6);
+                        doc.line(iconX + 1.4, y - 3.2, iconX + 1.0, y - 4.0);
+                    } else if (icon === 'cod') {
+                        doc.circle(iconX, y - 2, 2, 'F');
+                    } else if (icon === 'warranty') {
+                        doc.triangle(iconX - 2, y - 3.5, iconX + 2, y - 3.5, iconX, y - 0.3, 'F');
+                        doc.rect(iconX - 2, y - 3.5, 4, 2, 'F');
+                    }
+
+                    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(0, 0, 0);
+                    doc.text(lines, textX, y);
+                    y += lines.length * lh + 1;
+                });
+
+                y += 3;
+            }
+        }
+
+        // ── TERMS & CONDITIONS (full width, plain, no border box) ──
         if (termsAndConditions?.items?.length) {
+
             checkPage(14);
             doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(hr, hg, hb);
             doc.text(termsAndConditions.title || 'Terms & Conditions', M + pad, y); y += 6;
@@ -932,6 +994,45 @@ const UserTemplate1 = ({ poId: propPoId, theme: themeProp, font: fontProp, saveA
                     </Grid>
 
                 </Grid>
+
+                {/* ================= PRODUCT INFORMATION ================= */}
+                {catalogProductInfo && (
+                    <Grid item xs={12}>
+                        <Box p={1}>
+                            <Typography fontWeight={600} color={headingColor} fontSize={"14px"} fontFamily={font}>
+                                Product Information
+                            </Typography>
+                            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mt: 0.5 }}>
+                                {catalogProductInfo.returnPolicy && (
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                        <AssignmentReturnIcon sx={{ fontSize: 16, color: headingColor }} />
+                                        <Typography fontSize="13px" fontFamily={font}>
+                                            Return Policy: {catalogProductInfo.returnPolicyDays || 0} Day
+                                            {Number(catalogProductInfo.returnPolicyDays) === 1 ? "" : "s"}
+                                        </Typography>
+                                    </Box>
+                                )}
+
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                    <LocalAtmIcon sx={{ fontSize: 16, color: headingColor }} />
+                                    <Typography fontSize="13px" fontFamily={font}>
+                                        Cash on Delivery: {catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"}
+                                    </Typography>
+                                </Box>
+
+                                {catalogProductInfo.warranty && (
+                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                        <VerifiedUserIcon sx={{ fontSize: 16, color: headingColor }} />
+                                        <Typography fontSize="13px" fontFamily={font}>
+                                            Warranty: {catalogProductInfo.warrantyValue} {catalogProductInfo.warrantyUnit}
+                                            {Number(catalogProductInfo.warrantyValue) === 1 ? "" : "S"}
+                                        </Typography>
+                                    </Box>
+                                )}
+                            </Box>
+                        </Box>
+                    </Grid>
+                )}
 
                 <Grid item xs={12} sm={6}>
                     <Box p={1}>

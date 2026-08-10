@@ -30,7 +30,7 @@ import {
   LinearProgress,
   Stack,
   Pagination,
-  useMediaQuery
+  useMediaQuery, Menu
 } from '@mui/material';
 import {
   Payment as PaymentIcon,
@@ -47,7 +47,8 @@ import {
   KeyboardArrowDown as KeyboardArrowDownIcon,
   KeyboardArrowUp as KeyboardArrowUpIcon,
   Delete as DeleteIcon,
-  PictureAsPdf as PdfIcon
+  PictureAsPdf as PdfIcon,
+  Sort as SortIcon
 } from '@mui/icons-material';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -84,6 +85,11 @@ const PaymentManagement = () => {
   const [supplierInvoices, setSupplierInvoices] = useState([]);
   const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
+  const [deletePaymentDialogOpen, setDeletePaymentDialogOpen] = useState(false);
+  const [paymentToDelete, setPaymentToDelete] = useState(null);
+  const [cancelPaymentDialogOpen, setCancelPaymentDialogOpen] = useState(false);
+  const [paymentToCancel, setPaymentToCancel] = useState(null);
+
   // Dialog states
   const [openPaymentDialog, setOpenPaymentDialog] = useState(false);
   const [openConfirmDialog, setOpenConfirmDialog] = useState(false);
@@ -91,6 +97,15 @@ const PaymentManagement = () => {
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+
+  const [sortAnchorEl, setSortAnchorEl] = useState(null);
+  const [sortBy, setSortBy] = useState('date');
+  const [sortOrder, setSortOrder] = useState('desc');
+
+  const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+  const handleSortMenuClose = () => setSortAnchorEl(null);
+  const handleSortSelect = (field) => { setSortBy(field); setPage(1); handleSortMenuClose(); };
+  const handleOrderSelect = (order) => { setSortOrder(order); setPage(1); handleSortMenuClose(); };
   const [paymentDetailsOpen, setPaymentDetailsOpen] = useState(false);
   const [paymentDetails, setPaymentDetails] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -154,9 +169,11 @@ const PaymentManagement = () => {
     const fetchSuppliers = async () => {
       try {
         const res = await api.get('/suppliers/supplier_id');
-        setSuppliers(res.data); // ✅ Axios response data
+        const raw = res?.data?.data?.suppliers ?? res?.data?.suppliers ?? res?.data ?? [];
+        setSuppliers(Array.isArray(raw) ? raw : []);
       } catch (error) {
-        console.error('Failed to fetch invoices', error);
+        console.error('Failed to fetch suppliers', error);
+        setSuppliers([]);
       }
     };
 
@@ -200,13 +217,44 @@ const PaymentManagement = () => {
     fetchGateways();
   }, [fetchPayments, fetchGateways]);
 
+  const sortedPayments = React.useMemo(() => {
+    const arr = [...(payments || [])];
+    arr.sort((a, b) => {
+      let valA, valB;
+      switch (sortBy) {
+        case 'amount':
+          valA = parseFloat(a.amount) || 0;
+          valB = parseFloat(b.amount) || 0;
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        case 'invoiceNumber':
+          valA = (a.Invoice?.invoiceNumber || '').toLowerCase();
+          valB = (b.Invoice?.invoiceNumber || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'supplier':
+          valA = (a.supplier?.name || '').toLowerCase();
+          valB = (b.supplier?.name || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'status':
+          valA = (a.paymentStatus || '').toLowerCase();
+          valB = (b.paymentStatus || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'date':
+        default:
+          valA = new Date(a.dueDate || a.createdAt || 0).getTime();
+          valB = new Date(b.dueDate || b.createdAt || 0).getTime();
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+      }
+    });
+    return arr;
+  }, [payments, sortBy, sortOrder]);
+
   const paginatedPayments = React.useMemo(() => {
-    return (payments || []).slice((page - 1) * itemsPerPage, page * itemsPerPage);
-  }, [payments, page, itemsPerPage]);
+    return sortedPayments.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+  }, [sortedPayments, page, itemsPerPage]);
 
   useEffect(() => {
     setPage(1);
-  }, [filterStatus, filterGateway]);
+  }, [filterStatus, filterGateway, sortBy, sortOrder]);
 
   const paymentAnalytics = useMemo(() => {
     const monthlyCompleted = MONTH_NAMES.map((month) => ({ month, completed: 0 }));
@@ -343,17 +391,25 @@ const PaymentManagement = () => {
     }
   };
 
-  const handleDeletePayment = async (paymentId) => {
-    if (!window.confirm('Are you sure you want to permanently delete this payment?')) return;
+  const handleDeletePayment = (paymentId) => {
+    const payment = payments.find(p => p.id === paymentId);
+    setPaymentToDelete(payment || { id: paymentId });
+    setDeletePaymentDialogOpen(true);
+  };
+
+  const handleConfirmDeletePayment = async () => {
+    if (!paymentToDelete) return;
     try {
       setLoading(true);
-      await api.delete(`/payments/${paymentId}`);
+      await api.delete(`/payments/${paymentToDelete.id}`);
       setSuccess('Payment deleted successfully');
       fetchPayments();
     } catch (err) {
       setError('Failed to delete payment');
     } finally {
       setLoading(false);
+      setDeletePaymentDialogOpen(false);
+      setPaymentToDelete(null);
     }
   };
 
@@ -593,12 +649,17 @@ const PaymentManagement = () => {
     }
   };
 
-  const handleCancelPayment = async (paymentId) => {
-    if (!window.confirm('Are you sure you want to cancel this payment?')) return;
+  const handleCancelPayment = (paymentId) => {
+    const payment = payments.find(p => p.id === paymentId);
+    setPaymentToCancel(payment || { id: paymentId });
+    setCancelPaymentDialogOpen(true);
+  };
 
+  const handleConfirmCancelPayment = async () => {
+    if (!paymentToCancel) return;
     try {
       setLoading(true);
-      await api.post(`/payments/${paymentId}/cancel`, {
+      await api.post(`/payments/${paymentToCancel.id}/cancel`, {
         reason: 'Cancelled by finance team'
       });
       setSuccess('Payment cancelled successfully');
@@ -607,6 +668,8 @@ const PaymentManagement = () => {
       setError('Failed to cancel payment');
     } finally {
       setLoading(false);
+      setCancelPaymentDialogOpen(false);
+      setPaymentToCancel(null);
     }
   };
 
@@ -718,7 +781,7 @@ const PaymentManagement = () => {
         }}
       >
         <Grid container spacing={4} alignItems="flex-end">
-          <Grid item xs={12} md={3.5}>
+          <Grid item xs={12} md={3}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', ml: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif", letterSpacing: '0.5px' }}>STATUS</Typography>
               <CustomTailwindSelect
@@ -737,7 +800,7 @@ const PaymentManagement = () => {
               />
             </Box>
           </Grid>
-          <Grid item xs={12} md={3.5}>
+          <Grid item xs={12} md={3}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', ml: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif", letterSpacing: '0.5px' }}>PAYMENT GATEWAY</Typography>
               <CustomTailwindSelect
@@ -751,7 +814,7 @@ const PaymentManagement = () => {
               />
             </Box>
           </Grid>
-          <Grid item xs={12} md={5}>
+          <Grid item xs={12} md={3}>
             <Button
               variant="outlined"
               startIcon={<RefreshIcon />}
@@ -775,6 +838,57 @@ const PaymentManagement = () => {
             >
               Refresh Transactions
             </Button>
+          </Grid>
+          <Grid item xs={12} md={3}>
+            <Button
+              variant="outlined"
+              startIcon={<SortIcon />}
+              onClick={handleSortMenuOpen}
+              sx={{
+                height: '56px',
+                borderRadius: '12px',
+                px: 3,
+                color: '#5A6A85',
+                borderColor: '#E2E8F0',
+                bgcolor: 'white',
+                '&:hover': {
+                  backgroundColor: '#F8FAFC',
+                  borderColor: '#CBD5E1'
+                },
+                textTransform: 'none',
+                fontWeight: 700,
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontSize: '15px'
+              }}
+              fullWidth
+            >
+              Sort
+            </Button>
+            <Menu anchorEl={sortAnchorEl} open={Boolean(sortAnchorEl)} onClose={handleSortMenuClose}>
+              <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                Sort By
+              </Typography>
+              {[
+                { key: 'date', label: 'Due Date' },
+                { key: 'amount', label: 'Amount' },
+                { key: 'invoiceNumber', label: 'Invoice Number' },
+                { key: 'supplier', label: 'Supplier' },
+                { key: 'status', label: 'Status' },
+              ].map((opt) => (
+                <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                  {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                </MenuItem>
+              ))}
+              <Box sx={{ borderTop: '1px solid #F1F5F9', my: 0.5 }} />
+              {[
+                { key: 'asc', label: 'Ascending' },
+                { key: 'desc', label: 'Descending' },
+              ].map((opt) => (
+                <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                  {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                </MenuItem>
+              ))}
+            </Menu>
           </Grid>
         </Grid>
       </Box>
@@ -994,7 +1108,7 @@ const PaymentManagement = () => {
           </Select>
         </Box>
         <Pagination
-          count={Math.ceil(payments.length / itemsPerPage)}
+          count={Math.ceil(sortedPayments.length / itemsPerPage)}
           page={page}
           onChange={(e, v) => setPage(v)}
           color="primary"
@@ -1143,7 +1257,7 @@ const PaymentManagement = () => {
                 <CustomTailwindSelect
                   value={newPayment.supplierId}
                   label="Select Supplier"
-                  options={suppliers.map(supplier => ({ value: supplier.id, label: supplier.name }))}
+                  options={(Array.isArray(suppliers) ? suppliers : []).map(supplier => ({ value: supplier.id, label: supplier.name }))}
                   onChange={(e) => setNewPayment({ ...newPayment, supplierId: e.target.value })}
                 />
               </Box>
@@ -1656,6 +1770,33 @@ const PaymentManagement = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={deletePaymentDialogOpen} onClose={() => setDeletePaymentDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Payment</DialogTitle>
+        <DialogContent>
+          <Typography>
+            Permanently delete payment <strong>#{paymentToDelete?.id}</strong>? This cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setDeletePaymentDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={handleConfirmDeletePayment}>Delete</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={cancelPaymentDialogOpen} onClose={() => setCancelPaymentDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontWeight: 700 }}>Cancel Payment</DialogTitle>
+        <DialogContent>
+          <Typography>
+            Are you sure you want to cancel payment <strong>#{paymentToCancel?.id}</strong>?
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setCancelPaymentDialogOpen(false)}>Back</Button>
+          <Button variant="contained" color="warning" onClick={handleConfirmCancelPayment}>Cancel Payment</Button>
+        </DialogActions>
+      </Dialog>
+
     </Box>
   );
 };

@@ -63,6 +63,8 @@ function FormateSection({
     const [applyRate, setApplyRate] = useState(false);
     const [customSymbol, setCustomSymbol] = useState("");
     const [currencySymbol, setCurrencySymbol] = useState("₹");
+    const [deleteColumnDialogOpen, setDeleteColumnDialogOpen] = useState(false);
+    const [columnToDelete, setColumnToDelete] = useState(null);
 
     const [open, setOpen] = useState(false);
     const [columns, setColumns] = useState(initialColumns || []);
@@ -122,25 +124,32 @@ function FormateSection({
         }
     };
 
-    const handleDeleteColumn = async (col, index) => {
-        if (!window.confirm("Delete this column permanently?")) return;
+    const handleDeleteColumn = (col, index) => {
+        setColumnToDelete({ col, index });
+        setDeleteColumnDialogOpen(true);
+    };
 
-        console.log(col);
-
+    const handleConfirmDeleteColumn = async () => {
+        if (!columnToDelete) return;
+        const { col, index } = columnToDelete;
         try {
             await api.delete(
                 `/purchaseOrderField/delete_column/${col.id}`
             );
-
-            // remove from UI
-            setColumns(prev =>
-                prev.filter((_, i) => i !== index)
-            );
+            setColumns(prev => prev.filter((_, i) => i !== index));
             fetchPurchaseRequestApprovers();
         } catch (err) {
             console.error(err);
             setShowError(true);
+        } finally {
+            setDeleteColumnDialogOpen(false);
+            setColumnToDelete(null);
         }
+    };
+
+    const handleCancelDeleteColumn = () => {
+        setDeleteColumnDialogOpen(false);
+        setColumnToDelete(null);
     };
 
     const handleColumnChange = (index, field, value) => {
@@ -395,7 +404,7 @@ function FormateSection({
                     <Button
                         variant="outlined"
                         fullWidth
-                        sx={{ 
+                        sx={{
                             height: '42px',
                             minWidth: { md: "250px" },
                             fontSize: { xs: '0.75rem', sm: '0.875rem' }
@@ -406,8 +415,8 @@ function FormateSection({
                     </Button>
                 </Grid>
                 <Grid item xs={12} sm={6} md={3}>
-                    <Button 
-                        variant="outlined" 
+                    <Button
+                        variant="outlined"
                         fullWidth
                         sx={{
                             height: '42px',
@@ -416,7 +425,7 @@ function FormateSection({
                         }}
                         onClick={() => setOpen(true)}
                     >
-                        Edit Columns / Formulas 
+                        Edit Columns / Formulas
                     </Button>
                 </Grid>
             </Grid>
@@ -689,6 +698,27 @@ function FormateSection({
                     </Button>
 
                     <Button onClick={() => setNumberFormatDialogOpen(false)}>Close</Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog
+                open={deleteColumnDialogOpen}
+                onClose={handleCancelDeleteColumn}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 700 }}>Delete Column</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Delete column <strong>"{columnToDelete?.col?.column_name || 'this column'}"</strong> permanently? This cannot be undone.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={handleCancelDeleteColumn}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmDeleteColumn}>
+                        Delete
+                    </Button>
                 </DialogActions>
             </Dialog>
 

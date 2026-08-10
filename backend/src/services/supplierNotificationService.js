@@ -4,6 +4,7 @@ const Supplier = require('../models/Supplier');
 const NotificationContact = require('../models/NotificationContact');
 const { isEmailConfigured, sendEmail } = require('./emailService');
 const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./interaktService');
+const { sendPushNotification } = require('./fcmService');
 const logger = require('../utils/logger');
 const NewUser = require('../models/NewUser');
 const SupplierNotification = require('../models/SupplierNotification');
@@ -665,6 +666,13 @@ const notifySupplierOfPOCreation = async (purchaseOrder, supplier) => {
       metadata: { poNumber: purchaseOrder.poNumber }
     });
 
+    sendPushNotification({
+      supplierIds: [supplier.id],
+      title: 'New Purchase Order Received',
+      body: `You have received a new Purchase Order (${purchaseOrder.poNumber}). Please review the details.`,
+      data: { type: 'PURCHASE_ORDER_CREATED', entityType: 'purchaseOrder', entityId: purchaseOrder.id },
+    }).catch(err => logger.error('FCM supplier error', { error: err.message }));
+
     if (supplier.email) {
       const poItems = await PurchaseOrderItem.findAll({
         where: { poId: purchaseOrder.id },
@@ -735,6 +743,13 @@ const notifySupplierOfPOApproval = async (purchaseOrder, supplier) => {
       entityId: purchaseOrder.id,
       metadata: { poNumber: purchaseOrder.poNumber }
     });
+
+    sendPushNotification({
+      supplierIds: [supplier.id],
+      title: 'Purchase Order Approved',
+      body: `Your Purchase Order (${purchaseOrder.poNumber}) has been officially approved. Please process the order.`,
+      data: { type: 'PURCHASE_ORDER_FULLY_APPROVED', entityType: 'purchaseOrder', entityId: purchaseOrder.id },
+    }).catch(err => logger.error('FCM supplier error', { error: err.message }));
 
     if (supplier.email) {
       await sendEmail({

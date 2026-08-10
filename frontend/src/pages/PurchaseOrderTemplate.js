@@ -6,6 +6,9 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import api from "../services/api";
 import { useMemo } from "react";
+import AssignmentReturnIcon from "@mui/icons-material/AssignmentReturn";
+import LocalAtmIcon from "@mui/icons-material/LocalAtm";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
 
 const fs = "11px"; // global small font size
 
@@ -119,6 +122,7 @@ const PurchaseOrderTemplate = ({ poId: propPoId, theme: themeProp, font: fontPro
     const additionalInfo = parseJSON(poExtra?.additionalInfo);
     const attachment = parseJSON(poExtra?.attachment);
     const dbAdvancedOptions = parseJSON(poExtra?.advancedOptions);
+    const catalogProductInfo = parseJSON(poExtra?.catalogProductInfo);
 
     const summaryRows = [
         ["Amount", totals.amount],
@@ -437,6 +441,76 @@ const PurchaseOrderTemplate = ({ poId: propPoId, theme: themeProp, font: fontPro
         }
 
         y = sigRowY + sigBoxH + 3;
+
+        // ── PRODUCT INFO (Return Policy / COD / Warranty) ──────────
+        if (catalogProductInfo) {
+            const infoItems = [];
+            if (catalogProductInfo.returnPolicy) {
+                infoItems.push({
+                    icon: 'return',
+                    text: `Return Policy: ${catalogProductInfo.returnPolicyDays || 0} Day${Number(catalogProductInfo.returnPolicyDays) === 1 ? '' : 's'}`
+                });
+            }
+            infoItems.push({
+                icon: 'cod',
+                text: `Cash on Delivery: ${catalogProductInfo.cashOnDelivery ? 'Available' : 'Not Available'}`
+            });
+            if (catalogProductInfo.warranty) {
+                infoItems.push({
+                    icon: 'warranty',
+                    text: `Warranty: ${catalogProductInfo.warrantyValue} ${catalogProductInfo.warrantyUnit}${Number(catalogProductInfo.warrantyValue) === 1 ? '' : 'S'}`
+                });
+            }
+
+            if (infoItems.length) {
+                const rowH = 7;
+                const secH = 8 + infoItems.length * rowH + pad;
+
+                checkPage(secH);
+                doc.setDrawColor(pr, pg, pb);
+                doc.setLineWidth(0.3);
+                doc.rect(M, y, W, secH);
+
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(9);
+                doc.setTextColor(hr, hg, hb);
+                doc.text('Product Information', M + pad, y + 6);
+
+                let iy = y + 11;
+                const iconX = M + pad + 1.5;
+                const textX = M + pad + 7;
+
+                infoItems.forEach(({ icon, text }) => {
+                    doc.setDrawColor(hr, hg, hb);
+                    doc.setFillColor(hr, hg, hb);
+
+                    // simple vector icon per type
+                    if (icon === 'return') {
+                        // curved arrow approximated with an open circle + arrowhead
+                        doc.setLineWidth(0.5);
+                        doc.circle(iconX, iy - 2, 2, 'S');
+                        doc.line(iconX + 1.4, iy - 3.2, iconX + 2.2, iy - 2.6);
+                        doc.line(iconX + 1.4, iy - 3.2, iconX + 1.0, iy - 4.0);
+                    } else if (icon === 'cod') {
+                        // coin: filled circle with "₹"-like tick
+                        doc.circle(iconX, iy - 2, 2, 'F');
+                    } else if (icon === 'warranty') {
+                        // shield shape
+                        doc.triangle(iconX - 2, iy - 3.5, iconX + 2, iy - 3.5, iconX, iy - 0.3, 'F');
+                        doc.rect(iconX - 2, iy - 3.5, 4, 2, 'F');
+                    }
+
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8.5);
+                    doc.setTextColor(0, 0, 0);
+                    const lines = doc.splitTextToSize(text, W - pad * 2 - 7);
+                    doc.text(lines, textX, iy);
+                    iy += rowH;
+                });
+
+                y += secH + 2;
+            }
+        }
 
         // ── TERMS / PAYMENT TERMS / NOTES ─────────────────────────
         // Matches UI: bordered box, bold heading in headingColor, ol list with • bullets
@@ -1081,6 +1155,11 @@ const PurchaseOrderTemplate = ({ poId: propPoId, theme: themeProp, font: fontPro
                 {/* TERMS / PAYMENT / NOTES / ADDITIONAL INFO / ATTACHMENTS */}
                 {[
                     {
+                        title: "Product Information",
+                        data: catalogProductInfo,
+                        type: "catalog"
+                    },
+                    {
                         title: termsAndConditions?.title || "Terms & Conditions",
                         data: termsAndConditions?.items,
                         type: "list"
@@ -1120,6 +1199,39 @@ const PurchaseOrderTemplate = ({ poId: propPoId, theme: themeProp, font: fontPro
                                 <Typography fontWeight={700} fontSize={fs} mb={0.5} color={headingColor} fontFamily={font}>
                                     {section.title}
                                 </Typography>
+
+                                {/* PRODUCT INFO: RETURN POLICY / COD / WARRANTY */}
+                                {/* PRODUCT INFO: RETURN POLICY / COD / WARRANTY (with icons) */}
+                                {section.type === "catalog" && (
+                                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2 }}>
+                                        {section.data.returnPolicy && (
+                                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                <AssignmentReturnIcon sx={{ fontSize: 16, color: headingColor }} />
+                                                <Typography fontSize={fs} fontFamily={font}>
+                                                    Return Policy: {section.data.returnPolicyDays || 0} Day
+                                                    {Number(section.data.returnPolicyDays) === 1 ? "" : "s"}
+                                                </Typography>
+                                            </Box>
+                                        )}
+
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                            <LocalAtmIcon sx={{ fontSize: 16, color: headingColor }} />
+                                            <Typography fontSize={fs} fontFamily={font}>
+                                                Cash on Delivery: {section.data.cashOnDelivery ? "Available" : "Not Available"}
+                                            </Typography>
+                                        </Box>
+
+                                        {section.data.warranty && (
+                                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                <VerifiedUserIcon sx={{ fontSize: 16, color: headingColor }} />
+                                                <Typography fontSize={fs} fontFamily={font}>
+                                                    Warranty: {section.data.warrantyValue} {section.data.warrantyUnit}
+                                                    {Number(section.data.warrantyValue) === 1 ? "" : "S"}
+                                                </Typography>
+                                            </Box>
+                                        )}
+                                    </Box>
+                                )}
 
                                 {/* NUMBERED LIST (Terms, Payment) */}
                                 {section.type === "list" && Array.isArray(section.data) && (

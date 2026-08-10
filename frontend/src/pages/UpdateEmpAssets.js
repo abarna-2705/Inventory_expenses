@@ -82,6 +82,8 @@ const UpdateEmpAssets = () => {
     const [showSuccess, setshowSuccess] = useState(false);
     const [showError, setshowError] = useState(false);
 
+    const [originalAssignedTo, setOriginalAssignedTo] = useState(null);
+
     // Dropdown states
     const [openDropdown, setOpenDropdown] = useState(null); // 'assets_type', 'plan_type', 'category', 'status', 'assigned_to', 'department'
     const [searchTerms, setSearchTerms] = useState({ assets_type: '', category: '', assigned_to: '', department: '' });
@@ -99,8 +101,8 @@ const UpdateEmpAssets = () => {
 
 
     const dropdownPanelStyle = "absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-[4px] shadow-2xl z-[100] overflow-hidden";
-    const dropdownTriggerStyle = "w-full flex items-center justify-between px-4 py-2 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 transition-all duration-100 h-[42px] shadow-sm";
-    const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm font-semibold transition-all duration-75 hover:bg-orange-600 hover:text-white text-gray-700 flex items-center gap-2";
+    const dropdownTriggerStyle = "w-full flex items-center justify-between px-4 py-2 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10 transition-all duration-100 h-[42px] shadow-sm";
+    const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm font-semibold transition-all duration-75 hover:bg-blue-600 hover:text-white text-gray-700 flex items-center gap-2";
     const dropdownSearchInputStyle = "w-full px-4 py-2.5 text-sm border-b border-gray-100 focus:outline-none focus:bg-gray-50 placeholder:text-gray-400 font-medium";
 
     const fileInputStyle = {
@@ -135,6 +137,7 @@ const UpdateEmpAssets = () => {
                 warranty_start_date: data.warranty_start_date?.split('T')[0] || '',
                 warranty_end_date: data.warranty_end_date?.split('T')[0] || '',
             });
+            setOriginalAssignedTo(data.assigned_to || null);
             setOriginalEndDate(data.warranty_end_date?.split('T')[0] || null);
             setHasWarranty(data.warranty_details === "Yes" ? "yes" : "no");
         } catch (error) {
@@ -169,6 +172,7 @@ const UpdateEmpAssets = () => {
         }
     };
 
+
     useEffect(() => {
         fetchAssetById();
         fetchAssetUsers();
@@ -200,6 +204,11 @@ const UpdateEmpAssets = () => {
                 data.append(key, value);
             }
         });
+
+        // ✅ Send old assigned_to only if it actually changed
+        if (originalAssignedTo && String(originalAssignedTo) !== String(formData.assigned_to)) {
+            data.append("old_assigned_to", originalAssignedTo);
+        }
 
         if (isExtending && warrantyChange) {
             data.append("old_warranty_end_date", oldEndDate);
@@ -233,8 +242,10 @@ const UpdateEmpAssets = () => {
                     <Box
                         component="img"
                         src="/assets/employee_assets.svg"
-                        sx={{ width: isUltraCompact ? 64 : 104,
-                            height: isUltraCompact ? 64 : 104, }} 
+                        sx={{
+                            width: isUltraCompact ? 64 : 104,
+                            height: isUltraCompact ? 64 : 104,
+                        }}
                     />
                     <Box>
                         <Typography variant="h4" sx={{ fontWeight: 700, color: '#2A3547', lineHeight: 1.2, fontSize: isUltraCompact ? '23px' : undefined }}>
@@ -273,10 +284,10 @@ const UpdateEmpAssets = () => {
             </Box>
 
             {/* Form Container */}
-            <Box 
-                component="form" 
+            <Box
+                component="form"
                 className="mesh-surface"
-                sx={{ 
+                sx={{
                     mt: 2, p: 4, backgroundColor: 'transparent', borderRadius: '24px',
                     border: '1px solid rgba(255, 255, 255, 0.4)',
                     boxShadow: '0 4px 20px rgba(0,0,0,0.05)',
@@ -298,9 +309,9 @@ const UpdateEmpAssets = () => {
             >
                 {/* Asset Details Section */}
                 <Box sx={{ mb: 6 }}>
-                    <Typography 
-                        variant="h6" 
-                        sx={{ 
+                    <Typography
+                        variant="h6"
+                        sx={{
                             mb: 3, fontWeight: 700, color: '#2A3547',
                             display: 'flex', alignItems: 'center', gap: 1.5
                         }}
@@ -568,9 +579,9 @@ const UpdateEmpAssets = () => {
 
                 {/* Assignment Section */}
                 <Box sx={{ mb: 6 }}>
-                    <Typography 
-                        variant="h6" 
-                        sx={{ 
+                    <Typography
+                        variant="h6"
+                        sx={{
                             mb: 3, fontWeight: 700, color: '#2A3547',
                             display: 'flex', alignItems: 'center', gap: 1.5
                         }}
@@ -589,8 +600,8 @@ const UpdateEmpAssets = () => {
                                     className={dropdownTriggerStyle}
                                 >
                                     <span className={formData.assigned_to ? 'text-gray-800 font-medium' : 'text-gray-400'}>
-                                        {filteredAssetUsers.find(u => u.id === formData.assigned_to)?.firstName ? 
-                                            `${filteredAssetUsers.find(u => u.id === formData.assigned_to).firstName} (${filteredAssetUsers.find(u => u.id === formData.assigned_to).lastName})` 
+                                        {filteredAssetUsers.find(u => u.id === formData.assigned_to)?.firstName ?
+                                            `${filteredAssetUsers.find(u => u.id === formData.assigned_to).firstName} (${filteredAssetUsers.find(u => u.id === formData.assigned_to).lastName})`
                                             : 'Select User'}
                                     </span>
                                     <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'assigned_to' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -708,9 +719,9 @@ const UpdateEmpAssets = () => {
 
                 {/* Purchase & Warranty Section */}
                 <Box>
-                    <Typography 
-                        variant="h6" 
-                        sx={{ 
+                    <Typography
+                        variant="h6"
+                        sx={{
                             mb: 3, fontWeight: 700, color: '#2A3547',
                             display: 'flex', alignItems: 'center', gap: 1.5
                         }}
@@ -887,7 +898,7 @@ const UpdateEmpAssets = () => {
                 </Box>
 
                 <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 4 }}>
-                    <Button
+                    {/* <Button
                         onClick={() => navigate('/inventory/add_EMPassets')}
                         variant="outlined"
                         sx={{
@@ -905,21 +916,21 @@ const UpdateEmpAssets = () => {
                         }}
                     >
                         Add Assets
-                    </Button>
-                    <Button 
+                    </Button> */}
+                    <Button
                         onClick={() => navigate('/inventory/ho_assets')}
                         variant="outlined"
-                        sx={{ 
+                        sx={{
                             borderRadius: '12px', px: 4, py: 1.5, textTransform: 'none',
                             fontWeight: 700, color: '#5A6A85', borderColor: '#EAEFF4'
                         }}
                     >
                         Cancel
                     </Button>
-                    <Button 
-                        onClick={handleUpdate} 
-                        variant="contained" 
-                        sx={{ 
+                    <Button
+                        onClick={handleUpdate}
+                        variant="contained"
+                        sx={{
                             borderRadius: '12px', px: 6, py: 1.5, textTransform: 'none',
                             fontWeight: 700, backgroundColor: '#5D87FF',
                             boxShadow: '0 4px 10px rgba(93, 135, 255, 0.3)',

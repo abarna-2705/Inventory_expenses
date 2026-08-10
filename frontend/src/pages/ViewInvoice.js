@@ -122,17 +122,35 @@ const ViewInvoice = () => {
   };
 
 
-  const handleDeleteInvoice = async (invoiceId) => {
-    if (window.confirm('Are you sure you want to delete this invoice?')) {
-      try {
-        await procurementAPI.deleteInvoice(invoiceId);
-        setInvoices((prevInvoices) =>
-          prevInvoices.filter((inv) => inv.id !== invoiceId)
-        );
-      } catch (err) {
-        setError(err.message || 'Failed to delete invoice');
-      }
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [pendingDeleteInvoiceId, setPendingDeleteInvoiceId] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDeleteInvoice = (invoiceId) => {
+    setPendingDeleteInvoiceId(invoiceId);
+    setDeleteConfirmOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteInvoiceId) return;
+    setIsDeleting(true);
+    try {
+      await procurementAPI.deleteInvoice(pendingDeleteInvoiceId);
+      setInvoices((prevInvoices) =>
+        prevInvoices.filter((inv) => inv.id !== pendingDeleteInvoiceId)
+      );
+    } catch (err) {
+      setError(err.message || 'Failed to delete invoice');
+    } finally {
+      setIsDeleting(false);
+      setDeleteConfirmOpen(false);
+      setPendingDeleteInvoiceId(null);
     }
+  };
+
+  const handleCancelDelete = () => {
+    setDeleteConfirmOpen(false);
+    setPendingDeleteInvoiceId(null);
   };
 
   const getStatusColor = (status) => {
@@ -663,6 +681,42 @@ const ViewInvoice = () => {
             sx={{ borderRadius: '12px', bgcolor: '#0085db', px: 3, textTransform: 'none', fontWeight: 700 }}
           >
             Download Invoice
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog
+        open={deleteConfirmOpen}
+        onClose={handleCancelDelete}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+          Delete Invoice?
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            Are you sure you want to delete this invoice? This action cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <Button
+            onClick={handleCancelDelete}
+            disabled={isDeleting}
+            sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmDelete}
+            disabled={isDeleting}
+            sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+          >
+            {isDeleting ? 'Deleting...' : 'Delete Invoice'}
           </Button>
         </DialogActions>
       </Dialog>

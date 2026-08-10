@@ -27,7 +27,7 @@ import {
     Stack,
     Pagination,
     useMediaQuery,
-    useTheme
+    useTheme, Menu
 } from '@mui/material';
 import {
     Download as DownloadIcon,
@@ -37,6 +37,7 @@ import {
     CloudUpload as UploadIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
     KeyboardArrowUp as KeyboardArrowUpIcon,
+    Sort as SortIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api, { procurementAPI } from '../services/api';
@@ -82,6 +83,17 @@ const InvoiceSupplier = () => {
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const isUltraCompact = useMediaQuery('(max-width:400px)and (min-width:302px)');
     const isIphoneCompact = useMediaQuery('(max-width:301px)');
+    const [deleteInvoiceDialogOpen, setDeleteInvoiceDialogOpen] = useState(false);
+    const [invoiceToDelete, setInvoiceToDelete] = useState(null);
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('date');
+    const [sortOrder, setSortOrder] = useState('desc');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => { setSortBy(field); setPage(1); handleSortMenuClose(); };
+    const handleOrderSelect = (order) => { setSortOrder(order); setPage(1); handleSortMenuClose(); };
 
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [expandedPoModalIndex, setExpandedPoModalIndex] = useState(null);
@@ -150,9 +162,6 @@ const InvoiceSupplier = () => {
 
         return searchMatch && itemMatch;
     });
-
-    const paginatedInvoices = filteredInvoices.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-
     const getInvoiceAmount = useCallback((invoice) => {
         const paymentAmount = Number(invoice?.payments?.[0]?.amount);
         if (Number.isFinite(paymentAmount) && paymentAmount > 0) {
@@ -162,6 +171,47 @@ const InvoiceSupplier = () => {
         const itemTotal = (invoice?.purchaseOrder?.items || []).reduce((sum, item) => sum + getItemTotal(item), 0);
         return Number.isFinite(itemTotal) ? itemTotal : 0;
     }, []);
+
+
+    const sortedInvoices = useMemo(() => {
+        const arr = [...filteredInvoices];
+        arr.sort((a, b) => {
+            let valA, valB;
+            switch (sortBy) {
+                case 'amount':
+                    valA = getInvoiceAmount(a);
+                    valB = getInvoiceAmount(b);
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'invoiceNumber':
+                    valA = (a.invoiceNumber || '').toLowerCase();
+                    valB = (b.invoiceNumber || '').toLowerCase();
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'supplier':
+                    valA = (a.supplier?.name || a.supplierName || '').toLowerCase();
+                    valB = (b.supplier?.name || b.supplierName || '').toLowerCase();
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'status':
+                    valA = (a.payments?.[0]?.paymentStatus || 'PENDING').toLowerCase();
+                    valB = (b.payments?.[0]?.paymentStatus || 'PENDING').toLowerCase();
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'date':
+                default:
+                    valA = new Date(a.invoiceDate || a.createdAt || a.created_at || 0).getTime();
+                    valB = new Date(b.invoiceDate || b.createdAt || b.created_at || 0).getTime();
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+            }
+        });
+        return arr;
+    }, [filteredInvoices, sortBy, sortOrder, getInvoiceAmount]);
+
+    const paginatedInvoices = sortedInvoices.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+
 
     const invoiceAnalytics = useMemo(() => {
         const monthlySeed = MONTH_NAMES.map((month, index) => ({
@@ -223,21 +273,35 @@ const InvoiceSupplier = () => {
 
     useEffect(() => {
         setPage(1);
-    }, [searchTerm, selectedItemId]);
+    }, [searchTerm, selectedItemId, sortBy, sortOrder]);
 
 
-    const handleDeleteInvoice = async (invoiceId) => {
-        if (window.confirm('Are you sure you want to delete this invoice?')) {
-            try {
-                await procurementAPI.deleteInvoice(invoiceId);
-                setInvoices((prevInvoices) =>
-                    prevInvoices.filter((inv) => inv.id !== invoiceId)
-                );
-            } catch (err) {
-                setError(err.message || 'Failed to delete invoice');
-            }
+    const handleDeleteInvoice = (invoiceId) => {
+        const invoice = invoices.find((inv) => inv.id === invoiceId);
+        setInvoiceToDelete(invoice || { id: invoiceId });
+        setDeleteInvoiceDialogOpen(true);
+    };
+
+    const handleConfirmDeleteInvoice = async () => {
+        if (!invoiceToDelete) return;
+        try {
+            await procurementAPI.deleteInvoice(invoiceToDelete.id);
+            setInvoices((prevInvoices) =>
+                prevInvoices.filter((inv) => inv.id !== invoiceToDelete.id)
+            );
+        } catch (err) {
+            setError(err.message || 'Failed to delete invoice');
+        } finally {
+            setDeleteInvoiceDialogOpen(false);
+            setInvoiceToDelete(null);
         }
     };
+
+    const handleCancelDeleteInvoice = () => {
+        setDeleteInvoiceDialogOpen(false);
+        setInvoiceToDelete(null);
+    };
+
     const getPaymentStatusColor = (status) => {
         switch (status?.toLowerCase()) {
             case 'completed': return 'success.main';
@@ -415,8 +479,10 @@ const InvoiceSupplier = () => {
 
     const handleDownloadInvoice = async (invoice) => {
 
+        const hasPO = !!invoice.poId;
         const items = invoice.purchaseOrder?.items || [];
         const supplier = invoice.supplier || {};
+        const supplierDisplayName = supplier.name || invoice.supplierName || "Supplier Name";
 
         const tableRows = items.map((item) => [
             item.itemDescription,
@@ -488,38 +554,43 @@ const InvoiceSupplier = () => {
 
         doc.setFontSize(14);
         doc.setFont(undefined, "bold");
-        doc.text(supplier.name || "Supplier Name", margin, y);
+        doc.text(supplierDisplayName, margin, y);
 
         doc.setFontSize(10);
         doc.setFont(undefined, "normal");
 
-        y += 6;
-        doc.text(`${supplier.address || ""}`, margin, y);
+        if (hasPO) {
+            y += 6;
+            doc.text(`${supplier.address || ""}`, margin, y);
 
-        y += 5;
-        doc.text(`${supplier.city || ""}, ${supplier.state || ""}`, margin, y);
+            y += 5;
+            doc.text(`${supplier.city || ""}, ${supplier.state || ""}`, margin, y);
 
-        y += 5;
-        doc.text(`GST: ${supplier.gstNumber || "N/A"}`, margin, y);
+            y += 5;
+            doc.text(`GST: ${supplier.gstNumber || "N/A"}`, margin, y);
 
-        y += 5;
-        doc.text(`PAN: ${supplier.panNumber || "N/A"}`, margin, y);
+            y += 5;
+            doc.text(`PAN: ${supplier.panNumber || "N/A"}`, margin, y);
 
-        // Supplier Logo
-        if (supplier.profile_image) {
+            // Supplier Logo
+            if (supplier.profile_image) {
 
-            const logoBase64 = await getImageBase64(
-                `${API_BASE}/${supplier.profile_image}`
-            );
+                const logoBase64 = await getImageBase64(
+                    `${API_BASE}/${supplier.profile_image}`
+                );
 
-            doc.addImage(
-                logoBase64,
-                "PNG",
-                pageWidth - 50,
-                15,
-                30,
-                30
-            );
+                doc.addImage(
+                    logoBase64,
+                    "PNG",
+                    pageWidth - 50,
+                    15,
+                    30,
+                    30
+                );
+            }
+        } else {
+            y += 6;
+            doc.text("No PO — Manual Invoice Entry", margin, y);
         }
 
         y += 15;
@@ -571,7 +642,15 @@ const InvoiceSupplier = () => {
         doc.text("PO Number", leftX, y);
 
         doc.setFont(undefined, "normal");
-        doc.text(invoice.purchaseOrder?.poNumber || "N/A", leftX, y + 5);
+        doc.text(hasPO ? (invoice.purchaseOrder?.poNumber || "N/A") : "Has no PO", leftX, y + 5);
+
+        y += 12;
+
+        doc.setFont(undefined, "bold");
+        doc.text("Supplier Name", leftX, y);
+
+        doc.setFont(undefined, "normal");
+        doc.text(supplierDisplayName, leftX, y + 5);
 
         y += 12;
 
@@ -583,7 +662,7 @@ const InvoiceSupplier = () => {
 
         // RIGHT COLUMN
 
-        let rightY = y - 36;
+        let rightY = y - 48;
 
         doc.setFont(undefined, "bold");
         doc.text("Invoice Status", rightX, rightY);
@@ -594,13 +673,13 @@ const InvoiceSupplier = () => {
         rightY += 12;
 
         doc.setFont(undefined, "bold");
-        doc.text("Payment Amount", rightX, rightY);
+        doc.text("Invoice Amount", rightX, rightY);
 
         doc.setFont(undefined, "normal");
         doc.text(
-            invoice.payments?.[0]?.amount
-                ? `Rs. ${invoice.payments[0].amount}`
-                : "N/A",
+            !hasPO
+                ? (invoice.invoiceAmount ? `Rs. ${invoice.invoiceAmount}` : "N/A")
+                : (invoice.payments?.[0]?.amount ? `Rs. ${invoice.payments[0].amount}` : "N/A"),
             rightX,
             rightY + 5
         );
@@ -620,65 +699,86 @@ const InvoiceSupplier = () => {
         y += 20;
 
         // =========================
-        // ITEMS TABLE
+        // ITEMS TABLE (only when a PO is linked)
         // =========================
 
-        const tableColumns = [
-            "Item",
-            "Qty",
-            "Unit Price",
-            "Amount",
-            "GST",
-            "IGST",
-            "CGST",
-            "SGST",
-            "Total",
-        ];
+        if (hasPO) {
+            const tableColumns = [
+                "Item",
+                "Qty",
+                "Unit Price",
+                "Amount",
+                "GST",
+                "IGST",
+                "CGST",
+                "SGST",
+                "Total",
+            ];
 
-        autoTable(doc, {
-            startY: y,
-            head: [tableColumns],
-            body: tableRows,
-            theme: "grid",
-            styles: {
-                fontSize: 9
-            }
-        });
+            autoTable(doc, {
+                startY: y,
+                head: [tableColumns],
+                body: tableRows,
+                theme: "grid",
+                styles: {
+                    fontSize: 9
+                }
+            });
 
-        y = doc.lastAutoTable.finalY + 10;
+            y = doc.lastAutoTable.finalY + 10;
 
-        // =========================
-        // SUMMARY
-        // =========================
+            // =========================
+            // SUMMARY
+            // =========================
 
-        summaryRows.forEach((row) => {
+            summaryRows.forEach((row) => {
 
-            if (row[1] > 0) {
+                if (row[1] > 0) {
 
-                doc.text(row[0], pageWidth - 70, y);
+                    doc.text(row[0], pageWidth - 70, y);
 
-                doc.text(
-                    formatCurrency(row[1]),
-                    pageWidth - 20,
-                    y,
-                    { align: "right" }
-                );
+                    doc.text(
+                        formatCurrency(row[1]),
+                        pageWidth - 20,
+                        y,
+                        { align: "right" }
+                    );
 
-                y += 6;
-            }
+                    y += 6;
+                }
 
-        });
+            });
 
-        doc.setFont(undefined, "bold");
+            doc.setFont(undefined, "bold");
 
-        doc.text("Net Amount", pageWidth - 70, y + 4);
+            doc.text("Net Amount", pageWidth - 70, y + 4);
 
-        doc.text(
-            formatCurrency(totals.net),
-            pageWidth - 20,
-            y + 4,
-            { align: "right" }
-        );
+            doc.text(
+                formatCurrency(totals.net),
+                pageWidth - 20,
+                y + 4,
+                { align: "right" }
+            );
+
+            y += 14;
+        } else {
+            // No PO — just show the invoice amount as the final total
+            doc.setDrawColor(200);
+            doc.line(margin, y, pageWidth - margin, y);
+            y += 10;
+
+            doc.setFont(undefined, "bold");
+            doc.text("Invoice Amount", pageWidth - 70, y);
+
+            doc.text(
+                formatCurrency(invoice.invoiceAmount || 0),
+                pageWidth - 20,
+                y,
+                { align: "right" }
+            );
+
+            y += 14;
+        }
 
         // =========================
         // FOOTER
@@ -842,6 +942,52 @@ const InvoiceSupplier = () => {
                                 )}
                             </div>
                         </Grid>
+                        <Grid item xs={12} md={2}>
+                            <Button
+                                fullWidth
+                                variant="outlined"
+                                onClick={handleSortMenuOpen}
+                                startIcon={<SortIcon fontSize="small" />}
+                                sx={{
+                                    height: '48px',
+                                    borderColor: '#E2E8F0',
+                                    color: '#1A335E',
+                                    bgcolor: '#F8FAFC',
+                                    textTransform: 'none',
+                                    fontWeight: 700,
+                                    borderRadius: '12px',
+                                    '&:hover': { borderColor: '#CBD5E1' }
+                                }}
+                            >
+                                Sort
+                            </Button>
+
+                            <Menu anchorEl={sortAnchorEl} open={Boolean(sortAnchorEl)} onClose={handleSortMenuClose}>
+                                <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                                    Sort By
+                                </Typography>
+                                {[
+                                    { key: 'date', label: 'Invoice Date' },
+                                    { key: 'amount', label: 'Amount' },
+                                    { key: 'invoiceNumber', label: 'Invoice Number' },
+                                    { key: 'supplier', label: 'Supplier' },
+                                    { key: 'status', label: 'Status' },
+                                ].map((opt) => (
+                                    <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                        {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                                    </MenuItem>
+                                ))}
+                                <Divider />
+                                {[
+                                    { key: 'asc', label: 'Ascending' },
+                                    { key: 'desc', label: 'Descending' },
+                                ].map((opt) => (
+                                    <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                                        {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                                    </MenuItem>
+                                ))}
+                            </Menu>
+                        </Grid>
                     </Grid>
                 </div>
                 {/* Invoices Table */}
@@ -900,21 +1046,34 @@ const InvoiceSupplier = () => {
                                                 </TableCell>
 
                                                 {/* Supplier — tablet+ */}
-                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
-                                                    {invoice.supplier?.name || 'N/A'}
+                                                <TableCell>
+                                                    <Typography variant="body2" sx={{ color: '#444' }}>
+                                                        {invoice?.supplier?.name || invoice?.supplierName || invoice?.description?.supplierName || 'N/A'}
+                                                    </Typography>
                                                 </TableCell>
 
                                                 {/* PO Number — tablet+ */}
-                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
-                                                    {invoice.purchaseOrder?.poNumber || 'N/A'}
+                                                <TableCell>
+                                                    {invoice.poId ? (
+                                                        <Typography variant="body2" sx={{ color: '#444' }}>
+                                                            {invoice.purchaseOrder?.poNumber || 'N/A'}
+                                                        </Typography>
+                                                    ) : (
+                                                        <Chip
+                                                            label="No PO Bill"
+                                                            size="small"
+                                                            sx={{ borderRadius: '6px', fontWeight: 600, fontSize: '0.7rem', bgcolor: '#FEF3C7', color: '#92400E' }}
+                                                        />
+                                                    )}
                                                 </TableCell>
 
                                                 {/* Payment Amount — always */}
-                                                <TableCell sx={{
-                                                    display: isIphoneCompact ? 'none' : 'table-cell',
-                                                    fontWeight: 700, color: '#10b981', fontSize: { xs: '0.75rem', md: '0.875rem' }
-                                                }}>
-                                                    {invoice.payments?.[0]?.amount || 'N/A'}
+                                                <TableCell>
+                                                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#1A335E' }}>
+                                                        {!invoice.poId
+                                                            ? (invoice.invoiceAmount ? `Rs. ${invoice.invoiceAmount}` : 'N/A')
+                                                            : (invoice.payments?.[0]?.amount ? `Rs. ${invoice.payments[0].amount}` : 'N/A')}
+                                                    </Typography>
                                                 </TableCell>
 
                                                 {/* Status — always */}
@@ -1030,7 +1189,7 @@ const InvoiceSupplier = () => {
                         </Select>
                     </Box>
                     <Pagination
-                        count={Math.ceil(filteredInvoices.length / itemsPerPage)}
+                        count={Math.ceil(sortedInvoices.length / itemsPerPage)}
                         page={page}
                         onChange={(e, v) => setPage(v)}
                         color="primary"
@@ -1264,8 +1423,8 @@ const InvoiceSupplier = () => {
                                                 <Typography variant="caption" color="text.secondary">
                                                     PO Number
                                                 </Typography>
-                                                <Typography>
-                                                    {selectedInvoice.purchaseOrder?.poNumber || "N/A"}
+                                                <Typography style={{ fontWeight: 600, color: '#1A335E', fontFamily: 'italic' }}>
+                                                    {selectedInvoice.purchaseOrder?.poNumber || "Has no PO"}
                                                 </Typography>
                                             </Box>
 
@@ -1274,7 +1433,7 @@ const InvoiceSupplier = () => {
                                                     Supplier Name
                                                 </Typography>
                                                 <Typography>
-                                                    {selectedInvoice.supplier?.name || "N/A"}
+                                                    {selectedInvoice.supplier?.name || selectedInvoice.supplierName || "N/A"}
                                                 </Typography>
                                             </Box>
 
@@ -1306,12 +1465,12 @@ const InvoiceSupplier = () => {
                                             </Box>
                                             <Box mb={1}>
                                                 <Typography variant="caption" color="text.secondary">
-                                                    Payment Amount
+                                                    {selectedInvoice.invoiceAmount ? `Invoice Amount:` : 'Payment Amount'}
                                                 </Typography>
                                                 <Typography
                                                     fontWeight="bold"
                                                 >
-                                                    {selectedInvoice.payments?.[0]?.amount || "N/A"}
+                                                    {selectedInvoice.payments?.[0]?.amount || selectedInvoice.invoiceAmount || "N/A"}
                                                 </Typography>
                                             </Box>
 
@@ -1364,135 +1523,154 @@ const InvoiceSupplier = () => {
 
 
                                     {/* ITEMS TABLE */}
+                                    {selectedInvoice.poId ? (
+                                        <Box sx={{ bgcolor: '#F8FAFC', p: 2.5, borderRadius: '16px', mt: 2 }}>
+                                            <Typography variant="overline" sx={{ color: '#64748B', fontWeight: 700, letterSpacing: '0.1em' }}>
+                                                Purchase Order Items
+                                            </Typography>
 
-                                    <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
-                                        Purchase Order Items
-                                    </Typography>
+                                            <TableContainer component={Paper} sx={{ overflowX: { xs: 'hidden', md: 'auto' } }}>
+                                                <Table size={isMobile ? 'small' : 'medium'}>
+                                                    <TableHead>
+                                                        <TableRow>
+                                                            <TableCell><b>Item Name</b></TableCell>
+                                                            <TableCell><b>Quantity</b></TableCell>
+                                                            <TableCell><b>Unit Price</b></TableCell>
+                                                            <TableCell><b>Amount</b></TableCell>
+                                                            <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 34 }} />
+                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>GST</b></TableCell>
+                                                            {hasIGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>IGST</b></TableCell>}
+                                                            {hasCGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>CGST</b></TableCell>}
+                                                            {hasSGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>SGST</b></TableCell>}
+                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>Total Amount</b></TableCell>
+                                                        </TableRow>
+                                                    </TableHead>
 
-                                    <TableContainer component={Paper} sx={{ overflowX: { xs: 'hidden', md: 'auto' } }}>
-                                        <Table size={isMobile ? 'small' : 'medium'}>
-                                            <TableHead>
-                                                <TableRow>
-                                                    <TableCell><b>Item Name</b></TableCell>
-                                                    <TableCell><b>Quantity</b></TableCell>
-                                                    <TableCell><b>Unit Price</b></TableCell>
-                                                    <TableCell><b>Amount</b></TableCell>
-                                                    <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 34 }} />
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>GST</b></TableCell>
-                                                    {hasIGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>IGST</b></TableCell>}
-                                                    {hasCGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>CGST</b></TableCell>}
-                                                    {hasSGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>SGST</b></TableCell>}
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}><b>Total Amount</b></TableCell>
-                                                </TableRow>
-                                            </TableHead>
+                                                    <TableBody>
 
-                                            <TableBody>
+                                                        {items.length > 0 ? (
 
-                                                {items.length > 0 ? (
+                                                            items.map((item, index) => (
+                                                                <React.Fragment key={item.id || index}>
+                                                                    <TableRow>
+                                                                        <TableCell>{item.itemDescription}</TableCell>
+                                                                        <TableCell>{item.quantity}</TableCell>
+                                                                        <TableCell>₹ {item.unitPrice}</TableCell>
+                                                                        <TableCell>{formatCurrency(getDynamicNumber(item, ['Amount', 'amount']))}</TableCell>
+                                                                        <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
+                                                                            <IconButton size="small" onClick={() => setExpandedPoModalIndex(expandedPoModalIndex === index ? null : index)}>
+                                                                                {expandedPoModalIndex === index ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+                                                                            </IconButton>
+                                                                        </TableCell>
+                                                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{item.gstRate}%</TableCell>
+                                                                        {hasIGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency((item))}</TableCell>}
+                                                                        {hasCGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemCGST(item))}</TableCell>}
+                                                                        {hasSGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemSGST(item))}</TableCell>}
+                                                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemTotal(item))}</TableCell>
+                                                                    </TableRow>
+                                                                    <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
+                                                                        <TableCell colSpan={10} sx={{ py: 0 }}>
+                                                                            <Collapse in={expandedPoModalIndex === index} timeout="auto" unmountOnExit>
+                                                                                <Box sx={{ p: 1.25, mb: 1, border: '1px solid #e2e8f0', borderRadius: '8px', bgcolor: '#f8fafc' }}>
+                                                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>GST</Typography><Typography variant="caption">{item.gstRate}%</Typography></Box>
+                                                                                    {hasIGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>IGST</Typography><Typography variant="caption">{formatCurrency(getItemIGST(item))}</Typography></Box>}
+                                                                                    {hasCGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>CGST</Typography><Typography variant="caption">{formatCurrency(getItemCGST(item))}</Typography></Box>}
+                                                                                    {hasSGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>SGST</Typography><Typography variant="caption">{formatCurrency(getItemSGST(item))}</Typography></Box>}
+                                                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>Total Amount</Typography><Typography variant="caption" sx={{ fontWeight: 700 }}>{formatCurrency(getItemTotal(item))}</Typography></Box>
+                                                                                </Box>
+                                                                            </Collapse>
+                                                                        </TableCell>
+                                                                    </TableRow>
+                                                                </React.Fragment>
+                                                            ))
 
-                                                    items.map((item, index) => (
-                                                        <React.Fragment key={item.id || index}>
+                                                        ) : (
+
                                                             <TableRow>
-                                                                <TableCell>{item.itemDescription}</TableCell>
-                                                                <TableCell>{item.quantity}</TableCell>
-                                                                <TableCell>₹ {item.unitPrice}</TableCell>
-                                                                <TableCell>{formatCurrency(getDynamicNumber(item, ['Amount', 'amount']))}</TableCell>
-                                                                <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
-                                                                    <IconButton size="small" onClick={() => setExpandedPoModalIndex(expandedPoModalIndex === index ? null : index)}>
-                                                                        {expandedPoModalIndex === index ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
-                                                                    </IconButton>
-                                                                </TableCell>
-                                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{item.gstRate}%</TableCell>
-                                                                {hasIGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency((item))}</TableCell>}
-                                                                {hasCGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemCGST(item))}</TableCell>}
-                                                                {hasSGST && <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemSGST(item))}</TableCell>}
-                                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(getItemTotal(item))}</TableCell>
-                                                            </TableRow>
-                                                            <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
-                                                                <TableCell colSpan={10} sx={{ py: 0 }}>
-                                                                    <Collapse in={expandedPoModalIndex === index} timeout="auto" unmountOnExit>
-                                                                        <Box sx={{ p: 1.25, mb: 1, border: '1px solid #e2e8f0', borderRadius: '8px', bgcolor: '#f8fafc' }}>
-                                                                            <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>GST</Typography><Typography variant="caption">{item.gstRate}%</Typography></Box>
-                                                                            {hasIGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>IGST</Typography><Typography variant="caption">{formatCurrency(getItemIGST(item))}</Typography></Box>}
-                                                                            {hasCGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>CGST</Typography><Typography variant="caption">{formatCurrency(getItemCGST(item))}</Typography></Box>}
-                                                                            {hasSGST && <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>SGST</Typography><Typography variant="caption">{formatCurrency(getItemSGST(item))}</Typography></Box>}
-                                                                            <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}><Typography variant="caption" sx={{ fontWeight: 700 }}>Total Amount</Typography><Typography variant="caption" sx={{ fontWeight: 700 }}>{formatCurrency(getItemTotal(item))}</Typography></Box>
-                                                                        </Box>
-                                                                    </Collapse>
+                                                                <TableCell colSpan={4} align="center">
+                                                                    No items available
                                                                 </TableCell>
                                                             </TableRow>
-                                                        </React.Fragment>
-                                                    ))
 
-                                                ) : (
+                                                        )}
 
-                                                    <TableRow>
-                                                        <TableCell colSpan={4} align="center">
-                                                            No items available
-                                                        </TableCell>
-                                                    </TableRow>
+                                                    </TableBody>
 
-                                                )}
+                                                </Table>
 
-                                            </TableBody>
+                                            </TableContainer>
 
-                                        </Table>
+                                            <Grid container spacing={2}>
+                                                {/* LEFT SIDE */}
+                                                <Grid item xs={12} md={6}>
 
-                                    </TableContainer>
-
-                                    <Grid container spacing={2}>
-                                        {/* LEFT SIDE */}
-                                        <Grid item xs={12} md={6}>
-
-                                        </Grid>
-
-                                        {/* RIGHT SIDE (Summary Rows) */}
-                                        <Grid item xs={12} md={6}>
-                                            <Box
-                                                sx={{
-                                                    p: 1,
-                                                    display: "flex",
-                                                    flexDirection: "column",
-                                                    width: "100%",
-                                                }}
-                                            >
-                                                {summaryRows.map(
-                                                    (row, i) =>
-                                                        row[1] > 0 && (
-                                                            <Grid
-                                                                key={i}
-                                                                container
-                                                                justifyContent="space-between"
-                                                                sx={{
-                                                                    p: "5px 0",
-                                                                }}
-                                                            >
-                                                                <Typography fontSize="12px">{row[0]}</Typography>
-                                                                <Typography fontSize="12px">{formatCurrency(row[1])}</Typography>
-                                                            </Grid>
-                                                        )
-                                                )}
-
-                                                {/* NET AMOUNT */}
-                                                <Grid container justifyContent="space-between" sx={{ p: "5px 0" }}>
-                                                    <Typography fontWeight={700} fontSize="12px">
-                                                        Net Amount
-                                                    </Typography>
-                                                    <Typography fontWeight={700} fontSize="12px">
-                                                        {formatCurrency(totals.net)}
-                                                    </Typography>
                                                 </Grid>
+
+                                                {/* RIGHT SIDE (Summary Rows) */}
+                                                <Grid item xs={12} md={6}>
+                                                    <Box
+                                                        sx={{
+                                                            p: 1,
+                                                            display: "flex",
+                                                            flexDirection: "column",
+                                                            width: "100%",
+                                                        }}
+                                                    >
+                                                        {summaryRows.map(
+                                                            (row, i) =>
+                                                                row[1] > 0 && (
+                                                                    <Grid
+                                                                        key={i}
+                                                                        container
+                                                                        justifyContent="space-between"
+                                                                        sx={{
+                                                                            p: "5px 0",
+                                                                        }}
+                                                                    >
+                                                                        <Typography fontSize="12px">{row[0]}</Typography>
+                                                                        <Typography fontSize="12px">{formatCurrency(row[1])}</Typography>
+                                                                    </Grid>
+                                                                )
+                                                        )}
+
+                                                        {/* NET AMOUNT */}
+                                                        <Grid container justifyContent="space-between" sx={{ p: "5px 0" }}>
+                                                            <Typography fontWeight={700} fontSize="12px">
+                                                                Net Amount
+                                                            </Typography>
+                                                            <Typography fontWeight={700} fontSize="12px">
+                                                                {formatCurrency(totals.net)}
+                                                            </Typography>
+                                                        </Grid>
+                                                    </Box>
+                                                </Grid>
+                                            </Grid>
+
+                                            <Divider sx={{ my: 4 }} />
+                                        </Box>
+                                    ) : (
+                                        <Box sx={{ bgcolor: '#FEF3C7', p: 2.5, borderRadius: '16px', mt: 2 }}>
+                                            <Typography variant="overline" sx={{ color: '#92400E', fontWeight: 700, letterSpacing: '0.1em' }}>
+                                                No PO — Manual Invoice
+                                            </Typography>
+                                            <Box sx={{ mt: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                                                <Box>
+                                                    <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 600 }}>Invoice Amount</Typography>
+                                                    <Typography variant="body1" sx={{ color: '#10b981', fontWeight: 800 }}>
+                                                        {selectedInvoice.invoiceAmount
+                                                            ? `Rs. ${Number(selectedInvoice.invoiceAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                                                            : 'N/A'}
+                                                    </Typography>
+                                                </Box>
+                                                <Box>
+                                                    <Typography variant="caption" sx={{ color: '#94A3B8', fontWeight: 600 }}>Invoice Description</Typography>
+                                                    <Typography variant="body2" sx={{ color: '#1A335E' }}>
+                                                        {selectedInvoice.invoiceDescription || 'N/A'}
+                                                    </Typography>
+                                                </Box>
                                             </Box>
-                                        </Grid>
-                                    </Grid>
-
-
-
-
-                                    <Divider sx={{ my: 4 }} />
-
-
-
+                                        </Box>
+                                    )}
 
                                 </Paper>
 
@@ -1510,6 +1688,27 @@ const InvoiceSupplier = () => {
                         <Button onClick={() => setViewDialogOpen(false)}>Close</Button>
                     </DialogActions>
                 </Dialog>
+
+                <Dialog
+                    open={deleteInvoiceDialogOpen}
+                    onClose={handleCancelDeleteInvoice}
+                    maxWidth="xs"
+                    fullWidth
+                >
+                    <DialogTitle sx={{ fontWeight: 700 }}>Delete Invoice</DialogTitle>
+                    <DialogContent>
+                        <Typography>
+                            Delete invoice <strong>"{invoiceToDelete?.invoiceNumber || 'this invoice'}"</strong>? This action cannot be undone.
+                        </Typography>
+                    </DialogContent>
+                    <DialogActions sx={{ p: 2 }}>
+                        <Button onClick={handleCancelDeleteInvoice}>Cancel</Button>
+                        <Button variant="contained" color="error" onClick={handleConfirmDeleteInvoice}>
+                            Delete
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+
             </Box>
         </>
     )

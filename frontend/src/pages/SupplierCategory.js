@@ -159,19 +159,35 @@ const SupplierCategory = () => {
         }
     };
 
-    const deleteCategory = async (id) => {
-        const confirmDelete = window.confirm("Are you sure you want to delete this category?");
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteCategory, setPendingDeleteCategory] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
-        if (!confirmDelete) return;
+    const deleteCategory = (category) => {
+        setPendingDeleteCategory(category);
+        setDeleteConfirmOpen(true);
+    };
 
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteCategory) return;
+        setIsDeleting(true);
         try {
-            await api.delete(`/suppliers/supplier-category/${id}`);
+            await api.delete(`/suppliers/supplier-category/${pendingDeleteCategory.id}`);
             setSnackbar({ open: true, message: 'Category deleted successfully', severity: 'success' });
             fetchCategories();
         } catch (error) {
             console.error("Error deleting category:", error);
             setSnackbar({ open: true, message: 'Failed to delete category', severity: 'error' });
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteCategory(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteCategory(null);
     };
     return (
         <Box sx={{ p: 2, bgcolor: '#F1F5F9', minHeight: '100vh', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -316,11 +332,10 @@ const SupplierCategory = () => {
                                             >
                                                 <EditIcon sx={{ fontSize: { xs: 15, md: 18 } }} />
                                             </IconButton>
-                                        </Tooltip>
-                                        <Tooltip title="Delete" placement="top">
+                                        </Tooltip>                                        <Tooltip title="Delete" placement="top">
                                             <IconButton
                                                 size="small"
-                                                onClick={() => deleteCategory(category.id)}
+                                                onClick={() => deleteCategory(category)}
                                                 sx={{
                                                     color: '#ef4444',
                                                     backgroundColor: 'rgba(239, 68, 68, 0.08)',
@@ -417,6 +432,42 @@ const SupplierCategory = () => {
                         }}
                     >
                         {editDialogOpen ? 'Update Category' : 'Create Category'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Delete Confirmation Dialog */}
+            <Dialog
+                open={deleteConfirmOpen}
+                onClose={handleCancelDelete}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    Delete Category?
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                        Are you sure you want to delete category <strong>"{pendingDeleteCategory?.name || 'this item'}"</strong>? This action cannot be undone.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDelete}
+                        disabled={isDeleting}
+                        sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        color="error"
+                        onClick={handleConfirmDelete}
+                        disabled={isDeleting}
+                        sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+                    >
+                        {isDeleting ? 'Deleting...' : 'Delete Category'}
                     </Button>
                 </DialogActions>
             </Dialog>

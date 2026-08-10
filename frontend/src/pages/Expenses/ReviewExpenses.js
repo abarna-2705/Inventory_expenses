@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import api, { advanceRequestAPI } from "../../services/api";
 import {
     FiChevronLeft, FiLayers, FiDollarSign, FiClock, FiDownload,
-    FiCheckCircle, FiSave, FiLoader, FiX, FiCalendar, FiCheck, FiEye, FiChevronDown, FiChevronUp, FiFileText
+    FiCheckCircle, FiAlertCircle, FiSave, FiLoader, FiX, FiCalendar, FiCheck, FiEye, FiChevronDown, FiChevronUp, FiFileText
 } from 'react-icons/fi';
 import { format, parseISO, isValid } from 'date-fns';
 import { Snackbar, Alert } from '@mui/material';
@@ -18,14 +18,18 @@ const ReviewExpenses = () => {
         imageQueue = [],
         advancePaid: initialAdvance = 0,
         tripPurpose = "",
-        cityLocation = "",
+        from = "",
+        to = "",
         startDate = "",
         endDate = "",
         matrixDailyExpenses = [],
         activeRows = [],
         importedRequestIds = [],
-        importedSettlement: initialImportedSettlement = 0
+        importedSettlement: initialImportedSettlement = 0,
+        previousBalanceDue: initialPreviousBalanceDue = 0
     } = location.state || {};
+
+    const [previousBalanceDue, setPreviousBalanceDue] = useState(initialPreviousBalanceDue);
 
     const [advancePaid, setAdvancePaid] = useState(initialAdvance);
     const [importedSettlement, setImportedSettlement] = useState(initialImportedSettlement);
@@ -50,9 +54,22 @@ const ReviewExpenses = () => {
         return () => window.removeEventListener('resize', check);
     }, []);
 
+    useEffect(() => {
+        api.get('/expenses/carry-forward-balance')
+            .then(res => { if (res.data.success) setPreviousBalanceDue(res.data.carryForwardBalance || 0); })
+            .catch(() => { });
+    }, []);
+
     // State for draft batch data (only when appending to existing draft)
     const [draftBatchData, setDraftBatchData] = useState(null);
+    const [draftExpensesList, setDraftExpensesList] = useState([]);
     const [loadingDraftData, setLoadingDraftData] = useState(false);
+
+    // State for fraud detection: image-hash based duplicate flags
+    const [fileHashes, setFileHashes] = useState({});       // { expenseId: sha256hash }
+    const [duplicateFlags, setDuplicateFlags] = useState({}); // { expenseId: true }
+    const [hashingInProgress, setHashingInProgress] = useState(true);
+    const [duplicateAgainstDraft, setDuplicateAgainstDraft] = useState({});
 
     // State for Bill Verification Checklist
     const [billSourceMap, setBillSourceMap] = useState(() => {
@@ -101,6 +118,7 @@ const ReviewExpenses = () => {
                 .then(response => {
                     if (response.data.success) {
                         setDraftBatchData(response.data.batch);
+                        setDraftExpensesList(response.data.expenses || []);
                     }
                 })
                 .catch(err => {
@@ -209,7 +227,8 @@ const ReviewExpenses = () => {
         'autoRickshaw': { category: 'Transportation', type: 'Auto Rickshaw' },
         'busTravel': { category: 'Transportation', type: 'Bus Travel' },
         'trainTravel': { category: 'Transportation', type: 'Train Travel' },
-        'hotelRoomRent': { category: 'Lodging', type: 'Hotel Room Rent' },
+        'hotelRoom': { category: 'Accommodation', type: 'Hotel Room' },
+        'hotelRoomRent': { category: 'Accommodation', type: 'Hotel Room Rent' },
         'breakfast': { category: 'Food', type: 'Breakfast' },
         'dinner': { category: 'Food', type: 'Dinner' },
         'juice': { category: 'Food', type: 'Juice' },
@@ -234,6 +253,15 @@ const ReviewExpenses = () => {
         'toll': { category: 'Others', type: 'Toll' }
     }), []);
 
+    const isLodgingCategory = (category = '', rawCategory = '') => {
+        const cat = String(category).toLowerCase().trim();
+        const rawCat = String(rawCategory).toLowerCase().trim();
+        return cat === 'lodging' || cat === 'lodge' || cat === 'accommodation' || rawCat === 'hotelroomrent' || rawCat === 'hotelroom';
+    };
+
+    const getCheckInValue = (data = {}) => data['Check In'] || data['Check-in'] || data.checkIn || data['Check In Date'] || '';
+    const getCheckOutValue = (data = {}) => data['Check Out'] || data['Check-out'] || data.checkOut || data['Check Out Date'] || '';
+
     const formatFoodItemsSummary = (rawItems) => {
         const text = String(rawItems || '').replace(/\s+/g, ' ').trim();
         if (!text) return '';
@@ -251,6 +279,43 @@ const ReviewExpenses = () => {
         }
 
         return parts.length ? parts.join(' | ') : text;
+    };
+
+    // ── Fraud check: hash the actual bill image bytes (not the AI-extracted fields) ──
+    // This catches the case where the same photo is re-uploaded with the date/amount
+    // manually edited afterward, which the field-based dedupe above cannot catch.
+    const computeFileHash = async (file) => {
+        if (!file) return null;
+        try {
+            const buffer = await file.arrayBuffer();
+            const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        } catch (e) {
+            console.error('Hash computation failed:', e);
+            return null;
+        }
+    };
+
+    const buildDraftDedupeKey = (row) => {
+        const ed = row.extractedData || {};
+        const cat = (row.category || ed.Category || '').toLowerCase().trim();
+        const type = (ed.Type || ed.type || '').toLowerCase().trim();
+        const isLodging = cat === 'lodging' || cat === 'lodge' || cat === 'accommodation';
+
+        const checkIn = getCheckInValue(ed);
+        const checkOut = getCheckOutValue(ed);
+        const datePart = isLodging ? `${checkIn}|${checkOut}` : (row.date || ed.Date || ed.date || '');
+
+        const from = ed.From || ed.from || '';
+        const to = ed.To || ed.to || '';
+        const location = ed.Location || ed.location || '';
+        const placePart = isLodging ? location : `${from}|${to}`;
+
+        const amt = parseFloat(row.totalAmount || ed['Total Amount'] || ed.totalAmount || 0);
+        const amountPart = isNaN(amt) ? '' : amt.toFixed(2);
+
+        return [cat, type, String(datePart).toLowerCase().trim(), amountPart, String(placePart).toLowerCase().trim()].join('|');
     };
 
     const allExpenses = useMemo(() => {
@@ -274,12 +339,12 @@ const ReviewExpenses = () => {
             const type = res.Type || res.type || '';
             let dateStr = formatDateSync(res.Date || res.date) || '—';
 
-            const isLodging = cat.toLowerCase() === 'lodging' || cat.toLowerCase() === 'lodge';
+            const isLodging = isLodgingCategory(cat, res.Category || res.category);
             let location = '';
 
             if (isLodging) {
-                const checkIn = res['Check In'] || res['Check-in'] || res.checkIn || '';
-                const checkOut = res['Check Out'] || res['Check-out'] || res.checkOut || '';
+                const checkIn = getCheckInValue(res);
+                const checkOut = getCheckOutValue(res);
                 location = res.Location || res.location || '';
                 if (checkIn && checkOut) dateStr = `${formatDateSync(checkIn)} - ${formatDateSync(checkOut)}`;
                 else if (checkIn) dateStr = formatDateSync(checkIn);
@@ -301,8 +366,8 @@ const ReviewExpenses = () => {
                 from: res.From || res.from || '',
                 to: res.To || res.to || '',
                 location,
-                checkIn: res['Check In'] || res['Check-in'] || res.checkIn || '',
-                checkOut: res['Check Out'] || res['Check-out'] || res.checkOut || '',
+                checkIn: getCheckInValue(res),
+                checkOut: getCheckOutValue(res),
                 hasBill: true,
                 isLodging
             });
@@ -322,18 +387,18 @@ const ReviewExpenses = () => {
             }
 
             // Deduplicate: skip if exact same description+amount+date already added
-            const dedupeKey = `${data.Description || ''}|${data['Total Amount'] || ''}|${data.Date || data['Check In'] || ''}`;
+            const dedupeKey = `${data.Description || ''}|${data['Total Amount'] || ''}|${data.Date || getCheckInValue(data) || ''}`;
             if (data._isImported && seenDescriptions.has(dedupeKey)) return;
             if (data._isImported) seenDescriptions.add(dedupeKey);
 
-            const isLodging = cat.toLowerCase() === 'lodging' || cat.toLowerCase() === 'lodge' || rawCat === 'hotelRoomRent';
+            const isLodging = isLodgingCategory(cat, rawCat);
 
             let dateStr = 'N/A';
 
             // For lodging: show Check-in → Check-out
             if (isLodging) {
-                const checkIn = data['Check In'] || data['Check-in'] || data.checkIn || '';
-                const checkOut = data['Check Out'] || data['Check-out'] || data.checkOut || '';
+                const checkIn = getCheckInValue(data);
+                const checkOut = getCheckOutValue(data);
                 if (checkIn && checkOut) {
                     dateStr = `${formatDateSync(checkIn)} → ${formatDateSync(checkOut)}`;
                 } else if (checkIn) {
@@ -358,7 +423,7 @@ const ReviewExpenses = () => {
                 index,
                 file: entry.image || null,
                 dateStr,
-                dateSort: data.Date || data.date || data['Check In'] || '1970-01-01',
+                dateSort: data.Date || data.date || data['Check In'] || data['Check In Date'] || '1970-01-01',
                 description: description || '—',
                 category: cat,
                 type: type,
@@ -366,16 +431,141 @@ const ReviewExpenses = () => {
                 from: data.From || data.from || '',
                 to: data.To || data.to || '',
                 location: data.Location || data.location || '',
-                checkIn: data['Check In'] || data['Check-in'] || data.checkIn || '',
-                checkOut: data['Check Out'] || data['Check-out'] || data.checkOut || '',
+                checkIn: getCheckInValue(data),
+                checkOut: getCheckOutValue(data),
                 hasBill: !!entry.image,
                 isLodging
             });
         });
 
-        arr.sort((a, b) => new Date(a.dateSort) - new Date(b.dateSort));
-        return arr;
+        // ── General duplicate removal across ALL expenses (extracted + manual) ──
+        // Two entries are considered duplicates if they share the same category/type,
+        // the same date (or check-in/check-out for lodging), the same amount, and the
+        // same place (location for lodging, from/to for travel).
+        const buildDedupeKey = (item) => {
+            const datePart = item.isLodging
+                ? `${item.checkIn || ''}|${item.checkOut || ''}`
+                : (item.dateSort || '');
+            const placePart = item.isLodging
+                ? (item.location || '')
+                : `${item.from || ''}|${item.to || ''}`;
+            const amountPart = isNaN(item.amount) ? '' : item.amount.toFixed(2);
+
+            return [
+                (item.category || '').toLowerCase().trim(),
+                (item.type || '').toLowerCase().trim(),
+                datePart.toLowerCase().trim(),
+                amountPart,
+                placePart.toLowerCase().trim()
+            ].join('|');
+        };
+
+        const dedupedArr = [];
+        const seenKeys = new Set();
+        arr.forEach((item) => {
+            const key = buildDedupeKey(item);
+            if (seenKeys.has(key)) return; // skip duplicate, keeps the first occurrence
+            seenKeys.add(key);
+            dedupedArr.push(item);
+        });
+
+        dedupedArr.sort((a, b) => new Date(a.dateSort) - new Date(b.dateSort));
+        return dedupedArr;
     }, [currentImageQueue, currentResultsQueue, currentManualEntries, categoryMap]);
+
+    const fieldDuplicatesAgainstDraft = useMemo(() => {
+        if (!draftExpensesList.length) return {};
+
+        const draftKeys = new Set(draftExpensesList.map(buildDraftDedupeKey));
+        const flagged = {};
+
+        allExpenses.forEach((exp) => {
+            const datePart = exp.isLodging ? `${exp.checkIn || ''}|${exp.checkOut || ''}` : (exp.dateSort || '');
+            const placePart = exp.isLodging ? (exp.location || '') : `${exp.from || ''}|${exp.to || ''}`;
+            const amountPart = isNaN(exp.amount) ? '' : exp.amount.toFixed(2);
+            const key = [
+                (exp.category || '').toLowerCase().trim(),
+                (exp.type || '').toLowerCase().trim(),
+                String(datePart).toLowerCase().trim(),
+                amountPart,
+                String(placePart).toLowerCase().trim()
+            ].join('|');
+
+            if (draftKeys.has(key)) {
+                flagged[exp.id] = true;
+            }
+        });
+
+        return flagged;
+    }, [allExpenses, draftExpensesList]);
+
+    const effectiveDuplicateFlags = useMemo(() => ({
+        ...duplicateFlags,
+        ...fieldDuplicatesAgainstDraft
+    }), [duplicateFlags, fieldDuplicatesAgainstDraft]);
+
+    const effectiveDuplicateAgainstDraft = useMemo(() => ({
+        ...duplicateAgainstDraft,
+        ...fieldDuplicatesAgainstDraft
+    }), [duplicateAgainstDraft, fieldDuplicatesAgainstDraft]);
+
+    // Hash every bill's actual file bytes and flag any that match another
+    // entry in this batch — catches re-uploaded bills with edited form fields.
+    useEffect(() => {
+        let cancelled = false;
+
+        const hashAll = async () => {
+            setHashingInProgress(true);
+            const hashMap = {};
+            const seenHashes = new Map(); // hash -> first expenseId that had it
+            const dupes = {};
+            const dupesAgainstDraft = {};
+
+            // Seed with hashes already stored on this draft batch, so re-uploading /
+            // re-extracting the same bill into an existing draft gets caught too.
+            if (draftBatchData) {
+                const existingItems = draftBatchData.items || draftBatchData.expenses || draftBatchData.batchData || [];
+                existingItems.forEach((item, i) => {
+                    const existingHash = item.fileHash || item.FileHash || item.hash;
+                    if (existingHash) {
+                        seenHashes.set(existingHash, `draft-${i}`);
+                    }
+                });
+            }
+
+            for (const exp of allExpenses) {
+                if (!exp.file) continue;
+                const hash = await computeFileHash(exp.file);
+                if (cancelled) return;
+                hashMap[exp.id] = hash;
+
+                if (hash) {
+                    if (seenHashes.has(hash)) {
+                        const existingOwner = seenHashes.get(hash);
+                        dupes[exp.id] = true;
+                        if (String(existingOwner).startsWith('draft-')) {
+                            dupesAgainstDraft[exp.id] = true;
+                        } else {
+                            dupes[existingOwner] = true; // flag the other live row too
+                        }
+                    } else {
+                        seenHashes.set(hash, exp.id);
+                    }
+                }
+
+            }
+
+            if (!cancelled) {
+                setFileHashes(hashMap);
+                setDuplicateFlags(prevDupes => ({ ...dupes, ...fieldDuplicatesAgainstDraft }));
+                setDuplicateAgainstDraft(prevDraftDupes => ({ ...dupesAgainstDraft, ...fieldDuplicatesAgainstDraft }));
+                setHashingInProgress(false);
+            }
+        };
+
+        hashAll();
+        return () => { cancelled = true; };
+    }, [allExpenses, draftBatchData]);
 
     const allBills = useMemo(() => {
         const seen = new Set(); // Track file fingerprints to deduplicate
@@ -408,6 +598,11 @@ const ReviewExpenses = () => {
     }, [currentImageQueue, currentResultsQueue, currentManualEntries]);
 
 
+    useEffect(() => {
+        setImportedSettlement(calculateImportedBillsTotal());
+    }, [allExpenses]);
+
+
     // Use deduplicated allExpenses for totals — avoids counting multiple imports of same request
     const calculateTotalClaim = () => {
         return allExpenses.reduce((sum, exp) => sum + (isNaN(exp.amount) ? 0 : exp.amount), 0);
@@ -419,17 +614,49 @@ const ReviewExpenses = () => {
 
     const calculateNetPayable = () => {
         const appendBatchId = location.state?.appendBatchId;
-        const totalDeductions = (parseFloat(advancePaid) || 0) + (parseFloat(importedSettlement) || 0);
-        if (appendBatchId && draftBatchData) {
-            return calculateTotalClaim() + calculateDraftAmount() - totalDeductions;
-        } else {
-            return calculateTotalClaim() - totalDeductions;
-        }
+        const totalDeductions =
+            (parseFloat(advancePaid) || 0)
+            + (parseFloat(previousBalanceDue) || 0);
+
+        const base = (appendBatchId && draftBatchData)
+            ? calculateOtherBillsTotal() + calculateDraftAmount()
+            : calculateOtherBillsTotal();
+
+        return base - totalDeductions;
     };
+
+    const calculateImportedBillsTotal = () => {
+        return allExpenses.reduce((sum, exp) => {
+            if (!exp.isExtracted) {
+                const raw = currentManualEntries[exp.index]?.data;
+                if (raw?._isImported) {
+                    return sum + (isNaN(exp.amount) ? 0 : exp.amount);
+                }
+            }
+            return sum;
+        }, 0);
+    };
+
+    const calculateOtherBillsTotal = () => calculateTotalClaim() - calculateImportedBillsTotal();
 
     const handleFinalBatchSave = async (status = 'pending') => {
         // Synchronous guard: prevents rapid multi-click duplicate submissions
         if (submitLockRef.current || saving || submitCompleted) {
+            return;
+        }
+        // Don't let a submit race ahead of the hash check finishing
+        if (hashingInProgress) {
+            setSnackbar({ open: true, message: 'Still verifying bills, please wait a moment...', severity: 'info' });
+            return;
+        }
+
+        // Block BOTH Save as Draft and Submit Report if any duplicate bill is detected
+        if (Object.keys(effectiveDuplicateFlags).length > 0) {
+            setSnackbar({
+                open: true,
+                message: `${Object.keys(effectiveDuplicateFlags).length} entr${Object.keys(effectiveDuplicateFlags).length > 1 ? 'ies match' : 'y matches'} an expense already in this draft, or share a duplicate bill image. Please remove or fix the highlighted rows before saving.`,
+                severity: 'error'
+            });
             return;
         }
         submitLockRef.current = true;
@@ -473,6 +700,12 @@ const ReviewExpenses = () => {
 
                 if (exp.file) {
                     formData.append(`file_${batchData.length - 1}`, exp.file);
+                    // Send the bill's content hash so the backend can check for
+                    // this exact image being reused across other submissions,
+                    // not just within this current batch.
+                    if (fileHashes[exp.id]) {
+                        formData.append(`fileHash_${batchData.length - 1}`, fileHashes[exp.id]);
+                    }
                 }
             });
 
@@ -482,11 +715,18 @@ const ReviewExpenses = () => {
             formData.append('advancePaid', advancePaid);
             formData.append('importedSettlement', importedSettlement);
             formData.append('tripPurpose', tripPurpose);
-            formData.append('cityLocation', cityLocation);
+            formData.append('from', from);
+            formData.append('to', to);
             formData.append('startDate', startDate);
             formData.append('endDate', endDate);
+            formData.append('originalStartDate', location.state?.originalStartDate || startDate || "");
+            formData.append('originalEndDate', location.state?.originalEndDate || endDate || "");
+            formData.append('originalTripPurpose', location.state?.originalTripPurpose || tripPurpose || "");
+            formData.append('isExtended', location.state?.isExtended || false);
+            formData.append('extensionReason', location.state?.extensionReason || "");
             formData.append('totalClaim', calculateTotalClaim());
             formData.append('netAmount', calculateNetPayable());
+            formData.append('previousBalanceDue', previousBalanceDue);
 
             const appendBatchId = location.state?.appendBatchId;
             if (appendBatchId) {
@@ -592,7 +832,8 @@ const ReviewExpenses = () => {
                                     restoredQueue: imageQueue,
                                     restoredAdvance: advancePaid,
                                     restoredTripPurpose: tripPurpose,
-                                    restoredCityLocation: cityLocation,
+                                    restoredFrom: from,
+                                    restoredTo: to,
                                     restoredStartDate: startDate,
                                     restoredEndDate: endDate,
                                     restoredMatrix: matrixDailyExpenses,
@@ -643,6 +884,26 @@ const ReviewExpenses = () => {
 
                 {/* Main Content Grid */}
                 <div className="grid grid-cols-1 gap-10">
+                    {/* Fraud Warning Banner */}
+                    {Object.keys(effectiveDuplicateFlags).length > 0 && (
+                        <div className="bg-red-50 border-2 border-red-200 rounded-[32px] p-6 flex items-start gap-4">
+                            <FiX className="text-red-500 mt-1 shrink-0" size={22} />
+                            <div>
+                                <p className="font-black text-red-700 uppercase tracking-wide text-sm">
+                                    Possible duplicate bill detected
+                                </p>
+                                <p className="text-red-600 text-sm mt-1 font-medium">
+                                    {Object.keys(effectiveDuplicateAgainstDraft).length > 0 && (
+                                        <>Some rows match an expense (same category, date, amount and place, or the same bill image) already saved in this draft batch. </>
+                                    )}
+                                    {Object.keys(effectiveDuplicateFlags).length > Object.keys(effectiveDuplicateAgainstDraft).length && (
+                                        <>Other rows share the exact same uploaded image with another entry below, even though the date or amount differs. </>
+                                    )}
+                                    Rows are highlighted in red — please remove or fix them before saving.
+                                </p>
+                            </div>
+                        </div>
+                    )}
                     {/* Daily Breakdown Section */}
                     <div className="lg:col-span-12">
                         <div className="bg-white rounded-[48px] border border-slate-100 shadow-xl overflow-hidden flex flex-col mb-10">
@@ -667,10 +928,10 @@ const ReviewExpenses = () => {
                                 {/* City */}
                                 <div className="flex flex-col">
                                     <span className="text-xs text-slate-500 uppercase tracking-wider">
-                                        City / Location
+                                        City/Location
                                     </span>
                                     <span className="text-base font-bold text-slate-800 mt-1">
-                                        {cityLocation || "Extracted Batch Data"}
+                                        {from || to ? `${from || "-"} -> ${to || "-"}` : "Extracted Batch Data"}
                                     </span>
                                 </div>
 
@@ -733,7 +994,7 @@ const ReviewExpenses = () => {
                                             return (
                                                 <React.Fragment key={exp.id}>
                                                     <tr
-                                                        className={`hover:bg-slate-50/50 transition-colors cursor-pointer xl:cursor-default ${isRowExpanded ? 'bg-orange-50/30' : isMidExpanded ? 'bg-blue-50/30' : ''
+                                                        className={`hover:bg-slate-50/50 transition-colors cursor-pointer xl:cursor-default ${duplicateFlags[exp.id] ? 'bg-red-50/60' : isRowExpanded ? 'bg-orange-50/30' : isMidExpanded ? 'bg-blue-50/30' : ''
                                                             }`}
                                                         onClick={() => { if (window.innerWidth < 1280) setExpandedMidRow(prev => prev === exp.id ? null : exp.id); }}
                                                     >
@@ -1066,20 +1327,18 @@ const ReviewExpenses = () => {
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                            {/* Total Claim */}
+                            {/* Extracted Total (this session only) */}
                             <div className="bg-slate-50 rounded-[32px] p-6 border border-slate-100 relative overflow-hidden group">
                                 <div className="absolute top-0 right-0 p-4 text-slate-200 group-hover:text-orange-100 transition-colors">
                                     <FiDollarSign size={40} />
                                 </div>
                                 <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">
-                                    Total Claim {location.state?.appendBatchId ? '(+ Advance)' : ''}
+                                    Extracted Total
                                 </p>
                                 <p className="text-3xl font-black text-slate-800 tracking-tighter">
-                                    ₹{(location.state?.appendBatchId ?
-                                        (calculateTotalClaim() + (parseFloat(advancePaid) || 0)) :
-                                        calculateTotalClaim()
-                                    ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    ₹{calculateTotalClaim().toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </p>
+                                <p className="text-[10px] text-slate-400 font-semibold mt-1">Expenses in this batch entry</p>
                             </div>
 
                             {/* Draft Amount - Only show when appending to draft */}
@@ -1091,6 +1350,38 @@ const ReviewExpenses = () => {
                                     <p className="text-[11px] font-black text-amber-600 uppercase tracking-widest mb-1">Draft Amount</p>
                                     <p className="text-3xl font-black text-amber-800 tracking-tighter">
                                         ₹{calculateDraftAmount().toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-amber-500 font-semibold mt-1">Already saved on this batch</p>
+                                </div>
+                            )}
+
+                            {/* Combined Total - Extracted + Draft, only when appending to draft */}
+                            {location.state?.appendBatchId && (
+                                <div className="bg-blue-50 rounded-[32px] p-6 border border-blue-100 relative overflow-hidden group">
+                                    <div className="absolute top-0 right-0 p-4 text-blue-200 group-hover:text-blue-100 transition-colors">
+                                        <FiLayers size={40} />
+                                    </div>
+                                    <p className="text-[11px] font-black text-[#0085db] uppercase tracking-widest mb-1">Combined Total</p>
+                                    <p className="text-3xl font-black text-[#0056a3] tracking-tighter">
+                                        ₹{(calculateTotalClaim() + calculateDraftAmount()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-[#0085db] font-semibold mt-1">Extracted + Draft</p>
+                                </div>
+                            )}
+
+                            {previousBalanceDue > 0 && (
+                                <div className="bg-red-50 rounded-[32px] p-6 border-2 border-red-100 relative overflow-hidden group">
+                                    <div className="absolute top-0 right-0 p-4 text-red-100 group-hover:text-red-200 transition-colors">
+                                        <FiAlertCircle size={40} />
+                                    </div>
+                                    <p className="text-[11px] font-black text-red-500 uppercase tracking-widest mb-1">
+                                        Previous Balance Due
+                                    </p>
+                                    <p className="text-3xl font-black text-red-700 tracking-tighter">
+                                        ₹{previousBalanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-red-400 font-semibold mt-1">
+                                        Carried forward from your last settlement
                                     </p>
                                 </div>
                             )}
@@ -1114,21 +1405,20 @@ const ReviewExpenses = () => {
                             </div>
 
                             {/* Imported Requests Deduction */}
+                            {/* Imported Requests (informational only) */}
                             <div className="bg-white rounded-[32px] p-6 border-2 border-slate-100 relative overflow-hidden group hover:border-[#0085db]/20 transition-all">
                                 <div className="absolute top-0 right-0 p-4 text-slate-100 group-hover:text-red-50 transition-colors">
                                     <FiDownload size={40} />
                                 </div>
-                                <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">Pre-paid Requests</p>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-2xl font-black text-slate-300">₹</span>
-                                    <input
-                                        type="number"
-                                        value={importedSettlement || ''}
-                                        onChange={(e) => setImportedSettlement(e.target.value)}
-                                        placeholder="0.00"
-                                        className="w-full bg-transparent border-none text-3xl font-black text-slate-800 tracking-tighter focus:ring-0 p-0 outline-none"
-                                    />
-                                </div>
+                                <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">
+                                    Pre-paid Requests
+                                </p>
+                                <p className="text-3xl font-black text-slate-800 tracking-tighter">
+                                    ₹{(parseFloat(importedSettlement) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </p>
+                                <p className="text-[10px] text-slate-400 font-semibold mt-1">
+                                    Already included in Extracted Total, excluded from Net Payable
+                                </p>
                             </div>
 
                             {/* Net Payable */}
@@ -1139,6 +1429,24 @@ const ReviewExpenses = () => {
                                 <p className={`text-4xl font-black tracking-tighter ${calculateNetPayable() < 0 ? 'text-red-700' : 'text-[#065F46]'}`}>
                                     ₹{Math.abs(calculateNetPayable()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </p>
+
+                                {/* Calculation breakdown */}
+                                <p className={`text-[10px] font-bold mt-2 ${calculateNetPayable() < 0 ? 'text-red-400' : 'text-[#10B981]'}`}>
+                                    {location.state?.appendBatchId ? (
+                                        <>
+                                            ₹{calculateOtherBillsTotal().toLocaleString('en-IN')} (Other Bills)
+                                            {' '}− ₹{(parseFloat(advancePaid) || 0).toLocaleString('en-IN')} (Advance)
+                                            {previousBalanceDue > 0 && <> − ₹{previousBalanceDue.toLocaleString('en-IN')} (Prior Balance)</>}
+                                        </>
+                                    ) : (
+                                        <>
+                                            ₹{calculateOtherBillsTotal().toLocaleString('en-IN')} (Other Bills)
+                                            {' '}− ₹{(parseFloat(advancePaid) || 0).toLocaleString('en-IN')} (Advance)
+                                            {previousBalanceDue > 0 && <> − ₹{previousBalanceDue.toLocaleString('en-IN')} (Prior Balance)</>}
+                                        </>
+                                    )}
+                                </p>
+
                                 <div className="mt-4 flex items-center gap-2">
                                     <div className={`w-2 h-2 rounded-full animate-pulse ${calculateNetPayable() < 0 ? 'bg-red-400' : 'bg-[#10B981]'}`}></div>
                                     <span className={`text-[11px] font-bold uppercase ${calculateNetPayable() < 0 ? 'text-red-400' : 'text-[#10B981]'}`}>

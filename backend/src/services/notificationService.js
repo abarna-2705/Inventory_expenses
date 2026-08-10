@@ -4,6 +4,7 @@ const NewUser = require('../models/NewUser');
 const NotificationContact = require('../models/NotificationContact');
 const { isEmailConfigured, sendEmail } = require('./emailService');
 const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./interaktService');
+const { sendPushNotification } = require('./fcmService');
 const logger = require('../utils/logger');
 
 const notificationEmailProfile = (process.env.NOTIFICATION_EMAIL_PROFILE || '').trim().toLowerCase() || null;
@@ -14,11 +15,26 @@ const NotificationTypes = Object.freeze({
   PURCHASE_ORDER_PENDING_APPROVAL: 'PURCHASE_ORDER_PENDING_APPROVAL',
   PURCHASE_ORDER_FULLY_APPROVED: 'PURCHASE_ORDER_FULLY_APPROVED',
   PURCHASE_ORDER_REJECTED: 'PURCHASE_ORDER_REJECTED',
+  PURCHASE_ORDER_RETURNED: 'PURCHASE_ORDER_RETURNED',
+  PURCHASE_ORDER_CANCELLED: 'PURCHASE_ORDER_CANCELLED',
+  PURCHASE_ORDER_DELETED: 'PURCHASE_ORDER_DELETED',
+  PURCHASE_ORDER_ON_HOLD: 'PURCHASE_ORDER_ON_HOLD',
   PURCHASE_REQUEST_SUBMITTED: 'PURCHASE_REQUEST_SUBMITTED',
   PURCHASE_REQUEST_UPDATED: 'PURCHASE_REQUEST_UPDATED',
   PURCHASE_REQUEST_APPROVED: 'PURCHASE_REQUEST_APPROVED',
   PURCHASE_REQUEST_REJECTED: 'PURCHASE_REQUEST_REJECTED',
   PURCHASE_REQUEST_FULLY_APPROVED: 'PURCHASE_REQUEST_FULLY_APPROVED',
+  PURCHASE_REQUEST_RETURNED: 'PURCHASE_REQUEST_RETURNED',
+  PURCHASE_REQUEST_CANCELLED: 'PURCHASE_REQUEST_CANCELLED',
+  PURCHASE_REQUEST_DELETED: 'PURCHASE_REQUEST_DELETED',
+  PURCHASE_REQUEST_ON_HOLD: 'PURCHASE_REQUEST_ON_HOLD',
+  PRODUCT_CREATED: 'PRODUCT_CREATED',
+  PRODUCT_APPROVED: 'PRODUCT_APPROVED',
+  PRODUCT_REJECTED: 'PRODUCT_REJECTED',
+  PRODUCT_RETURNED: 'PRODUCT_RETURNED',
+  PRODUCT_CANCELLED: 'PRODUCT_CANCELLED',
+  PRODUCT_DELETED: 'PRODUCT_DELETED',
+  PRODUCT_ON_HOLD: 'PRODUCT_ON_HOLD',
   INVOICE_CREATED: 'INVOICE_CREATED',
   INVOICE_PAYMENT_CLEARED: 'INVOICE_PAYMENT_CLEARED',
   INVENTORY_CREATED: 'INVENTORY_CREATED',
@@ -60,6 +76,14 @@ const buildAdminList = async () => {
   return admins;
 };
 
+const buildCeoList = async () => {
+  const ceos = await NewUser.findAll({
+    where: { role: 'CEO', isActive: true },
+    attributes: ['id', 'firstName', 'lastName', 'email', 'phone'],
+  });
+  return ceos;
+};
+
 const buildManagerList = async () => {
   const managers = await NewUser.findAll({
     where: { role: 'MANAGER', isActive: true },
@@ -69,6 +93,15 @@ const buildManagerList = async () => {
 };
 
 const findCeoAccount = async () => {
+  // First: try to find a CEO-role user
+  const ceoRoleUser = await NewUser.findOne({
+    where: { role: 'CEO', isActive: true },
+    attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department'],
+    order: [['id', 'ASC']],
+  });
+
+  if (ceoRoleUser) return ceoRoleUser;
+
   const ceoLookups = [];
   if (process.env.DEFAULT_CEO_EMAIL) {
     ceoLookups.push({ email: process.env.DEFAULT_CEO_EMAIL });
@@ -398,8 +431,19 @@ const createAndDispatchNotifications = async ({
     // Create notifications
     const notifications = await createNotifications(payload);
 
-    // Dispatch external alerts
+    // Dispatch external alerts (email & whatsapp)
     await dispatchExternalAlerts({ recipients, title, message, metadata, type });
+
+    // Dispatch FCM push notifications
+    const targetUserIds = payload.map(p => p.recipientId).filter(Boolean);
+    if (targetUserIds.length > 0) {
+      sendPushNotification({
+        userIds: targetUserIds,
+        title,
+        body: message,
+        data: { type: type || 'GENERAL', entityType: entityType || '', entityId: entityId || '' },
+      }).catch(err => logger.error('FCM dispatch error', { error: err.message }));
+    }
 
     return notifications;
   } catch (error) {
@@ -453,6 +497,12 @@ const notifyManagersAndCeo = async ({
       recipients.push(ceo);
     }
 
+    // Also include CEO-role users
+    const ceosRoleList = await buildCeoList();
+    ceosRoleList.forEach(c => {
+      if (!recipients.some(r => r.id === c.id)) recipients.push(c);
+    });
+
     if (!recipients.length) return [];
 
     return createAndDispatchNotifications({
@@ -468,6 +518,29 @@ const notifyManagersAndCeo = async ({
     });
   } catch (error) {
     logger.error('Failed to notify managers/CEO', { error: error.message, stack: error.stack });
+    return [];
+  }
+};
+
+const notifyCeos = async ({
+  type,
+  title,
+  message,
+  entityType,
+  entityId,
+  metadata,
+  actorId,
+  includeActor = false,
+}) => {
+  try {
+    const ceos = await buildCeoList();
+    if (!ceos.length) return [];
+    return createAndDispatchNotifications({
+      recipients: ceos,
+      type, title, message, entityType, entityId, metadata, actorId, includeActor
+    });
+  } catch (error) {
+    logger.error('Failed to notify CEOs', { error: error.message, stack: error.stack });
     return [];
   }
 };
@@ -512,6 +585,13 @@ const notifyRequestOwner = async ({
       metadata,
       type,
     });
+
+    sendPushNotification({
+      userIds: [requester.id],
+      title,
+      body: message,
+      data: { type: type || 'GENERAL', entityType: entityType || '', entityId: entityId || '' },
+    }).catch(err => logger.error('FCM dispatch error', { error: err.message }));
 
     return notifications;
   } catch (error) {
@@ -616,10 +696,12 @@ module.exports = {
   NotificationTypes,
   notifySuperAdmins,
   notifyManagersAndCeo,
+  notifyCeos,
   notifyRequestOwner,
   notifyUsers,
   getNotificationsForUser,
   markNotificationRead,
   resolveActorLabel,
   notifyPOStakeholders,
+  createAndDispatchNotifications,
 };

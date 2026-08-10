@@ -548,7 +548,7 @@ router.post(
     await notifySuperAdmins({
       type: NotificationTypes.SUPPLIER_UPDATED,
       title: 'Supplier approved',
-      message: `${actorLabel} approved supplier ${supplier.name}.`,
+      message: `Ninja media Creation approved supplier ${supplier.name}.`,
       entityType: 'supplier',
       entityId: supplier.sNo,
       actorId: req.user.id,
@@ -575,6 +575,29 @@ router.post(
     res.json({
       success: true,
       message: 'Supplier rejected and removed successfully'
+    });
+  })
+);
+
+router.post(
+  '/:id/pending-reason',
+  auth,
+  requireMinRole('admin'),
+  commonValidations.id,
+  [
+    body('pendingReason')
+      .trim()
+      .isLength({ min: 1, max: 1000 })
+      .withMessage('Pending reason is required and must be less than 1000 characters')
+  ],
+  checkValidationResult,
+  asyncHandler(async (req, res) => {
+    const supplier = await supplierService.setSupplierPendingReason(req.params.id, req.body.pendingReason, req.user);
+
+    res.json({
+      success: true,
+      message: 'Supplier pending reason saved successfully',
+      data: { supplier }
     });
   })
 );

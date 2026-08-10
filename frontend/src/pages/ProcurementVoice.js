@@ -50,7 +50,8 @@ import {
 	Collapse,
 	useMediaQuery,
 	useTheme,
-	Pagination
+	Pagination,
+	Menu
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -71,6 +72,8 @@ import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import SwapVertIcon from '@mui/icons-material/SwapVert';
+import CheckIcon from '@mui/icons-material/Check';
 import DescriptionIcon from '@mui/icons-material/Description';
 import SearchIcon from '@mui/icons-material/Search';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -95,6 +98,7 @@ import {
 } from '../store/slices/procurementSlice';
 import api, { procurementAPI } from '../services/api';
 import { formatCurrency, formatDate, formatStatusLabel, toTitleCase, normalizeWhitespace, formatPriorityLabel, getInitials, formatDateForInput } from '../utils/formatters';
+import { getDefaultQuoteEntryFromRequest } from '../utils/procurementQuoteUtils';
 import { getStatusColor, getPriorityColor } from '../utils/colors';
 import { DEPARTMENTS, PRIORITIES, WORKFLOW_STEPS, VOICE_NOTE } from '../utils/constants';
 import PurchaseOrder from './PurchaseOrder';
@@ -481,6 +485,14 @@ const ProcurementWorkflow = () => {
 	const [itemsPerPage, setItemsPerPage] = useState(10);
 	const isUltraCompact = useMediaQuery('(max-width:400px)');
 	const isIphoneCompact = useMediaQuery('(max-width:301px)');
+	const [prSortBy, setPrSortBy] = useState('createdDate');
+	const [prSortOrder, setPrSortOrder] = useState('desc');
+	const [prSortMenuAnchor, setPrSortMenuAnchor] = useState(null);
+
+	const [permDeleteDialogOpen, setPermDeleteDialogOpen] = useState(false);
+	const [permDeleteId, setPermDeleteId] = useState(null);
+	const [deleteQuoteDialogOpen, setDeleteQuoteDialogOpen] = useState(false);
+	const [quoteToDelete, setQuoteToDelete] = useState(null);
 
 	const [snackbar, setSnackbar] = useState({
 		open: false,
@@ -567,9 +579,47 @@ const ProcurementWorkflow = () => {
 		setPage(1);
 	}, [statusFilter, selectedRequesterFilter, searchQuery]);
 
+	// AFTER
+	const getApprovalProgress = (request) => {
+		const approvals = request.approvals || [];
+		if (approvals.length === 0) return -1;
+		// Highest approvalLevel that has status APPROVED — PRs further along rank higher
+		const approvedLevels = approvals
+			.filter(a => (a.status || '').toUpperCase() === 'APPROVED')
+			.map(a => a.approvalLevel || 0);
+		return approvedLevels.length ? Math.max(...approvedLevels) : 0;
+	};
+
+	const sortedFilteredRequests = useMemo(() => {
+		const arr = [...filteredRequests];
+		const getVal = (req) => {
+			switch (prSortBy) {
+				case 'status':
+					return (req.status || '').toUpperCase();
+				case 'user':
+					return resolveUserName(req.requester || req.requestedBy || 'Unknown').toLowerCase();
+				case 'approvalLevel':
+					return getApprovalProgress(req);
+				default: // createdDate
+					return req.createdAt || req.created_at ? new Date(req.createdAt || req.created_at).getTime() : 0;
+			}
+		};
+		arr.sort((a, b) => {
+			const av = getVal(a), bv = getVal(b);
+			let cmp;
+			if (typeof av === 'number' && typeof bv === 'number') {
+				cmp = av - bv;
+			} else {
+				cmp = String(av).localeCompare(String(bv));
+			}
+			return prSortOrder === 'asc' ? cmp : -cmp;
+		});
+		return arr;
+	}, [filteredRequests, prSortBy, prSortOrder]);
+
 	const paginatedRequests = useMemo(() => {
-		return filteredRequests.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-	}, [filteredRequests, page, itemsPerPage]);
+		return sortedFilteredRequests.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+	}, [sortedFilteredRequests, page, itemsPerPage]);
 
 	const location = useLocation();
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -2211,7 +2261,15 @@ const ProcurementWorkflow = () => {
 					}
 				}
 			} else {
-				setQuoteEntries([{ price: '', supplierName: '', document: '', file: null, quote_remark: '' }]);
+				const defaultEntry = getDefaultQuoteEntryFromRequest(request);
+				setQuoteEntries([{
+					price: defaultEntry.price,
+					supplierName: defaultEntry.supplierName,
+					document: '',
+					file: null,
+					quote_remark: defaultEntry.quote_remark,
+					source: defaultEntry.source,
+				}]);
 				setSelectedQuote(null);
 			}
 
@@ -2787,32 +2845,24 @@ const ProcurementWorkflow = () => {
 		}
 	};
 
-	const handlePermanentDelete = async (id) => {
-		const confirmDelete = window.confirm(
-			`Are you sure you want to delete this PR-${id
-				?.toString()
-				.padStart(4, '0')} ?`
-		);
-
-		if (!confirmDelete) return;
-
-		try {
-			await api.delete(`/procurement/purchase-requests/${id}/permanent-delete`);
-			setSnackbar({
-				open: true,
-				message: 'Purchase Request permanently deleted',
-				severity: 'success'
-			});
-			dispatch(fetchPurchaseRequests());
-		} catch (error) {
-			setSnackbar({
-				open: true,
-				message: error.response?.data?.message || 'Delete failed',
-				severity: 'error'
-			});
-		}
+	const handlePermanentDelete = (id) => {
+		setPermDeleteId(id);
+		setPermDeleteDialogOpen(true);
 	};
 
+	const handleConfirmPermanentDelete = async () => {
+		if (!permDeleteId) return;
+		try {
+			await api.delete(`/procurement/purchase-requests/${permDeleteId}/permanent-delete`);
+			setSnackbar({ open: true, message: 'Purchase Request permanently deleted', severity: 'success' });
+			dispatch(fetchPurchaseRequests());
+		} catch (error) {
+			setSnackbar({ open: true, message: error.response?.data?.message || 'Delete failed', severity: 'error' });
+		} finally {
+			setPermDeleteDialogOpen(false);
+			setPermDeleteId(null);
+		}
+	};
 
 	const handleDirectQuoteApprove = async (request, quoteNumber) => {
 		try {
@@ -2847,15 +2897,22 @@ const ProcurementWorkflow = () => {
 		dispatch(approveQuote({ prId, quoteNumber, price }));
 	};
 
-	const handleDeleteQuote = async (prId, quoteNumber) => {
-		if (!window.confirm('Are you sure you want to delete this quote?')) return;
+	const handleDeleteQuote = (prId, quoteNumber) => {
+		setQuoteToDelete({ prId, quoteNumber });
+		setDeleteQuoteDialogOpen(true);
+	};
 
+	const handleConfirmDeleteQuote = async () => {
+		if (!quoteToDelete) return;
 		try {
-			await dispatch(deleteQuote({ prId, quoteNumber })).unwrap();
+			await dispatch(deleteQuote(quoteToDelete)).unwrap();
 			dispatch(setSuccess('Quote rejected and deleted successfully.'));
 			await dispatch(fetchProcurementData()).unwrap();
 		} catch (err) {
 			dispatch(setError(err?.message || err || 'Failed to delete quote. Please try again.'));
+		} finally {
+			setDeleteQuoteDialogOpen(false);
+			setQuoteToDelete(null);
 		}
 	};
 
@@ -3013,6 +3070,67 @@ const ProcurementWorkflow = () => {
 								}
 							}}
 						/>
+						<Box>
+							<Button
+								size="small"
+								onClick={(e) => setPrSortMenuAnchor(e.currentTarget)}
+								startIcon={<SwapVertIcon sx={{ fontSize: 18 }} />}
+								sx={{
+									textTransform: 'none',
+									fontWeight: 700,
+									color: '#1e293b',
+									backgroundColor: 'white',
+									border: '1px solid',
+									borderColor: 'divider',
+									borderRadius: '8px',
+									height: '40px',
+									px: 2,
+									whiteSpace: 'nowrap',
+									'&:hover': { backgroundColor: '#f8fafc', borderColor: '#0085db' }
+								}}
+							>
+								Sort
+							</Button>
+							<Menu
+								anchorEl={prSortMenuAnchor}
+								open={Boolean(prSortMenuAnchor)}
+								onClose={() => setPrSortMenuAnchor(null)}
+								PaperProps={{ sx: { borderRadius: '16px', minWidth: '240px', mt: 1, boxShadow: '0 10px 30px rgba(15,23,42,0.15)' } }}
+							>
+								<Typography sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: '11px', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em' }}>
+									SORT BY
+								</Typography>
+								{[
+									{ key: 'createdDate', label: 'Date Created' },
+									{ key: 'status', label: 'Status' },
+									{ key: 'user', label: 'Requested By (User)' },
+									{ key: 'approvalLevel', label: 'Approval Level (Progress)' },
+								].map((opt) => (
+									<MenuItem
+										key={opt.key}
+										onClick={() => { setPrSortBy(opt.key); setPage(1); }}
+										sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+									>
+										{prSortBy === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+										<span style={{ marginLeft: prSortBy === opt.key ? 0 : 24 }}>{opt.label}</span>
+									</MenuItem>
+								))}
+								<Divider sx={{ my: 0.5 }} />
+								{[
+									{ key: 'asc', label: 'Ascending' },
+									{ key: 'desc', label: 'Descending' },
+								].map((opt) => (
+									<MenuItem
+										key={opt.key}
+										onClick={() => { setPrSortOrder(opt.key); setPage(1); }}
+										sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+									>
+										{prSortOrder === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+										<span style={{ marginLeft: prSortOrder === opt.key ? 0 : 24 }}>{opt.label}</span>
+									</MenuItem>
+								))}
+							</Menu>
+						</Box>
 						<Button
 							variant='contained'
 							startIcon={<AddIcon />}
@@ -3438,7 +3556,7 @@ const ProcurementWorkflow = () => {
 							</Select>
 						</Box>
 						<Pagination
-							count={Math.ceil(filteredRequests.length / itemsPerPage)}
+							count={Math.ceil(sortedFilteredRequests.length / itemsPerPage)}
 							page={page}
 							onChange={(e, v) => setPage(v)}
 							color="primary"
@@ -4891,17 +5009,36 @@ const ProcurementWorkflow = () => {
 									{/* ══════════════════════════════════════════ */}
 									{(() => {
 										const pr = selectedRequestForQuote;
-										const adminQuote = quoteEntries.find((_, idx) => idx === pr.adminSelectedQuoteIndex);
+										const adminQuote = (pr.adminSelectedQuoteIndex !== null && pr.adminSelectedQuoteIndex !== undefined)
+											? quoteEntries[Number(pr.adminSelectedQuoteIndex)]
+											: (() => {
+												const negotiatedPrice = parseFloat(
+													pr.ceoNegotiatedAmount ||
+													pr.accountsNegotiatedAmount ||
+													pr.managerNegotiatedAmount ||
+													pr.approverNegotiatedAmount || 0
+												);
+												const allPrices = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price) }));
+												const candidates = allPrices.filter(q => q.price >= negotiatedPrice).sort((a, b) => a.price - b.price);
+												const idx = candidates.length > 0 ? candidates[0].idx : (allPrices.sort((a, b) => a.price - b.price)[0]?.idx ?? 0);
+												return quoteEntries[idx];
+											})();
 										const historyList = [];
 
-										if (adminQuote) {
+										const parsePrice = (val) => parseFloat(String(val || 0).replace(/,/g, '')) || 0;
+
+										const itemName = pr.items?.[0]?.itemName || pr.items?.[0]?.itemDescription || 'Item';
+										if (pr.quoteDocument) {
 											historyList.push({
 												levelName: 'Admin',
-												action: `Uploaded & recommended ${adminQuote.quoteNumber}`,
-												reason: adminQuote.quote_remark || 'Selected based on initial review.',
+												action: `Upload quotes for "${itemName}"`,
+												reason: adminQuote?.quote_remark || 'Uploaded quotes for approval.',
 												color: '#1e40af'
 											});
 										}
+
+										// Running chain price - only ever changes when a level actually negotiates
+										let chainPrice = adminQuote ? parsePrice(adminQuote.price) : 0;
 
 										(pr.approvals || [])
 											.filter(a => a.status === 'APPROVED' || a.status === 'NEGOTIATED')
@@ -4909,15 +5046,12 @@ const ProcurementWorkflow = () => {
 												if (!pr.quoteUploadedAt) return false;
 												const uploadDate = new Date(pr.quoteUploadedAt);
 												const decisionDate = new Date(a.decidedAt || a.updatedAt);
-												// Only show Stage 2 (Quote) approvals/negotiations here
 												return decisionDate >= uploadDate && a.approvalLevel >= 1 && a.approvalLevel <= 5;
 											})
 											.sort((a, b) => new Date(a.decidedAt || a.createdAt) - new Date(b.decidedAt || b.createdAt))
 											.forEach(a => {
 												let levelName = '';
 												let matchedQuote = null;
-												let displayPrice = 0;
-												let isNegotiated = false;
 
 												const approverDisplayName = a.approver
 													? `${a.approver.firstName} ${a.approver.lastName}`
@@ -4925,38 +5059,95 @@ const ProcurementWorkflow = () => {
 
 												if (a.approvalLevel === 1) {
 													levelName = `Admin (${approverDisplayName})`;
-													matchedQuote = adminQuote;
-													displayPrice = matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.adminApprovedBy)
+														|| quoteEntries.find(q => q.quoteNumber === a.quoteNumber)
+														|| adminQuote;
 												} else if (a.approvalLevel === 2) {
 													levelName = `Selected Approver (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.approverApprovedBy);
-													displayPrice = matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 3) {
 													levelName = `Manager (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.managerApprovedBy);
-													displayPrice = matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 4) {
 													levelName = `Accounts (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.accountsApprovedBy);
-													displayPrice = matchedQuote?.accountsApprovedPrice || matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.accountsApprovedBy) || quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 5) {
 													levelName = `CEO (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.ceoApprovedBy);
-													displayPrice = matchedQuote?.ceoApprovedPrice || matchedQuote?.accountsApprovedPrice || matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.ceoApprovedBy) || quoteEntries.find(q => q.accountsApprovedBy) || quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												}
 
-												if (matchedQuote || a.status === 'NEGOTIATED') {
-													const originalPrice = matchedQuote ? parseFloat(matchedQuote.price) : 0;
-													const currentLevelPrice = a.status === 'NEGOTIATED' ? parseFloat(a.negotiatedPrice) : parseFloat(displayPrice);
-													const isNegotiated = a.status === 'NEGOTIATED' || (originalPrice > 0 && currentLevelPrice !== originalPrice);
+												if (!matchedQuote && a.status !== 'NEGOTIATED') return;
+
+												const quoteTag = matchedQuote ? ` • Quote #${matchedQuote.quoteNumber}` : '';
+												const previousPrice = chainPrice;
+
+												if (a.status === 'NEGOTIATED') {
+													// Skip if a corresponding APPROVED record exists for same approver+level (handled in APPROVED branch)
+													const hasApprovedRecord = (pr.approvals || []).some(
+														other => other.approverId === a.approverId && other.status === 'APPROVED'
+													);
+													if (hasApprovedRecord) return;
+
+													const negotiatedValue = parsePrice(a.negotiatedPrice);
 
 													historyList.push({
-														levelName: `${levelName}${matchedQuote ? ` • Quote #${matchedQuote.quoteNumber}` : ''}`,
-														action: a.status === 'NEGOTIATED' ? 'Negotiated Price' : (isNegotiated ? `Negotiated & Approved` : `Approved`),
-														quoteInfo: formatCurrency(currentLevelPrice),
-														reason: a.remark || 'No reason provided.',
-														color: a.status === 'NEGOTIATED' ? '#0085db' : (isNegotiated ? '#7c3aed' : '#10b981')
+														levelName: `${levelName}${quoteTag}`,
+														action: 'Selected quotes amount',
+														quoteInfo: formatCurrency(previousPrice),
+														reason: a.remark || 'Selected based on initial review.',
+														color: '#1e40af'
 													});
+
+													historyList.push({
+														levelName: `${levelName}${quoteTag}`,
+														action: 'Negotiated Price',
+														quoteInfo: `${formatCurrency(previousPrice)} to ${formatCurrency(negotiatedValue)}`,
+														reason: a.remark || 'Price Negotiation',
+														color: '#0085db'
+													});
+
+													chainPrice = negotiatedValue;
+												} else {
+													// APPROVED status - negotiation can be a separate NEGOTIATED row OR baked into this same row's negotiatedPrice
+													const negotiatedRecord = (pr.approvals || []).find(
+														other => other.approverId === a.approverId && other.status === 'NEGOTIATED'
+													);
+													const ownNegotiatedPrice = a.negotiatedPrice ? parsePrice(a.negotiatedPrice) : null;
+
+													const negotiatedValue = negotiatedRecord
+														? parsePrice(negotiatedRecord.negotiatedPrice)
+														: ownNegotiatedPrice;
+
+													const wasNegotiated = negotiatedValue !== null && negotiatedValue !== previousPrice;
+
+													if (wasNegotiated) {
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: 'Selected quotes amount',
+															quoteInfo: formatCurrency(previousPrice),
+															reason: a.remark || 'Selected based on initial review.',
+															color: '#1e40af'
+														});
+
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: a.approvalLevel === 1 ? 'Negotiated' : 'Negotiated & Approved',
+															quoteInfo: `${formatCurrency(previousPrice)} to ${formatCurrency(negotiatedValue)}`,
+															reason: a.remark || 'Approved at negotiated price.',
+															color: a.approvalLevel === 1 ? '#0085db' : '#7c3aed'
+														});
+
+														chainPrice = negotiatedValue;
+													} else {
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: a.approvalLevel === 1 ? 'Selected quotes amount' : 'Approved',
+															quoteInfo: formatCurrency(chainPrice),
+															reason: a.remark || 'Approved.',
+															color: '#10b981'
+														});
+														// chainPrice unchanged - no negotiation happened
+													}
 												}
 											});
 
@@ -5210,12 +5401,33 @@ const ProcurementWorkflow = () => {
 				<DialogActions sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 1, px: 3, pb: 2 }}>
 					{/* Negotiated price hint shown only when the negotiated quote is selected */}
 					{quoteMode === 'approve' && selectedQuote && selectedRequestForQuote && (() => {
-						const prNeg = parseFloat(
-							selectedRequestForQuote.approverNegotiatedAmount ||
-							selectedRequestForQuote.managerNegotiatedAmount ||
-							selectedRequestForQuote.accountsNegotiatedAmount ||
-							selectedRequestForQuote.ceoNegotiatedAmount || 0
-						);
+						const roleUpper = user?.role?.toUpperCase();
+						const deptLower = (user?.department || '').toLowerCase();
+						const isAccountsDept = deptLower.includes('account') || deptLower.includes('finance');
+
+						let prNeg;
+						if (roleUpper === 'CEO') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.ceoNegotiatedAmount ||
+								selectedRequestForQuote.accountsNegotiatedAmount ||
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else if (isAccountsDept && roleUpper === 'MANAGER') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.accountsNegotiatedAmount ||
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else if (roleUpper === 'MANAGER') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else {
+							prNeg = parseFloat(selectedRequestForQuote.approverNegotiatedAmount || 0);
+						}
+
 						if (!prNeg) return null;
 						// Find which quote index the negotiation belongs to
 						const allQPrices = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price), qNum: q.quoteNumber }));
@@ -5269,13 +5481,34 @@ const ProcurementWorkflow = () => {
 										}
 
 										const finalQuoteObj = quoteEntries.find(q => q.quoteNumber === finalQuoteChoice);
-										// Only use the PR-level negotiated price if the chosen quote is the one that was actually negotiated
-										const prNegotiatedPrice = parseFloat(
-											selectedRequestForQuote.approverNegotiatedAmount ||
-											selectedRequestForQuote.managerNegotiatedAmount ||
-											selectedRequestForQuote.accountsNegotiatedAmount ||
-											selectedRequestForQuote.ceoNegotiatedAmount || 0
-										) || null;
+										// Use THIS approver's own negotiated field first — never let an earlier level's
+										// negotiation amount override the current approver's own negotiation
+										const roleUpper = user?.role?.toUpperCase();
+										const deptLower = (user?.department || '').toLowerCase();
+										const isAccountsDept = deptLower.includes('account') || deptLower.includes('finance');
+
+										let prNegotiatedPrice;
+										if (roleUpper === 'CEO') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.ceoNegotiatedAmount ||
+												selectedRequestForQuote.accountsNegotiatedAmount ||
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else if (isAccountsDept && roleUpper === 'MANAGER') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.accountsNegotiatedAmount ||
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else if (roleUpper === 'MANAGER') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else {
+											prNegotiatedPrice = parseFloat(selectedRequestForQuote.approverNegotiatedAmount || 0) || null;
+										}
 										// Identify which quote index was negotiated
 										const allQs = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price), qNum: q.quoteNumber }));
 										const negIdx2 = (selectedRequestForQuote.adminSelectedQuoteIndex !== null && selectedRequestForQuote.adminSelectedQuoteIndex !== undefined)
@@ -5507,6 +5740,33 @@ const ProcurementWorkflow = () => {
 					</Button>
 				</DialogActions>
 			</Dialog>
+
+			<Dialog open={permDeleteDialogOpen} onClose={() => setPermDeleteDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+				<DialogTitle sx={{ fontWeight: 700 }}>Permanently Delete Purchase Request</DialogTitle>
+				<DialogContent>
+					<Typography>
+						Are you sure you want to delete <strong>PR-{permDeleteId?.toString().padStart(4, '0')}</strong>? This cannot be undone.
+					</Typography>
+				</DialogContent>
+				<DialogActions sx={{ p: 2 }}>
+					<Button onClick={() => setPermDeleteDialogOpen(false)}>Cancel</Button>
+					<Button variant="contained" color="error" onClick={handleConfirmPermanentDelete}>Delete</Button>
+				</DialogActions>
+			</Dialog>
+
+			<Dialog open={deleteQuoteDialogOpen} onClose={() => setDeleteQuoteDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+				<DialogTitle sx={{ fontWeight: 700 }}>Delete Quote</DialogTitle>
+				<DialogContent>
+					<Typography>
+						Are you sure you want to delete <strong>Quote #{quoteToDelete?.quoteNumber}</strong>?
+					</Typography>
+				</DialogContent>
+				<DialogActions sx={{ p: 2 }}>
+					<Button onClick={() => setDeleteQuoteDialogOpen(false)}>Cancel</Button>
+					<Button variant="contained" color="error" onClick={handleConfirmDeleteQuote}>Delete</Button>
+				</DialogActions>
+			</Dialog>
+
 
 			{/* Quote Upload Success Snackbar */}
 			<Snackbar
