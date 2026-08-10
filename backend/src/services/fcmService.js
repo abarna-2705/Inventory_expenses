@@ -11,7 +11,7 @@ function initFirebaseAdmin() {
 
   const possiblePaths = [
     path.join(__dirname, '../../firebase-service-account.json'),
-    path.join(__dirname, '../../firebase-service-account.json.json'),
+    path.join(__dirname, '../../firebase-service-account.json'),
   ];
 
   let serviceAccountPath = possiblePaths.find(p => fs.existsSync(p));
