@@ -13,17 +13,20 @@ import {
   Link,
   MenuItem,
   Snackbar,
-  Grid
+  Grid,
+  useMediaQuery
 } from '@mui/material';
 import { Visibility, VisibilityOff } from '@mui/icons-material';
 import { clearError, register } from '../store/slices/authSlice';
 import api from '../services/api';
 import AuthLayout from '../components/Auth/AuthLayout';
+import loginIllustration from '../assets/images/spike_auth_illustration.png';
 
 const SignUp = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { loading, error, isAuthenticated } = useSelector((state) => state.auth);
+  const isMobile = useMediaQuery('(max-width:600px)');
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
@@ -43,6 +46,7 @@ const SignUp = () => {
   const [departments, setDepartments] = useState([]);
   const [showSuccess, setShowSuccess] = useState(false);
   const [showError, setShowError] = useState(false);
+  const [formErrors, setFormErrors] = useState({});
 
   const ROLE_OPTIONS = [
     { value: 'CEO', label: 'CEO' },
@@ -98,8 +102,46 @@ const SignUp = () => {
     fetchDepartments();
   }, []);
 
+  const validateForm = () => {
+    const errors = {};
+    const nameRegex = /^[A-Za-z\s]+$/;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.(com|in)$/i;
+    const passwordRegex = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=[\]{};:'",.<>/?\\|`~]).{8,}$/;
+
+    if (!formData.firstName.trim()) errors.firstName = 'First name is required';
+    else if (!nameRegex.test(formData.firstName.trim())) errors.firstName = 'No numbers or special characters allowed';
+
+    if (!formData.lastName.trim()) errors.lastName = 'Last name is required';
+    else if (!nameRegex.test(formData.lastName.trim())) errors.lastName = 'No numbers or special characters allowed';
+
+    if (!formData.email.trim()) errors.email = 'Email is required';
+    else if (!emailRegex.test(formData.email.trim())) errors.email = 'Email must be valid and end with .com or .in';
+
+    if (!formData.phone.trim()) errors.phone = 'Phone number is required';
+    else if (!/^\d{10}$/.test(formData.phone.trim())) errors.phone = 'Phone number must be exactly 10 digits';
+
+    if (!formData.role) errors.role = 'Role is required';
+
+    if (formData.role !== 'CEO' && !formData.department) errors.department = 'Department is required';
+
+    if (!formData.location.trim()) errors.location = 'Location is required';
+    else if (!nameRegex.test(formData.location.trim())) errors.location = 'Location must contain letters only';
+
+    if (!formData.username.trim()) errors.username = 'Username is required';
+
+    if (!formData.password) errors.password = 'Password is required';
+    else if (!passwordRegex.test(formData.password)) errors.password = 'Min 8 chars with 1 uppercase, 1 number, 1 special character';
+
+    if (!formData.confirm_password) errors.confirm_password = 'Please confirm your password';
+    else if (formData.password !== formData.confirm_password) errors.confirm_password = 'Passwords do not match';
+
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!validateForm()) return;
     const cleanedData = {
       ...formData,
       department: formData.role === 'CEO' ? null : formData.department,
@@ -122,6 +164,10 @@ const SignUp = () => {
       dispatch(clearError());
     }
 
+    if (formErrors[name]) {
+      setFormErrors((prev) => ({ ...prev, [name]: '' }));
+    }
+
     if (name === "role" && value === "ADMIN") {
       setFormData({
         ...formData,
@@ -141,12 +187,8 @@ const SignUp = () => {
     setShowPassword(!showPassword);
   };
 
-  return (
-    <AuthLayout
-      title="Join Ninja Media"
-      subtitle="Ninja Media Inventory and Expense Management"
-    >
-
+  const formContent = (
+    <>
       <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
         <Grid container spacing={3}>
           <Grid item xs={12} sm={6}>
@@ -157,6 +199,8 @@ const SignUp = () => {
               value={formData.firstName}
               onChange={handleChange}
               required
+              error={!!formErrors.firstName}
+              helperText={formErrors.firstName}
               variant="outlined"
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -170,6 +214,8 @@ const SignUp = () => {
               value={formData.lastName}
               onChange={handleChange}
               required
+              error={!!formErrors.lastName}
+              helperText={formErrors.lastName}
               variant="outlined"
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -184,6 +230,8 @@ const SignUp = () => {
               value={formData.email}
               onChange={handleChange}
               required
+              error={!!formErrors.email}
+              helperText={formErrors.email}
               variant="outlined"
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -196,6 +244,8 @@ const SignUp = () => {
               name="phone"
               value={formData.phone}
               onChange={handleChange}
+              error={!!formErrors.phone}
+              helperText={formErrors.phone}
               variant="outlined"
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -209,6 +259,8 @@ const SignUp = () => {
               name="role"
               value={formData.role}
               onChange={handleChange}
+              error={!!formErrors.role}
+              helperText={formErrors.role}
               required
               variant="outlined"
               size="small"
@@ -231,6 +283,8 @@ const SignUp = () => {
                 value={formData.department}
                 onChange={handleChange}
                 required
+                error={!!formErrors.department}
+                helperText={formErrors.department}
                 disabled={formData.role === "ADMIN"}
                 variant="outlined"
                 size="small"
@@ -255,6 +309,8 @@ const SignUp = () => {
                 value={formData.managerType}
                 onChange={handleChange}
                 required
+                error={!!formErrors.managerType}
+                helperText={formErrors.managerType}
                 variant="outlined"
                 size="small"
                 sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -277,6 +333,8 @@ const SignUp = () => {
                 name="managerId"
                 value={formData.managerId}
                 onChange={handleChange}
+                error={!!formErrors.managerId}
+                helperText={formErrors.managerId}
                 required
                 variant="outlined"
                 size="small"
@@ -299,6 +357,8 @@ const SignUp = () => {
               value={formData.location}
               onChange={handleChange}
               variant="outlined"
+              error={!!formErrors.location}
+              helperText={formErrors.location}
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
             />
@@ -310,6 +370,8 @@ const SignUp = () => {
               name="username"
               value={formData.username}
               onChange={handleChange}
+              error={!!formErrors.username}
+              helperText={formErrors.username}
               required
               variant="outlined"
               size="small"
@@ -325,6 +387,8 @@ const SignUp = () => {
               value={formData.password}
               onChange={handleChange}
               required
+              error={!!formErrors.password}
+              helperText={formErrors.password}
               variant="outlined"
               size="small"
               InputProps={{
@@ -348,6 +412,8 @@ const SignUp = () => {
               value={formData.confirm_password}
               onChange={handleChange}
               required
+              error={!!formErrors.confirm_password}
+              helperText={formErrors.confirm_password}
               variant="outlined"
               size="small"
               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
@@ -422,6 +488,80 @@ const SignUp = () => {
           Registration failed. Please try again.
         </Alert>
       </Snackbar>
+    </>
+  );
+
+  return isMobile ? (
+    <Box
+      sx={{
+        minHeight: '100dvh',
+        py: 0,
+        px: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'linear-gradient(180deg, #4a49c6 0%, #5958cf 100%)',
+      }}
+    >
+      <Box
+        sx={{
+          position: 'relative',
+          width: '100%',
+          minHeight: '100dvh',
+          bgcolor: '#f6f7fb',
+          overflow: 'hidden',
+          px: 4,
+          py: 4,
+        }}
+      >
+        <Box
+          sx={{
+            position: 'absolute',
+            insetY: 0,
+            left: 0,
+            width: 24,
+            background: 'linear-gradient(90deg, #4342be 0%, rgba(67, 66, 190, 0) 100%)',
+            pointerEvents: 'none',
+          }}
+        />
+
+        <Box
+          component="img"
+          src={loginIllustration}
+          alt="Sign Up"
+          sx={{
+            width: '100%',
+            maxWidth: 250,
+            display: 'block',
+            mx: 'auto',
+            mt: 1,
+            mb: 3,
+            filter: 'grayscale(8%)',
+          }}
+        />
+
+        <Typography
+          sx={{
+            fontSize: '2.4rem',
+            fontWeight: 800,
+            color: '#262733',
+            textAlign: 'center',
+            letterSpacing: '-0.02em',
+            mb: 3,
+          }}
+        >
+          Sign Up
+        </Typography>
+
+        {formContent}
+      </Box>
+    </Box>
+  ) : (
+    <AuthLayout
+      title="Join Ninja Media"
+      subtitle="Ninja Media Inventory and Expense Management"
+    >
+      {formContent}
     </AuthLayout>
   );
 };

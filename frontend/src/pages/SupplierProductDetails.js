@@ -20,6 +20,12 @@ import { authAPI } from "../services/api";
 import SupplierPageHeader from "../components/Supplier/SupplierPageHeader";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import Inventory2Icon from "@mui/icons-material/Inventory2";
+import StoreIcon from "@mui/icons-material/Store";
+import LocalShippingIcon from "@mui/icons-material/LocalShipping";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
+import AssignmentReturnIcon from "@mui/icons-material/AssignmentReturn";
+import LocalAtmIcon from "@mui/icons-material/LocalAtm";
 
 const SupplierProductDetails = () => {
     const { id } = useParams();
@@ -603,11 +609,121 @@ const SupplierProductDetails = () => {
 
             <Divider sx={{ my: 3 }} />
 
+            {/* 📦 Product Information (from supplier catalog) */}
+            {(() => {
+                const catalogProductInfo = parseJSON(product.purchaseOrder?.extra?.catalogProductInfo);
+                if (!catalogProductInfo) return null;
+
+                const orderDate = product.purchaseOrder?.orderDate;
+                const expectedDeliveryDate = (() => {
+                    if (!catalogProductInfo.expectedDeliveryDays || !orderDate) return null;
+                    const d = new Date(orderDate);
+                    d.setDate(d.getDate() + Number(catalogProductInfo.expectedDeliveryDays));
+                    return d;
+                })();
+                const formatDDMMYYYY = (d) => d ? d.toLocaleDateString('en-GB').replace(/\//g, '-') : null;
+
+                return (
+                    <Box sx={{ mb: 3, border: '1px solid #e0e0e0', borderRadius: 2, overflow: 'hidden' }}>
+                        <Box sx={{ px: 2, py: 1.25, bgcolor: '#0085db' }}>
+                            <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: '14px' }}>
+                                Product Information
+                            </Typography>
+                        </Box>
+                        <Grid container spacing={2} sx={{ p: 2 }}>
+                            {catalogProductInfo.productName && (
+                                <Grid item xs={6} sm={4}>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                        <Inventory2Icon sx={{ fontSize: 15, color: '#0085db' }} />
+                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                            Product Name
+                                        </Typography>
+                                    </Box>
+                                    <Typography variant="body2" sx={{ fontWeight: 700 }}>{catalogProductInfo.productName}</Typography>
+                                </Grid>
+                            )}
+                            {catalogProductInfo.supplierName && (
+                                <Grid item xs={6} sm={4}>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                        <StoreIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                            Supplier Name
+                                        </Typography>
+                                    </Box>
+                                    <Typography variant="body2" sx={{ fontWeight: 700 }}>{catalogProductInfo.supplierName}</Typography>
+                                </Grid>
+                            )}
+                            {catalogProductInfo.expectedDeliveryDays != null && (
+                                <Grid item xs={6} sm={4}>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                        <LocalShippingIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                            Expected Delivery
+                                        </Typography>
+                                    </Box>
+                                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                        {catalogProductInfo.expectedDeliveryDays} day(s)
+                                        {expectedDeliveryDate && (
+                                            <Typography component="span" variant="caption" sx={{ display: 'block', color: '#64748b', fontWeight: 600, mt: 0.2 }}>
+                                                by {formatDDMMYYYY(expectedDeliveryDate)}
+                                            </Typography>
+                                        )}
+                                    </Typography>
+                                </Grid>
+                            )}
+                            <Grid item xs={6} sm={4}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <VerifiedUserIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Warranty
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                    {catalogProductInfo.warranty
+                                        ? `${catalogProductInfo.warrantyValue || ''} ${(catalogProductInfo.warrantyUnit || '').toLowerCase()}${catalogProductInfo.warrantyValue > 1 ? 's' : ''}`.trim()
+                                        : 'Not Applicable'}
+                                </Typography>
+                            </Grid>
+                            <Grid item xs={6} sm={4}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <AssignmentReturnIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Return Policy
+                                    </Typography>
+                                </Box>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                    {catalogProductInfo.returnPolicy
+                                        ? `${catalogProductInfo.returnPolicyDays || 0} day(s)`
+                                        : 'Not Applicable'}
+                                </Typography>
+                            </Grid>
+                            <Grid item xs={6} sm={4}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.3 }}>
+                                    <LocalAtmIcon sx={{ fontSize: 15, color: '#0085db' }} />
+                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                                        Cash on Delivery
+                                    </Typography>
+                                </Box>
+                                <Chip
+                                    label={catalogProductInfo.cashOnDelivery ? 'Available' : 'Not Available'}
+                                    size="small"
+                                    sx={{
+                                        fontWeight: 700, fontSize: '11px',
+                                        bgcolor: catalogProductInfo.cashOnDelivery ? '#EBF9F1' : '#FEF2F2',
+                                        color: catalogProductInfo.cashOnDelivery ? '#10B981' : '#EF4444',
+                                    }}
+                                />
+                            </Grid>
+                        </Grid>
+                    </Box>
+                );
+            })()}
+
             {/* ================= EXTRA DETAILS SECTION ================= */}
             <Grid container spacing={2} mt={3}>
-
                 {/* ================= LEFT SIDE ================= */}
                 <Grid item xs={12} md={6}>
+
                     {(() => {
                         const extra = product.purchaseOrder?.extra || {};
                         const sections = [
@@ -624,18 +740,18 @@ const SupplierProductDetails = () => {
                                         {data.title || defaultTitle}
                                     </Typography>
                                     {Array.isArray(data.items) && data.items.map((it, j) => (
-                                        <Typography 
-                                            fontSize="13px" 
-                                            key={j} 
+                                        <Typography
+                                            fontSize="13px"
+                                            key={j}
                                             component="div"
-                                            dangerouslySetInnerHTML={{ __html: `• ${it.text}` }} 
+                                            dangerouslySetInnerHTML={{ __html: `• ${it.text}` }}
                                         />
                                     ))}
                                     {data.content && (
-                                        <Typography 
-                                            fontSize="13px" 
+                                        <Typography
+                                            fontSize="13px"
                                             component="div"
-                                            dangerouslySetInnerHTML={{ __html: data.content }} 
+                                            dangerouslySetInnerHTML={{ __html: data.content }}
                                         />
                                     )}
                                 </Box>
@@ -670,11 +786,11 @@ const SupplierProductDetails = () => {
                                     Additional Info
                                 </Typography>
                                 {additionalInfo.map((info, i) => (
-                                    <Typography 
-                                        fontSize="13px" 
-                                        key={i} 
+                                    <Typography
+                                        fontSize="13px"
+                                        key={i}
                                         component="div"
-                                        dangerouslySetInnerHTML={{ __html: `• ${info.label}: ${info.value}` }} 
+                                        dangerouslySetInnerHTML={{ __html: `• ${info.label}: ${info.value}` }}
                                     />
                                 ))}
                             </Box>

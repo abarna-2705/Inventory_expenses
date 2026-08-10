@@ -99,6 +99,18 @@ export const rejectSupplier = createAsyncThunk(
   }
 );
 
+export const sendSupplierPendingReason = createAsyncThunk(
+  'suppliers/sendSupplierPendingReason',
+  async ({ id, pendingReason }, { rejectWithValue }) => {
+    try {
+      const response = await supplierAPI.sendPendingReason(id, { pendingReason });
+      return response.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to save pending reason');
+    }
+  }
+);
+
 export const fetchPoItems = createAsyncThunk(
   'suppliers/fetchPoItems',
   async (_, { rejectWithValue }) => {
@@ -265,6 +277,23 @@ const supplierSlice = createSlice({
         }
       })
       .addCase(approveSupplier.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+      .addCase(sendSupplierPendingReason.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(sendSupplierPendingReason.fulfilled, (state, action) => {
+        state.loading = false;
+        const updatedSupplier = action.payload?.data?.supplier;
+        if (updatedSupplier) {
+          state.suppliers = state.suppliers.map((s) =>
+            s.id === updatedSupplier.id ? updatedSupplier : s
+          );
+        }
+      })
+      .addCase(sendSupplierPendingReason.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
       })

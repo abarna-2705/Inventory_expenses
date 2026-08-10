@@ -53,7 +53,11 @@ const userValidations = {
     body('email')
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password must be at least 6 characters long')
@@ -71,6 +75,10 @@ const userValidations = {
       .optional()
       .isIn(['CEO', 'ADMIN', 'MANAGER', 'STAFF', 'FINANCE', 'FINANCE_HEAD'])
       .withMessage('Role must be admin, manager, staff, or viewer'),
+    body('modulePermission')
+      .optional()
+      .isIn(['INVENTORY', 'EXPENSES', 'BOTH'])
+      .withMessage('Module permission must be INVENTORY, EXPENSES, or BOTH'),
     body('department')
       .custom((value, { req }) => {
         const role = req.body.role;
@@ -123,7 +131,11 @@ const userValidations = {
       .optional()
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail({ gmail_remove_dots: false }),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('firstName')
       .optional()
       .isLength({ min: 1, max: 50 })
@@ -181,7 +193,11 @@ const userValidations = {
       .optional()
       .isBoolean()
       .withMessage('isActive must be a boolean')
-      .toBoolean()
+      .toBoolean(),
+    body('modulePermission')
+      .optional()
+      .isIn(['INVENTORY', 'EXPENSES', 'BOTH'])
+      .withMessage('Module permission must be INVENTORY, EXPENSES, or BOTH')
   ],
 
   changePassword: [
@@ -222,7 +238,11 @@ const supplierValidations = {
       .optional({ checkFalsy: true })
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('phone')
       .if(body('isPoSupplier').custom(val => val !== true && val !== 'true'))
       .optional({ checkFalsy: true })
@@ -278,7 +298,11 @@ const supplierValidations = {
       .optional()
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('phone')
       .optional()
       .matches(/^(?:\+?\d{1,3})?[0-9]{7,15}$/)
@@ -329,7 +353,11 @@ const supplierAuthValidations = {
     body('email')
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('phone')
       .notEmpty()
       .withMessage('Contact number is required')
@@ -367,7 +395,11 @@ const supplierAuthValidations = {
       .optional()
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('password')
       .notEmpty()
       .withMessage('Password is required')
@@ -396,7 +428,11 @@ const supplierAuthValidations = {
       .optional()
       .isEmail()
       .withMessage('Please provide a valid email')
-      .normalizeEmail(),
+      .normalizeEmail({
+        gmail_remove_dots: false,
+        gmail_remove_subaddress: false,
+        all_lowercase: true   // keep lowercasing, just don't mangle the local part
+      }),
     body('phone')
       .optional()
       .matches(/^(?:[+]?[1-9]\d{0,15}|(?:\+?\d{1,3})?[0-9]{7,15})$/)

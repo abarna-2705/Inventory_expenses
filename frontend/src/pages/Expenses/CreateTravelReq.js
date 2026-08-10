@@ -288,7 +288,7 @@ const TravelExpensesReq = () => {
         // Validate each line item if it has a category or any other field filled
         lineItems.forEach((item, index) => {
             const hasAnyField = item.category || item.amount || item.from || item.to || item.ticketType || item.ticketTime || item.reqRequiredDate;
-            
+
             if (hasAnyField) {
                 if (!item.category) nextErrors[`category_${index}`] = `Line ${index + 1}: Category is required`;
                 if (!item.amount || parseFloat(item.amount) <= 0) nextErrors[`amount_${index}`] = `Line ${index + 1}: Valid amount is required`;
@@ -317,14 +317,14 @@ const TravelExpensesReq = () => {
         if (!isValid) {
             console.log('Validation Errors:', nextErrors);
             const missingFields = Object.values(nextErrors).join(', ');
-            setSnackbar({ 
-                open: true, 
-                message: `Please fix the following: ${missingFields}`, 
-                severity: 'error' 
+            setSnackbar({
+                open: true,
+                message: `Please fix the following: ${missingFields}`,
+                severity: 'error'
             });
             return;
         }
-        
+
         setIsSubmitting(true);
 
         try {
@@ -633,7 +633,7 @@ const TravelExpensesReq = () => {
 
                                                 <Divider sx={{ my: 2 }} />
 
-                                                
+
 
                                                 <Grid container spacing={2.2} mt={0.3}>
                                                     <Grid item xs={12} md={6}>
@@ -641,8 +641,8 @@ const TravelExpensesReq = () => {
                                                             <InputLabel>Priority</InputLabel>
                                                             <Select
                                                                 label="Priority"
-                                                                value={item.reqPriority || 'Medium'}
-                                                                onChange={(e) => handleLineItemChange(index, 'reqPriority', e.target.value)}
+                                                                value={formData.priority}
+                                                                onChange={(e) => handleFieldChange('priority', e.target.value)}
                                                             >
                                                                 {priorityOptions.map((priority) => (
                                                                     <MenuItem key={priority} value={priority}>{priority}</MenuItem>
@@ -650,6 +650,7 @@ const TravelExpensesReq = () => {
                                                             </Select>
                                                         </FormControl>
                                                     </Grid>
+
 
                                                     <Grid item xs={12} md={6}>
                                                         <TextField
@@ -675,15 +676,15 @@ const TravelExpensesReq = () => {
                                                                 : (existingFileName ? `Current: ${existingFileName}` : '');
 
                                                             return (
-                                                        <TextField
-                                                            fullWidth
-                                                            type="file"
-                                                            label="Upload Ticket Details (Optional)"
-                                                            onChange={(e) => handleLineItemChange(index, 'ticketDetailsFile', e.target.files?.[0] || null)}
-                                                            helperText={ticketHelperText}
-                                                            InputLabelProps={{ shrink: true }}
-                                                            inputProps={{ accept: '*' }}
-                                                        />
+                                                                <TextField
+                                                                    fullWidth
+                                                                    type="file"
+                                                                    label="Upload Ticket Details (Optional)"
+                                                                    onChange={(e) => handleLineItemChange(index, 'ticketDetailsFile', e.target.files?.[0] || null)}
+                                                                    helperText={ticketHelperText}
+                                                                    InputLabelProps={{ shrink: true }}
+                                                                    inputProps={{ accept: '*' }}
+                                                                />
                                                             );
                                                         })()}
                                                     </Grid>

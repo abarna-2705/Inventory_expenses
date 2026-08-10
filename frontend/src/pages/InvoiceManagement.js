@@ -50,6 +50,8 @@ const InvoiceManagement = () => {
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
+  const [deleteInvoiceDialogOpen, setDeleteInvoiceDialogOpen] = useState(false);
+  const [invoiceToDelete, setInvoiceToDelete] = useState(null);
 
   // Form fields
   const [formData, setFormData] = useState({
@@ -206,17 +208,30 @@ const InvoiceManagement = () => {
     }
   };
 
-  const handleDeleteInvoice = async (invoiceId) => {
-    if (window.confirm('Are you sure you want to delete this invoice?')) {
-      try {
-        await procurementAPI.deleteInvoice(invoiceId);
-        setInvoices((prevInvoices) =>
-          prevInvoices.filter((inv) => inv.id !== invoiceId)
-        );
-      } catch (err) {
-        setError(err.message || 'Failed to delete invoice');
-      }
+  const handleDeleteInvoice = (invoiceId) => {
+    const invoice = invoices.find((inv) => inv.id === invoiceId);
+    setInvoiceToDelete(invoice || { id: invoiceId });
+    setDeleteInvoiceDialogOpen(true);
+  };
+
+  const handleConfirmDeleteInvoice = async () => {
+    if (!invoiceToDelete) return;
+    try {
+      await procurementAPI.deleteInvoice(invoiceToDelete.id);
+      setInvoices((prevInvoices) =>
+        prevInvoices.filter((inv) => inv.id !== invoiceToDelete.id)
+      );
+    } catch (err) {
+      setError(err.message || 'Failed to delete invoice');
+    } finally {
+      setDeleteInvoiceDialogOpen(false);
+      setInvoiceToDelete(null);
     }
+  };
+
+  const handleCancelDeleteInvoice = () => {
+    setDeleteInvoiceDialogOpen(false);
+    setInvoiceToDelete(null);
   };
 
   const handleViewInvoice = (invoice) => {
@@ -656,6 +671,27 @@ const InvoiceManagement = () => {
           <Button onClick={() => setViewDialogOpen(false)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog
+        open={deleteInvoiceDialogOpen}
+        onClose={handleCancelDeleteInvoice}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Invoice</DialogTitle>
+        <DialogContent>
+          <Typography>
+            Delete invoice <strong>"{invoiceToDelete?.invoiceNumber || 'this invoice'}"</strong>? This action cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={handleCancelDeleteInvoice}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={handleConfirmDeleteInvoice}>
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
+      
     </Box>
   );
 };

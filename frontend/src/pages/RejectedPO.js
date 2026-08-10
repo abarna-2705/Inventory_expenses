@@ -45,6 +45,8 @@ import {
     Typography,
     Collapse,
     Pagination,
+    useMediaQuery,
+    useTheme,
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -69,8 +71,11 @@ import {
     rejectPurchaseOrder,
     updatePurchaseOrderStatus,
 } from '../store/slices/procurementSlice';
+import POanalytics from './POanalytics';
 
 const RejectedPO = () => {
+    const theme = useTheme();
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
 
     const [selectedOrders, setSelectedOrders] = useState(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
@@ -95,6 +100,18 @@ const RejectedPO = () => {
     const handleCloseSnackbar = (event, reason) => {
         if (reason === 'clickaway') return;
         setSnackbar(prev => ({ ...prev, open: false }));
+    };
+
+    const formatDialogDate = (value) => {
+        if (!value) return 'N/A';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return 'N/A';
+
+        const day = String(date.getDate()).padStart(2, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const year = date.getFullYear();
+
+        return `${day}-${month}-${year}`;
     };
 
     const dispatch = useDispatch();
@@ -321,163 +338,233 @@ const RejectedPO = () => {
 
                 <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
 
-                        <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}>
-                            <Table sx={{ minWidth: { xs: 300, md: 800 } }} aria-label="rejected purchase orders table">
-                                <TableHead sx={{
-                                    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-                                    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-                                }}>
-                                    <TableRow>
-                                        <TableCell sx={{ width: { xs: '30px', md: '50px' }, fontWeight: 800, py: 2, px: { xs: 1, md: 2 } }}>S.No</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>PR Number</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>PO No & Dept</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Order Date</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Supplier</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Ordered By</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Rejected By</TableCell>
-                                        <TableCell sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Items</TableCell>
-                                        <TableCell sx={{ fontWeight: 800 }}>Amount</TableCell>
-                                        <TableCell align="center" sx={{ fontWeight: 800, display: { xs: 'none', md: 'table-cell' } }}>Actions</TableCell>
-                                        <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: '40px' }}></TableCell>
-                                    </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                    {paginatedOrders.map((request, index) => {
-                                        const isExpanded = expandedPoId === request.id;
-                                        return (
-                                            <React.Fragment key={request.id}>
-                                                <TableRow hover sx={{ '&:hover': { bgcolor: 'rgba(0,0,0,0.02)' } }}>
-                                                    <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Typography variant="body2">{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
-                                                    </TableCell>
-                                                    <TableCell sx={{ px: { xs: 1, md: 2 } }}>
-                                                        <Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{request.poNumber || `PO-${request.id}`}</Typography>
-                                                        <Typography variant="caption" sx={{ color: '#64748b', fontSize: { xs: '0.65rem', md: '0.75rem' } }}>{request.department || 'Procurement'}</Typography>
-                                                    </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Typography variant="body2">{new Date(request.orderDate).toLocaleDateString()}</Typography>
-                                                    </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Typography variant="body2" sx={{ fontWeight: 600 }}>{request.supplier?.name || 'N/A'}</Typography>
-                                                    </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                                            <Avatar sx={{ width: 24, height: 24, fontSize: '0.75rem', bgcolor: 'primary.main' }}>{(request.orderedBy?.businessName || 'O').charAt(0)}</Avatar>
-                                                            <Typography variant="body2">{request.orderedBy?.businessName || 'N/A'}</Typography>
-                                                        </Box>
-                                                    </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Typography variant="body2">
-                                                            {(() => {
-                                                                const rejection = request.approvals?.find(a => a.status === 'REJECTED');
-                                                                if (rejection?.approver) {
-                                                                    return `${rejection.approver.firstName} ${rejection.approver.lastName}`;
-                                                                }
-                                                                return 'Unknown';
-                                                            })()}
-                                                        </Typography>
-                                                    </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0085db' }}>{request.items?.length || 0}</Typography>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#dc2626', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{formatCurrency(request.items?.[0]?.totalAmount)}</Typography>
-                                                    </TableCell>
-                                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                        <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
-                                                            <Tooltip title="View Details"><IconButton size="small" onClick={() => handleViewDetails(request)}><ViewIcon fontSize="small" /></IconButton></Tooltip>
-                                                            <Tooltip title="View PDF"><IconButton size="small" sx={{ color: '#E53935' }} onClick={() => handlePreviewPO(request.id)}><PictureAsPdfIcon fontSize="small" /></IconButton></Tooltip>
-                                                        </Box>
-                                                    </TableCell>
-                                                    <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
-                                                        <IconButton size="small" onClick={() => setExpandedPoId(isExpanded ? null : request.id)}>
-                                                            {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
-                                                        </IconButton>
-                                                    </TableCell>
-                                                </TableRow>
-                                                <TableRow>
-                                                    <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={11}>
-                                                        <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                            <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', md: 'none' } }}>
-                                                                <Grid container spacing={2}>
-                                                                    <Grid item xs={6}>
-                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
-                                                                    </Grid>
-                                                                    <Grid item xs={6}>
-                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Order Date</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{new Date(request.orderDate).toLocaleDateString()}</Typography>
-                                                                    </Grid>
-                                                                    <Grid item xs={12}>
-                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Supplier</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{request.supplier?.name || 'N/A'}</Typography>
-                                                                    </Grid>
-                                                                    <Grid item xs={12}>
-                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Rejected By</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#dc2626' }}>
-                                                                            {(() => {
-                                                                                const rejection = request.approvals?.find(a => a.status === 'REJECTED');
-                                                                                if (rejection?.approver) {
-                                                                                    return `${rejection.approver.firstName} ${rejection.approver.lastName}`;
-                                                                                }
-                                                                                return 'Unknown';
-                                                                            })()}
-                                                                        </Typography>
-                                                                    </Grid>
-                                                                    <Grid item xs={12}>
-                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase', mb: 1, display: 'block' }}>Actions</Typography>
-                                                                        <Stack direction="row" spacing={1} flexWrap="wrap">
-                                                                            <Button size="small" variant="outlined" onClick={() => handleViewDetails(request)} startIcon={<ViewIcon fontSize="small" />}>View</Button>
-                                                                            <Button size="small" variant="outlined" sx={{ color: '#E53935', borderColor: '#E53935' }} onClick={() => handlePreviewPO(request.id)} startIcon={<PictureAsPdfIcon fontSize="small" />}>PDF</Button>
-                                                                        </Stack>
-                                                                    </Grid>
+                    <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}>
+                        <Table sx={{ minWidth: { lg: 800 } }}>  {/* ← lg only */}
+                            <TableHead sx={{
+                                background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+                                '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+                            }}>
+                                <TableRow>
+                                    {/* S.No — always */}
+                                    <TableCell sx={{ width: { xs: '30px', md: '50px' }, fontWeight: 800, py: 2, px: { xs: 1, md: 2 } }}>S.No</TableCell>
+
+                                    {/* PR Number — tablet+ */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', sm: 'table-cell' } }}>PR Number</TableCell>
+
+                                    {/* PO No & Dept — always */}
+                                    <TableCell sx={{ fontWeight: 800, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>PO No & Dept</TableCell>
+
+                                    {/* Order Date — desktop only */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', lg: 'table-cell' } }}>Order Date</TableCell>
+
+                                    {/* Supplier — tablet+ */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', sm: 'table-cell' } }}>Supplier</TableCell>
+
+                                    {/* Ordered By — desktop only */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', lg: 'table-cell' } }}>Ordered By</TableCell>
+
+                                    {/* Rejected By — tablet+ */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', sm: 'table-cell' } }}>Rejected By</TableCell>
+
+                                    {/* Items — desktop only */}
+                                    <TableCell sx={{ fontWeight: 800, display: { xs: 'none', lg: 'table-cell' } }}>Items</TableCell>
+
+                                    {/* Amount — always */}
+                                    <TableCell sx={{ fontWeight: 800 }}>Amount</TableCell>
+
+                                    {/* Actions — desktop only */}
+                                    <TableCell align="center" sx={{ fontWeight: 800, display: { xs: 'none', lg: 'table-cell' } }}>Actions</TableCell>
+
+                                    {/* Expand toggle — mobile & tablet */}
+                                    <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, width: '40px' }} />
+                                </TableRow>
+                            </TableHead>
+
+                            <TableBody>
+                                {paginatedOrders.map((request, index) => {
+                                    const isExpanded = expandedPoId === request.id;
+                                    const rejectedBy = (() => {
+                                        const rejection = request.approvals?.find(a => a.status === 'REJECTED');
+                                        if (rejection?.approver) return `${rejection.approver.firstName} ${rejection.approver.lastName}`;
+                                        return 'Unknown';
+                                    })();
+
+                                    return (
+                                        <React.Fragment key={request.id}>
+                                            <TableRow hover sx={{ '&:hover': { bgcolor: 'rgba(0,0,0,0.02)' } }}>
+
+                                                {/* S.No — always */}
+                                                <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                    {(page - 1) * itemsPerPage + index + 1}
+                                                </TableCell>
+
+                                                {/* PR Number — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
+                                                    <Typography variant="body2">{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
+                                                </TableCell>
+
+                                                {/* PO No & Dept — always */}
+                                                <TableCell sx={{ px: { xs: 1, md: 2 } }}>
+                                                    <Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{request.poNumber || `PO-${request.id}`}</Typography>
+                                                    <Typography variant="caption" sx={{ color: '#64748b', fontSize: { xs: '0.65rem', md: '0.75rem' } }}>{request.department || 'Procurement'}</Typography>
+                                                </TableCell>
+
+                                                {/* Order Date — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                                                    <Typography variant="body2">{new Date(request.orderDate).toLocaleDateString()}</Typography>
+                                                </TableCell>
+
+                                                {/* Supplier — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
+                                                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{request.supplier?.name || 'N/A'}</Typography>
+                                                </TableCell>
+
+                                                {/* Ordered By — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                        <Avatar sx={{ width: 24, height: 24, fontSize: '0.75rem', bgcolor: 'primary.main' }}>
+                                                            {(request.orderedBy?.businessName || 'O').charAt(0)}
+                                                        </Avatar>
+                                                        <Typography variant="body2">{request.orderedBy?.businessName || 'N/A'}</Typography>
+                                                    </Box>
+                                                </TableCell>
+
+                                                {/* Rejected By — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
+                                                    <Typography variant="body2" sx={{ color: '#dc2626', fontWeight: 600 }}>{rejectedBy}</Typography>
+                                                </TableCell>
+
+                                                {/* Items — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0085db' }}>{request.items?.length || 0}</Typography>
+                                                </TableCell>
+
+                                                {/* Amount — always */}
+                                                <TableCell>
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#dc2626', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                        {formatCurrency(request.items?.[0]?.totalAmount)}
+                                                    </Typography>
+                                                </TableCell>
+
+                                                {/* Actions — desktop only */}
+                                                <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                                                    <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
+                                                        <Tooltip title="View Details"><IconButton size="small" onClick={() => handleViewDetails(request)}><ViewIcon fontSize="small" /></IconButton></Tooltip>
+                                                        <Tooltip title="View PDF"><IconButton size="small" sx={{ color: '#E53935' }} onClick={() => handlePreviewPO(request.id)}><PictureAsPdfIcon fontSize="small" /></IconButton></Tooltip>
+                                                    </Box>
+                                                </TableCell>
+
+                                                {/* Expand toggle — mobile & tablet */}
+                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
+                                                    <IconButton size="small" onClick={() => setExpandedPoId(isExpanded ? null : request.id)}>
+                                                        {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
+                                                    </IconButton>
+                                                </TableCell>
+
+                                            </TableRow>
+
+                                            {/* Expanded row — mobile & tablet */}
+                                            <TableRow>
+                                                <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={11}>
+                                                    <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                                                        <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', lg: 'none' } }}>
+                                                            <Grid container spacing={2}>
+
+                                                                {/* PR Number — mobile only */}
+                                                                <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
                                                                 </Grid>
-                                                            </Box>
-                                                        </Collapse>
-                                                    </TableCell>
-                                                </TableRow>
-                                            </React.Fragment>
-                                        );
-                                    })}
-                                </TableBody>
-                            </Table>
-                         </TableContainer>
-                         <Box sx={{
-                             p: 2,
-                             display: 'flex',
-                             justifyContent: 'space-between',
-                             alignItems: 'center',
-                             bgcolor: 'white',
-                             border: '1px solid #E2E8F0',
-                             borderTop: 'none',
-                             borderRadius: '0 0 12px 12px'
-                         }}>
-                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                 <Typography variant="body2" color="textSecondary">Rows per page:</Typography>
-                                 <Select
-                                     value={itemsPerPage}
-                                     onChange={(e) => { setItemsPerPage(e.target.value); setPage(1); }}
-                                     variant="outlined"
-                                     size="small"
-                                     sx={{ borderRadius: '8px', minWidth: '70px' }}
-                                 >
-                                     {[5, 10, 50, 100].map(val => <MenuItem key={val} value={val}>{val}</MenuItem>)}
-                                 </Select>
-                             </Box>
-                             <Pagination
-                                 count={Math.ceil(rejectedOrders.length / itemsPerPage)}
-                                 page={page}
-                                 onChange={(e, v) => setPage(v)}
-                                 color="primary"
-                                 shape="rounded"
-                                 sx={{ '& .MuiPaginationItem-root': { fontWeight: 600 } }}
-                             />
-                         </Box>
-                 </Paper>
+
+                                                                {/* Order Date — both mobile & tablet */}
+                                                                <Grid item xs={6} sm={4}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Order Date</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{new Date(request.orderDate).toLocaleDateString()}</Typography>
+                                                                </Grid>
+
+                                                                {/* Supplier — mobile only */}
+                                                                <Grid item xs={12} sx={{ display: { sm: 'none' } }}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Supplier</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{request.supplier?.name || 'N/A'}</Typography>
+                                                                </Grid>
+
+                                                                {/* Rejected By — mobile only */}
+                                                                <Grid item xs={12} sx={{ display: { sm: 'none' } }}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Rejected By</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#dc2626' }}>{rejectedBy}</Typography>
+                                                                </Grid>
+
+                                                                {/* Ordered By — both mobile & tablet */}
+                                                                <Grid item xs={12} sm={4}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Ordered By</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{request.orderedBy?.businessName || 'N/A'}</Typography>
+                                                                </Grid>
+
+                                                                {/* Items — both mobile & tablet */}
+                                                                <Grid item xs={6} sm={4}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Items</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#0085db' }}>{request.items?.length || 0}</Typography>
+                                                                </Grid>
+
+                                                                {/* Actions */}
+                                                                <Grid item xs={12}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase', mb: 1, display: 'block' }}>Actions</Typography>
+                                                                    <Stack direction="row" spacing={1} flexWrap="wrap">
+                                                                        <Button size="small" variant="outlined" onClick={() => handleViewDetails(request)} startIcon={<ViewIcon fontSize="small" />}>View</Button>
+                                                                        <Button size="small" variant="outlined" sx={{ color: '#E53935', borderColor: '#E53935' }} onClick={() => handlePreviewPO(request.id)} startIcon={<PictureAsPdfIcon fontSize="small" />}>PDF</Button>
+                                                                    </Stack>
+                                                                </Grid>
+
+                                                            </Grid>
+                                                        </Box>
+                                                    </Collapse>
+                                                </TableCell>
+                                            </TableRow>
+
+                                        </React.Fragment>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                    </TableContainer>
+                    <Box sx={{
+                        p: 2,
+                        display: 'flex',
+                        flexDirection: { xs: isUltraCompact ? 'column' : 'row', sm: 'row' },
+                        gap: isUltraCompact ? 2 : 0,
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        bgcolor: 'white',
+                        border: '1px solid #E2E8F0',
+                        borderTop: 'none',
+                        borderRadius: '0 0 12px 12px'
+                    }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Typography variant="body2" color="textSecondary">Rows per page:</Typography>
+                            <Select
+                                value={itemsPerPage}
+                                onChange={(e) => { setItemsPerPage(e.target.value); setPage(1); }}
+                                variant="outlined"
+                                size="small"
+                                sx={{ borderRadius: '8px', minWidth: '70px' }}
+                            >
+                                {[5, 10, 50, 100].map(val => <MenuItem key={val} value={val}>{val}</MenuItem>)}
+                            </Select>
+                        </Box>
+                        <Pagination
+                            count={Math.ceil(rejectedOrders.length / itemsPerPage)}
+                            page={page}
+                            onChange={(e, v) => setPage(v)}
+                            color="primary"
+                            shape="rounded"
+                            sx={{ '& .MuiPaginationItem-root': { fontWeight: 600 } }}
+                        />
+                    </Box>
+
+                </Paper>
 
 
-
+                <POanalytics />
 
                 {/* Details Dialog */}
                 <Dialog open={detailsOpen} onClose={handleCloseDetails} maxWidth="md" fullWidth>
@@ -499,7 +586,7 @@ const RejectedPO = () => {
                                             <Typography variant="body2" color="textSecondary">
                                                 <strong>Ordered Date:</strong>
                                             </Typography>
-                                            <Typography variant="body1">{selectedOrders.orderDate}</Typography>
+                                            <Typography variant="body1">{formatDialogDate(selectedOrders.orderDate)}</Typography>
                                         </Grid>
                                         <Grid item xs={12} sm={6}>
                                             <Typography variant="body2" color="textSecondary">
@@ -558,10 +645,10 @@ const RejectedPO = () => {
                                     <TableContainer>
                                         <Table size="small">
                                             <TableHead sx={{
-    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-}}>
-    <TableRow>
+                                                background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+                                                '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+                                            }}>
+                                                <TableRow>
                                                     <TableCell rowSpan={2}>Description</TableCell>
                                                     <TableCell rowSpan={2} align="right">Quantity</TableCell>
                                                     <TableCell rowSpan={2} align="right">Unit Price</TableCell>
@@ -619,124 +706,125 @@ const RejectedPO = () => {
                                                 {items.map((item, idx) => {
                                                     const isExpanded = expandedDialogItemIndex === idx;
                                                     return (
-                                                    <>
-                                                        <TableRow key={idx}>
-                                                            <TableCell>{item.itemDescription}</TableCell>
-                                                            <TableCell align="right">{item.quantity}</TableCell>
-                                                            <TableCell align="right">{formatCurrency(item.unitPrice)}</TableCell>
-                                                            <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{item.gstRate}%</TableCell>
+                                                        <>
+                                                            <TableRow key={idx}>
+                                                                <TableCell>{item.itemDescription}</TableCell>
+                                                                <TableCell align="right">{item.quantity}</TableCell>
+                                                                <TableCell align="right">{formatCurrency(item.unitPrice)}</TableCell>
+                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{item.gstRate}%</TableCell>
 
-                                                            {showCGSTSGST && (
-                                                                <>
-                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.cgstAmount || 0)}</TableCell>
-                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.sgstAmount || 0)}</TableCell>
-                                                                </>
-                                                            )}
+                                                                {showCGSTSGST && (
+                                                                    <>
+                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.cgstAmount || 0)}</TableCell>
+                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.sgstAmount || 0)}</TableCell>
+                                                                    </>
+                                                                )}
 
-                                                            {showIGST && (
-                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.igstAmount || 0)}</TableCell>
-                                                            )}
+                                                                {showIGST && (
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.igstAmount || 0)}</TableCell>
+                                                                )}
 
-                                                            {/* Discount */}
-                                                            {showDiscountWithTax && (
-                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                                    {formatCurrency(item.taxDiscountAmount || 0)}
+                                                                {/* Discount */}
+                                                                {showDiscountWithTax && (
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                                        {formatCurrency(item.taxDiscountAmount || 0)}
+                                                                    </TableCell>
+                                                                )}
+                                                                {showDiscountWithoutTax && (
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                                        {formatCurrency(item.discountAmount || 0)}
+                                                                    </TableCell>
+                                                                )}
+
+                                                                {/* Extra Charges */}
+                                                                {showExtraWithTax && (
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                                        {formatCurrency(item.taxExtraChargeAmount || 0)}
+                                                                    </TableCell>
+                                                                )}
+                                                                {showExtraWithoutTax && (
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                                        {formatCurrency(item.extraChargeAmount || 0)}
+                                                                    </TableCell>
+                                                                )}
+
+                                                                <TableCell align="right">
+                                                                    {formatCurrency(item.totalAmount)}
                                                                 </TableCell>
-                                                            )}
-                                                            {showDiscountWithoutTax && (
-                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                                    {formatCurrency(item.discountAmount || 0)}
+                                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
+                                                                    <IconButton size="small" onClick={() => setExpandedDialogItemIndex(isExpanded ? null : idx)}>
+                                                                        {isExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+                                                                    </IconButton>
                                                                 </TableCell>
-                                                            )}
-
-                                                            {/* Extra Charges */}
-                                                            {showExtraWithTax && (
-                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                                    {formatCurrency(item.taxExtraChargeAmount || 0)}
-                                                                </TableCell>
-                                                            )}
-                                                            {showExtraWithoutTax && (
-                                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                                    {formatCurrency(item.extraChargeAmount || 0)}
-                                                                </TableCell>
-                                                            )}
-
-                                                            <TableCell align="right">
-                                                                {formatCurrency(item.totalAmount)}
-                                                            </TableCell>
-                                                            <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
-                                                                <IconButton size="small" onClick={() => setExpandedDialogItemIndex(isExpanded ? null : idx)}>
-                                                                    {isExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
-                                                                </IconButton>
-                                                            </TableCell>
-                                                        </TableRow>
-                                                        <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
-                                                            <TableCell colSpan={5} sx={{ p: 0 }}>
-                                                                <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                                <Box sx={{ p: 2 }}>
-                                                                    <Typography variant="caption" color="textSecondary" display="block" gutterBottom>
-                                                                        GST / Charges:
-                                                                    </Typography>
-                                                                    <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-                                                                        GST: {item.gstRate || 0}%
-                                                                        {showCGSTSGST ? ` | CGST: ${formatCurrency(item.cgstAmount || 0)} | SGST: ${formatCurrency(item.sgstAmount || 0)}` : ''}
-                                                                        {showIGST ? ` | IGST: ${formatCurrency(item.igstAmount || 0)}` : ''}
-                                                                    </Typography>
-                                                                    {(showDiscountWithTax || showDiscountWithoutTax || showExtraWithTax || showExtraWithoutTax) && (
-                                                                        <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-                                                                            {showDiscountWithTax ? `Discount (With Tax): ${formatCurrency(item.taxDiscountAmount || 0)} ` : ''}
-                                                                            {showDiscountWithoutTax ? `Discount (Without Tax): ${formatCurrency(item.discountAmount || 0)} ` : ''}
-                                                                            {showExtraWithTax ? `Extra (With Tax): ${formatCurrency(item.taxExtraChargeAmount || 0)} ` : ''}
-                                                                            {showExtraWithoutTax ? `Extra (Without Tax): ${formatCurrency(item.extraChargeAmount || 0)}` : ''}
-                                                                        </Typography>
-                                                                    )}
-                                                                    {/* Remarks */}
-                                                                    {item.remarks && (
-                                                                        <Box sx={{ mb: 2 }}>
-                                                                            <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
-                                                                                Remarks:
-                                                                            </Typography>
-                                                                            <Typography variant="body2">{item.remarks}</Typography>
-                                                                        </Box>
-                                                                    )}
-
-                                                                    {item.purchaseImage && (
-                                                                        <Box sx={{ mb: 2 }}>
+                                                            </TableRow>
+                                                            <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
+                                                                <TableCell colSpan={5} sx={{ p: 0 }}>
+                                                                    <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                                                                        <Box sx={{ p: 2 }}>
                                                                             <Typography variant="caption" color="textSecondary" display="block" gutterBottom>
-                                                                                Purchase Image:
+                                                                                GST / Charges:
                                                                             </Typography>
-                                                                            <img
-                                                                                src={`${apiUrl}/${item.purchaseImage}`}
-                                                                                alt={item.itemDescription}
-                                                                                style={{
-                                                                                    maxWidth: '100px',
-                                                                                    maxHeight: '100px',
-                                                                                    borderRadius: '4px',
-                                                                                    boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-                                                                                    cursor: 'pointer'
-                                                                                }}
-                                                                                onClick={() => window.open(`${apiUrl}/${item.purchaseImage}`, '_blank')}
-                                                                            />
-                                                                        </Box>
-                                                                    )}
-
-                                                                    {item.imgUrl && (
-                                                                        <Box sx={{ mb: 2 }}>
-                                                                            <Typography variant="caption" color="textSecondary" display="block" gutterBottom>
-                                                                                Image URL:
+                                                                            <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                                                                                GST: {item.gstRate || 0}%
+                                                                                {showCGSTSGST ? ` | CGST: ${formatCurrency(item.cgstAmount || 0)} | SGST: ${formatCurrency(item.sgstAmount || 0)}` : ''}
+                                                                                {showIGST ? ` | IGST: ${formatCurrency(item.igstAmount || 0)}` : ''}
                                                                             </Typography>
-                                                                            <a href={item.imgUrl} target="_blank" rel="noopener noreferrer" style={{ color: "blue", textDecoration: "underline" }}>
-                                                                                View Image
-                                                                            </a>
-                                                                        </Box>
-                                                                    )}
-                                                                </Box>
-                                                                </Collapse>
-                                                            </TableCell>
+                                                                            {(showDiscountWithTax || showDiscountWithoutTax || showExtraWithTax || showExtraWithoutTax) && (
+                                                                                <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
+                                                                                    {showDiscountWithTax ? `Discount (With Tax): ${formatCurrency(item.taxDiscountAmount || 0)} ` : ''}
+                                                                                    {showDiscountWithoutTax ? `Discount (Without Tax): ${formatCurrency(item.discountAmount || 0)} ` : ''}
+                                                                                    {showExtraWithTax ? `Extra (With Tax): ${formatCurrency(item.taxExtraChargeAmount || 0)} ` : ''}
+                                                                                    {showExtraWithoutTax ? `Extra (Without Tax): ${formatCurrency(item.extraChargeAmount || 0)}` : ''}
+                                                                                </Typography>
+                                                                            )}
+                                                                            {/* Remarks */}
+                                                                            {item.remarks && (
+                                                                                <Box sx={{ mb: 2 }}>
+                                                                                    <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
+                                                                                        Remarks:
+                                                                                    </Typography>
+                                                                                    <Typography variant="body2">{item.remarks}</Typography>
+                                                                                </Box>
+                                                                            )}
 
-                                                        </TableRow>
-                                                    </>
-                                                    );})
+                                                                            {item.purchaseImage && (
+                                                                                <Box sx={{ mb: 2 }}>
+                                                                                    <Typography variant="caption" color="textSecondary" display="block" gutterBottom>
+                                                                                        Purchase Image:
+                                                                                    </Typography>
+                                                                                    <img
+                                                                                        src={`${apiUrl}/${item.purchaseImage}`}
+                                                                                        alt={item.itemDescription}
+                                                                                        style={{
+                                                                                            maxWidth: '100px',
+                                                                                            maxHeight: '100px',
+                                                                                            borderRadius: '4px',
+                                                                                            boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+                                                                                            cursor: 'pointer'
+                                                                                        }}
+                                                                                        onClick={() => window.open(`${apiUrl}/${item.purchaseImage}`, '_blank')}
+                                                                                    />
+                                                                                </Box>
+                                                                            )}
+
+                                                                            {item.imgUrl && (
+                                                                                <Box sx={{ mb: 2 }}>
+                                                                                    <Typography variant="caption" color="textSecondary" display="block" gutterBottom>
+                                                                                        Image URL:
+                                                                                    </Typography>
+                                                                                    <a href={item.imgUrl} target="_blank" rel="noopener noreferrer" style={{ color: "blue", textDecoration: "underline" }}>
+                                                                                        View Image
+                                                                                    </a>
+                                                                                </Box>
+                                                                            )}
+                                                                        </Box>
+                                                                    </Collapse>
+                                                                </TableCell>
+
+                                                            </TableRow>
+                                                        </>
+                                                    );
+                                                })
 
                                                 }
                                             </TableBody>

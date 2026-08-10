@@ -19,6 +19,7 @@ import {
   Chip,
   Alert,
   CircularProgress,
+  Dialog,DialogTitle, DialogActions,DialogContent
 } from '@mui/material';
 import { notificationContactsAPI } from '../../services/api';
 
@@ -47,6 +48,9 @@ const NotificationManagement = () => {
   const [editingId, setEditingId] = useState(null);
   const [phoneForm, setPhoneForm] = useState(initialPhoneForm);
   const [emailForm, setEmailForm] = useState(initialEmailForm);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [pendingDeleteContact, setPendingDeleteContact] = useState(null);
+  const [isDeletingContact, setIsDeletingContact] = useState(false);
 
   const loadContacts = useCallback(async () => {
     try {
@@ -126,13 +130,17 @@ const NotificationManagement = () => {
     }
   };
 
-  const handleDelete = async (contactId) => {
+  const handleDelete = (contactId) => {
     setFeedback(null);
-    const confirmDelete = window.confirm('Are you sure you want to remove this contact?');
-    if (!confirmDelete) {
-      return;
-    }
+    const contact = contacts.find((c) => c.id === contactId);
+    setPendingDeleteContact(contact || { id: contactId });
+    setDeleteConfirmOpen(true);
+  };
 
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteContact) return;
+    const contactId = pendingDeleteContact.id;
+    setIsDeletingContact(true);
     try {
       await notificationContactsAPI.remove(contactId);
       setFeedback({ type: 'success', message: 'Contact removed successfully.' });
@@ -143,7 +151,16 @@ const NotificationManagement = () => {
     } catch (error) {
       console.error('Failed to delete contact', error);
       setFeedback({ type: 'error', message: error.response?.data?.message || 'Failed to delete contact.' });
+    } finally {
+      setIsDeletingContact(false);
+      setDeleteConfirmOpen(false);
+      setPendingDeleteContact(null);
     }
+  };
+
+  const handleCancelDelete = () => {
+    setDeleteConfirmOpen(false);
+    setPendingDeleteContact(null);
   };
 
   const handleSubmit = async (event) => {
@@ -318,10 +335,10 @@ const NotificationManagement = () => {
 
   return (
     <Box sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-      <Paper elevation={0} sx={{ 
-        p: 4, 
-        mb: 4, 
-        borderRadius: '16px', 
+      <Paper elevation={0} sx={{
+        p: 4,
+        mb: 4,
+        borderRadius: '16px',
         border: '1px solid #EAEFF4',
         background: 'linear-gradient(135deg, #ffffff 0%, #f9f9ff 100%)',
         boxShadow: '0 4px 20px 0 rgba(0,0,0,0.03)'
@@ -342,15 +359,15 @@ const NotificationManagement = () => {
             name="contact-type-view"
             sx={{ mb: 2 }}
           >
-            <FormControlLabel 
-              value="phone" 
-              control={<Radio sx={{ color: '#0085db', '&.Mui-checked': { color: '#0085db' } }} />} 
-              label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600, fontSize: '15px', color: '#2A3547' }}>Mobile Number</Typography>} 
+            <FormControlLabel
+              value="phone"
+              control={<Radio sx={{ color: '#0085db', '&.Mui-checked': { color: '#0085db' } }} />}
+              label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600, fontSize: '15px', color: '#2A3547' }}>Mobile Number</Typography>}
             />
-            <FormControlLabel 
-              value="email" 
-              control={<Radio sx={{ color: '#0085db', '&.Mui-checked': { color: '#0085db' } }} />} 
-              label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600, fontSize: '15px', color: '#2A3547' }}>Email Address</Typography>} 
+            <FormControlLabel
+              value="email"
+              control={<Radio sx={{ color: '#0085db', '&.Mui-checked': { color: '#0085db' } }} />}
+              label={<Typography sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontWeight: 600, fontSize: '15px', color: '#2A3547' }}>Email Address</Typography>}
             />
           </RadioGroup>
 
@@ -364,15 +381,15 @@ const NotificationManagement = () => {
             <Stack spacing={3}>
               {viewType === 'phone' ? renderPhoneForm() : renderEmailForm()}
               <Stack direction="row" spacing={2} sx={{ pt: 1 }}>
-                <Button 
-                  type="submit" 
-                  variant="contained" 
+                <Button
+                  type="submit"
+                  variant="contained"
                   disabled={submitting}
-                  sx={{ 
-                    borderRadius: '8px', 
-                    textTransform: 'none', 
-                    fontWeight: 700, 
-                    px: 4, 
+                  sx={{
+                    borderRadius: '8px',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    px: 4,
                     py: 1.25,
                     bgcolor: '#0085db',
                     boxShadow: '0 4px 14px 0 rgba(0, 133, 219, 0.39)',
@@ -387,11 +404,11 @@ const NotificationManagement = () => {
                   variant="outlined"
                   onClick={resetForms}
                   disabled={submitting}
-                  sx={{ 
-                    borderRadius: '8px', 
-                    textTransform: 'none', 
-                    fontWeight: 700, 
-                    px: 4, 
+                  sx={{
+                    borderRadius: '8px',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    px: 4,
                     py: 1.25,
                     color: '#5A6A85',
                     borderColor: '#EAEFF4',
@@ -468,40 +485,40 @@ const NotificationManagement = () => {
                       <Stack direction="row" spacing={1} flexWrap="wrap">
                         {contact.contactType === 'phone'
                           ? contact.allowWhatsApp && (
-                            <Chip 
-                              label="WhatsApp" 
-                              size="small" 
-                              sx={{ 
-                                bgcolor: '#ECF2FF', 
-                                color: '#0085db', 
-                                fontWeight: 700, 
+                            <Chip
+                              label="WhatsApp"
+                              size="small"
+                              sx={{
+                                bgcolor: '#ECF2FF',
+                                color: '#0085db',
+                                fontWeight: 700,
                                 fontFamily: "'Plus Jakarta Sans', sans-serif",
                                 borderRadius: '6px'
-                              }} 
+                              }}
                             />
                           )
-                          : <Chip 
-                              label="Email" 
-                              size="small" 
-                              sx={{ 
-                                bgcolor: '#FDEDE8', 
-                                color: '#FA896B', 
-                                fontWeight: 700, 
-                                fontFamily: "'Plus Jakarta Sans', sans-serif",
-                                borderRadius: '6px'
-                              }} 
-                            />}
+                          : <Chip
+                            label="Email"
+                            size="small"
+                            sx={{
+                              bgcolor: '#FDEDE8',
+                              color: '#FA896B',
+                              fontWeight: 700,
+                              fontFamily: "'Plus Jakarta Sans', sans-serif",
+                              borderRadius: '6px'
+                            }}
+                          />}
                       </Stack>
                     </TableCell>
                     <TableCell align="right" sx={{ pr: 3 }}>
                       <Stack direction="row" spacing={1} justifyContent="flex-end">
-                        <Button 
-                          variant="outlined" 
-                          size="small" 
+                        <Button
+                          variant="outlined"
+                          size="small"
                           onClick={() => handleEdit(contact)}
-                          sx={{ 
-                            borderRadius: '6px', 
-                            textTransform: 'none', 
+                          sx={{
+                            borderRadius: '6px',
+                            textTransform: 'none',
                             fontWeight: 600,
                             fontFamily: "'Plus Jakarta Sans', sans-serif",
                             borderColor: '#EAEFF4',
@@ -516,9 +533,9 @@ const NotificationManagement = () => {
                           color="error"
                           size="small"
                           onClick={() => handleDelete(contact.id)}
-                          sx={{ 
-                            borderRadius: '6px', 
-                            textTransform: 'none', 
+                          sx={{
+                            borderRadius: '6px',
+                            textTransform: 'none',
                             fontWeight: 600,
                             fontFamily: "'Plus Jakarta Sans', sans-serif",
                             borderColor: '#FDEDE8',
@@ -535,6 +552,41 @@ const NotificationManagement = () => {
               </TableBody>
             </Table>
           )}
+          <Dialog
+            open={deleteConfirmOpen}
+            onClose={handleCancelDelete}
+            maxWidth="xs"
+            fullWidth
+            PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+          >
+            <DialogTitle sx={{ fontWeight: 800, color: '#2A3547', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+              Remove Contact?
+            </DialogTitle>
+            <DialogContent>
+              <Typography sx={{ color: '#5A6A85', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                Are you sure you want to remove{' '}
+                <strong>{pendingDeleteContact?.name || 'this contact'}</strong> from your notification list?
+              </Typography>
+            </DialogContent>
+            <DialogActions sx={{ p: 2, gap: 1 }}>
+              <Button
+                onClick={handleCancelDelete}
+                disabled={isDeletingContact}
+                sx={{ color: '#5A6A85', fontWeight: 700, textTransform: 'none', fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="contained"
+                color="error"
+                onClick={handleConfirmDelete}
+                disabled={isDeletingContact}
+                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 700, fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+              >
+                {isDeletingContact ? 'Removing...' : 'Remove Contact'}
+              </Button>
+            </DialogActions>
+          </Dialog>
         </Stack>
       </Paper>
     </Box>

@@ -40,7 +40,9 @@ import {
     Collapse,
     useMediaQuery,
     useTheme,
-    Pagination
+    Pagination,
+    Menu,
+    Divider
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -53,7 +55,9 @@ import {
     Download as DownloadIcon,
     Search as SearchIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
-    KeyboardArrowUp as KeyboardArrowUpIcon
+    KeyboardArrowUp as KeyboardArrowUpIcon,
+    SwapVert as SwapVertIcon,
+    Check as CheckIcon
 } from '@mui/icons-material';
 import { Search, MapPin, Building2, MapPinned, Hash, Download, Plus } from 'lucide-react';
 import {
@@ -71,10 +75,10 @@ import NinjaLogo from '../assets/images/Ninja_media_logo.png';
 import api from '../services/api';
 import * as XLSX from "xlsx";
 import { downloadBlob } from '../utils/mobileDownload';
-// import { Pagination } from 'flowbite-react';
+import BuildIcon from '@mui/icons-material/Build';
+import Horepairworkflowdialog from '../components/Horepairworkflowdialog';
 
 const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
-
 
 
 const ViewLocationsIcon = ({ size = 24, color = "currentColor", ...props }) => (
@@ -232,7 +236,7 @@ const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
             </Box>
 
             <CardContent sx={{ position: 'relative', zIndex: 1, p: '24px', height: '100%', display: 'flex', flexDirection: 'column' }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'start', mb: 3 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'start', mb: { xs: '15px', sm: '24px' } }}>
                     <Box
                         sx={{
                             width: 44,
@@ -257,7 +261,7 @@ const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
                 </Box>
 
                 <Box>
-                    <Typography variant="body2" sx={{ opacity: 0.85, fontWeight: 400, fontSize: '16px' }}>
+                    <Typography variant="body2" sx={{ opacity: 0.85, fontWeight: 400, fontSize: { xs: '14px', sm: '16px' } }}>
                         {title}
                     </Typography>
                 </Box>
@@ -272,7 +276,212 @@ const HoAssetsDetails = () => {
     const allAssetsSectionRef = useRef(null);
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+    const isTablet = useMediaQuery(theme.breakpoints.between('sm', 'lg'));
     const [expandedRow, setExpandedRow] = useState(null);
+    // Multi-step workflow dialog state
+    const [openRepairWorkflowDialog, setOpenRepairWorkflowDialog] = useState(false);
+    const [activeRepair, setActiveRepair] = useState(null);
+
+    const isRepairCreatorStaff = (repair) =>
+        user?.role === 'STAFF' && Number(repair?.created_by) === Number(user?.id);
+
+    // Only the person the asset is assigned to can raise a NEW repair request for it.
+    const canRaiseRepairFor = (asset) =>
+        Number(asset?.assigned_to) === Number(user?.id);
+
+    const REPAIR_STEP_COLORS = {
+        'Pending': '#FFAE1F', 'Quote Review': '#5D87FF',
+        'Accounts Pre-Approval': '#5D87FF',
+        'Payment Pending': '#FF9900', 'Invoice Pending': '#0085db',
+        'Accounts Final Approval': '#5D87FF', 'Invoice Review': '#5D87FF', 'Repaired': '#13DEB9',
+        'Returned': '#13DEB9', 'Unrepairable': '#FA896B',
+        'Rejected': '#FA896B'
+    };
+    const REPAIR_STEP_BG = {
+        'Pending': '#FEF5E5', 'Quote Review': '#ECF2FF',
+        'Accounts Pre-Approval': '#ECF2FF',
+        'Payment Pending': '#FFF4E5', 'Invoice Pending': '#E8F4FD',
+        'Accounts Final Approval': '#ECF2FF', 'Invoice Review': '#ECF2FF', 'Repaired': '#EBF9F1',
+        'Returned': '#EBF9F1', 'Unrepairable': '#FDE9E9',
+        'Rejected': '#FDE9E9'
+    };
+
+    const getRepairUserName = (id) => {
+        if (!id) return null;
+        const found = assetUsers.find(u => Number(u.id) === Number(id));
+        return found ? `${found.firstName} ${found.lastName}` : null;
+    };
+
+    const formatRepairDateTime = (date) => {
+        if (!date) return null;
+        const d = new Date(date);
+        if (isNaN(d)) return null;
+        return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    };
+
+    const REPAIR_WORKFLOW_STEPS = [
+        { status: 'Manager Approval', title: 'Manager Approval', staffOnly: true },
+        { status: 'Assigned Approval', title: 'Assigned By Approval' },
+        { status: 'Pending', title: 'Quotes Uploaded' },
+        { status: 'Admin Quote Review', title: 'Admin Approved' },
+        { status: 'Quote Review', title: 'Quote Selected' },
+        { status: 'Payment Verification', title: 'Payment Verification' },
+        { status: 'Invoice Pending', title: 'Invoice Uploaded' },
+        { status: 'Accounts Final Approval', title: 'Accounts Final Approved' },
+        { status: 'Pending Return', title: 'Asset Returned' },
+    ];
+
+    const buildRepairSteps = (r) => {
+        const hideDetails = isRepairCreatorStaff(r);
+        const isRejected = r.repair_status === 'Rejected';
+        const isUnrepairable = r.repair_status === 'Unrepairable';
+        const isFinal = ['Returned', 'Unrepairable', 'Rejected'].includes(r.repair_status);
+        const normalizedStatus = r.repair_status === 'Sent' ? 'Manager Approval' : r.repair_status;
+
+        const raisedStep = {
+            key: 'raised', title: 'Repair Requested',
+            detail: r.issue_description, date: r.sent_date, done: true, color: '#5D87FF'
+        };
+
+        if (hideDetails) {
+            return [
+                raisedStep,
+                { key: 'admin', title: 'Admin Approved', detail: r.admin_approved_at ? 'Approved' : 'Pending', date: r.admin_approved_at, done: !!r.admin_approved_at, color: '#0085db' },
+                { key: 'repaired', title: isRejected ? 'Rejected' : (isUnrepairable ? 'Marked Unrepairable' : 'Repaired'), detail: isRejected ? (r.remarks || 'Request was rejected') : (r.actual_return_date ? `Completed on ${formatRepairDateTime(r.actual_return_date)}` : (isFinal ? 'Completed' : 'Pending')), date: isRejected ? (r.updated_at || r.updatedAt) : r.actual_return_date, done: isFinal, color: (isUnrepairable || isRejected) ? '#FA896B' : '#13DEB9' }
+            ];
+        }
+
+        const workflowSteps = REPAIR_WORKFLOW_STEPS.filter(s => !s.staffOnly || r.created_by_role === 'STAFF');
+        const statusSequence = workflowSteps.map(s => s.status).concat(['Returned']);
+        const currentIndex = statusSequence.indexOf(normalizedStatus);
+
+        let rejectedWorkflowIndex = -1;
+        if (isRejected) {
+            const rejectedRole = r.rejectedByUser?.role?.toUpperCase();
+            if (rejectedRole === 'ADMIN') {
+                rejectedWorkflowIndex = workflowSteps.findIndex(s => s.status === 'Pending');
+            } else if (rejectedRole === 'MANAGER' && r.accounts_rejected_by) {
+                if (r.accounts_approved_by || r.repair_status === 'Accounts Final Approval' || r.invoice_document) {
+                    rejectedWorkflowIndex = workflowSteps.findIndex(s => s.status === 'Accounts Final Approval');
+                } else {
+                    rejectedWorkflowIndex = workflowSteps.findIndex(s => s.status === 'Accounts Pre-Approval');
+                }
+            } else if (r.assigned_by_approved_by === null || r.assigned_by_approved_by === undefined) {
+                rejectedWorkflowIndex = workflowSteps.findIndex(s => s.status === 'Assigned Approval');
+            } else {
+                rejectedWorkflowIndex = workflowSteps.findIndex(s => s.status === 'Manager Approval');
+            }
+            if (rejectedWorkflowIndex === -1) rejectedWorkflowIndex = 0;
+        }
+
+        const isAccountsReturned = !!r.accounts_returned_reason;
+        const steps = [raisedStep];
+
+        workflowSteps.forEach((s, idx) => {
+            const done = isRejected ? idx < rejectedWorkflowIndex : (isFinal ? true : idx < currentIndex);
+            const blocked = isRejected && idx >= rejectedWorkflowIndex;
+            switch (s.status) {
+                case 'Manager Approval': {
+                    const managerName = getRepairUserName(r.manager_approved_by);
+                    steps.push({ key: 'manager', title: s.title, detail: r.manager_approved_at ? `${managerName || 'Manager'} — Approved` : 'Pending', date: r.manager_approved_at, done, blocked, color: '#5D87FF' });
+                    break;
+                }
+                case 'Assigned Approval': {
+                    const assignedByName = getRepairUserName(r.assigned_by_approved_by);
+                    steps.push({ key: 'assignedBy', title: s.title, detail: r.assigned_by_approved_at ? `${assignedByName || 'Assigned By'} — Approved` : 'Pending', date: r.assigned_by_approved_at, done, blocked, color: '#5D87FF' });
+                    break;
+                }
+                case 'Pending':
+                    steps.push({ key: 'quotesUploaded', title: s.title, detail: (r.quotes && r.quotes.length) ? `${r.quotes.length} quote(s) uploaded` : 'Pending', date: null, done, blocked, color: '#FFAE1F' });
+                    break;
+                case 'Admin Quote Review':
+                    steps.push({ key: 'adminApproved', title: s.title, detail: r.admin_approved_at ? 'Best quote selected' : 'Pending', date: r.admin_approved_at, done, blocked, color: '#5D87FF' });
+                    break;
+                case 'Quote Review':
+                    if (r.quotes && r.quotes.length > 0) {
+                        steps.push({ key: 'quotes', title: s.title, isQuoteStep: true, quotes: r.quotes, approvedIndex: r.approved_quote_index, approvedBy: getRepairUserName(r.approved_quote_by), date: r.approved_quote_at, done: isRejected ? done : (r.approved_quote_index !== null && r.approved_quote_index !== undefined), blocked, color: '#FFAE1F' });
+                    } else {
+                        steps.push({ key: 'quotes', title: s.title, detail: 'Pending', date: null, done: isRejected ? done : false, blocked, color: '#FFAE1F' });
+                    }
+                    break;
+                case 'Payment Verification': {
+                    const preApproverName = getRepairUserName(r.accounts_pre_approved_by);
+                    steps.push({ key: 'accountsPre', title: s.title, detail: r.accounts_pre_approved_at ? `${preApproverName || 'Accounts'} — Verified` : 'Pending', date: r.accounts_pre_approved_at, done, blocked, color: '#13DEB9' });
+                    break;
+                }
+                case 'Invoice Pending':
+                    steps.push({ key: 'invoice', title: s.title, detail: r.invoice_uploaded_at ? 'Invoice uploaded' : 'Pending', date: r.invoice_uploaded_at, done, blocked, color: '#0085db' });
+                    break;
+                case 'Accounts Final Approval': {
+                    const accountsApproverName = getRepairUserName(r.accounts_approved_by);
+                    let stepColor = '#13DEB9';
+                    let stepDetail = r.accounts_approved_at ? `${accountsApproverName || 'Accounts'} — Approved` : 'Pending';
+                    if (isAccountsReturned && !r.accounts_approved_at) { stepColor = '#FFAE1F'; stepDetail = 'Returned by Accounts Manager for new quotes'; }
+                    steps.push({ key: 'accounts', title: s.title, detail: stepDetail, date: r.accounts_approved_at || r.accounts_returned_at, done: done || isAccountsReturned, blocked, color: stepColor });
+                    break;
+                }
+                case 'Pending Return': {
+                    const returnVerifierName = getRepairUserName(r.asset_returned_by);
+                    steps.push({ key: 'verified', title: s.title, detail: r.asset_returned_at ? `Verified by ${returnVerifierName || 'Admin'}` : 'Pending', date: r.asset_returned_at, done, blocked, color: '#0085db' });
+                    break;
+                }
+                default: break;
+            }
+        });
+
+        if (isRejected) steps.forEach(step => { if (step.blocked) step.color = '#FA896B'; });
+
+        let finalTitle = 'Repaired';
+        let finalDetail = r.asset_returned_note || (r.actual_return_date ? `Completed on ${formatRepairDateTime(r.actual_return_date)}` : 'Pending');
+        let finalColor = '#13DEB9';
+        let finalDate = r.actual_return_date;
+        if (isUnrepairable) { finalTitle = 'Marked Unrepairable'; finalDetail = r.remarks || 'Asset is unrepairable'; finalColor = '#FA896B'; finalDate = r.updated_at || r.updatedAt; }
+        else if (isRejected) {
+            finalTitle = 'Rejected';
+            const rejecterName = r.rejectedByUser ? `${r.rejectedByUser.firstName || ''} ${r.rejectedByUser.lastName || ''}`.trim() : null;
+            const reasonText = r.accounts_rejected_reason || r.rejected_reason || r.remarks || '';
+            finalDetail = rejecterName ? `Rejected by ${rejecterName}${reasonText ? `: "${reasonText}"` : ''}` : (reasonText || 'Request was rejected');
+            finalColor = '#FA896B';
+            finalDate = r.accounts_rejected_at || r.updated_at || r.updatedAt;
+        }
+        steps.push({ key: 'repaired', title: finalTitle, detail: finalDetail, date: finalDate, done: isFinal, blocked: isRejected, color: finalColor });
+        return steps;
+    };
+
+    const renderRepairStepper = (r) => {
+        const steps = buildRepairSteps(r);
+        return (
+            <Box sx={{ mt: 1.5 }}>
+                {steps.map((step, idx) => (
+                    <Box key={step.key} sx={{ display: 'flex', gap: 1.5 }}>
+                        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                            <Box sx={{ width: 12, height: 12, borderRadius: '50%', mt: 0.4, flexShrink: 0, bgcolor: step.done ? step.color : (step.blocked ? '#FDE9E9' : '#E2E8F0'), border: step.done ? 'none' : (step.blocked ? '2px solid #FA896B' : '2px solid #CBD5E1') }} />
+                            {idx < steps.length - 1 && (
+                                <Box sx={{ width: '2px', flex: 1, minHeight: 20, bgcolor: step.done ? step.color : (step.blocked ? '#FA896B' : '#E2E8F0'), opacity: step.done ? 0.35 : (step.blocked ? 0.35 : 1) }} />
+                            )}
+                        </Box>
+                        <Box sx={{ pb: 2, flex: 1 }}>
+                            <Typography sx={{ fontSize: '13px', fontWeight: 700, color: step.done ? '#2A3547' : (step.blocked ? '#FA896B' : '#94A3B8') }}>
+                                {step.title}
+                            </Typography>
+                            {step.isQuoteStep ? (
+                                <Box sx={{ mt: 0.6, display: 'grid', gap: 0.6 }}>
+                                    {step.quotes.map((q, qi) => (
+                                        <Box key={qi} sx={{ p: 1, borderRadius: '6px', bgcolor: qi === step.approvedIndex ? '#ECF2FF' : '#F8FAFC', border: qi === step.approvedIndex ? '1px solid #5D87FF' : '1px solid #EAEFF4' }}>
+                                            <Typography sx={{ fontSize: '12px', color: '#2A3547' }}>{q.vendor_name} — ₹{q.price}</Typography>
+                                            {q.remarks && <Typography sx={{ fontSize: '11px', color: '#5A6A85' }}>{q.remarks}</Typography>}
+                                            {qi === step.approvedIndex && <Typography sx={{ fontSize: '11px', color: '#5D87FF', fontWeight: 700, mt: 0.3 }}>Approved{step.approvedBy ? ` by ${step.approvedBy}` : ''}</Typography>}
+                                        </Box>
+                                    ))}
+                                </Box>
+                            ) : (step.detail && <Typography sx={{ fontSize: '12px', color: '#5A6A85', mt: 0.3 }}>{step.detail}</Typography>)}
+                            {step.date && <Typography sx={{ fontSize: '11px', color: '#94A3B8', mt: 0.3 }}>{formatRepairDateTime(step.date)}</Typography>}
+                        </Box>
+                    </Box>
+                ))}
+            </Box>
+        );
+    };
 
     const scrollToTable = () => {
         allAssetsSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -304,6 +513,30 @@ const HoAssetsDetails = () => {
         assets_document: null,
         billing_document: null,
         warranty_document: null,
+    });
+
+
+    const [repairForm, setRepairForm] = useState({
+        issue_description: '',
+        repair_vendor: '',
+        sent_date: '',
+        expected_return_date: '',
+        repair_document: null,
+        actual_return_date: '',
+        remarks: ''
+    });
+
+    const [pendingRepair, setPendingRepair] = useState(null); // most recent repair not yet returned
+    const [showUpdateSection, setShowUpdateSection] = useState(false);
+    const [actualReturnDate, setActualReturnDate] = useState('');
+
+    const [openRepairDialog, setOpenRepairDialog] = useState(false);
+    const [openUpdateRepairDialog, setOpenUpdateRepairDialog] = useState(false);
+    const [selectedRepair, setSelectedRepair] = useState(null);
+    const [updateRepairForm, setUpdateRepairForm] = useState({
+        actual_return_date: '',
+        repair_cost: '',
+        repair_status: 'Sent'
     });
 
     const [files, setFiles] = useState(null);
@@ -338,6 +571,10 @@ const HoAssetsDetails = () => {
     const [openViewAllDialog, setOpenViewAllDialog] = useState(false);
     const [openGroupAllDialog, setOpenGroupAllDialog] = useState(false);
     const [openEditDialog, setOpenEditDialog] = useState(false);
+    const [editAction, setEditAction] = useState('asset');
+    const [transferMode, setTransferMode] = useState('person');
+    const [transferToUserId, setTransferToUserId] = useState('');
+    const [transferRemarks, setTransferRemarks] = useState('');
     const [openDeleteDialog, setOpenDeleteDialog] = useState(false);
     const { assets } = useSelector(state => state.assets);
     const [startDate, setStartDate] = useState(null);
@@ -346,6 +583,12 @@ const HoAssetsDetails = () => {
 
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const [hoSortBy, setHoSortBy] = useState('createdDate');
+    const [hoSortOrder, setHoSortOrder] = useState('desc');
+    const [hoSortMenuAnchor, setHoSortMenuAnchor] = useState(null);
+
+    const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
 
     const onPageChange = (page) => {
         setCurrentPage(page);
@@ -368,6 +611,9 @@ const HoAssetsDetails = () => {
         if (['CEO', 'ADMIN'].includes(user.role)) {
             return assetUsers;
         }
+        if (user?.department?.toUpperCase() === 'ACCOUNTS' && user?.role === 'MANAGER') {
+            return assetUsers;
+        }
         if (user.role === 'MANAGER') {
             return assetUsers.filter(u => u.department === user.department);
         }
@@ -378,15 +624,23 @@ const HoAssetsDetails = () => {
     const [selectedStationName, setSelectedStationName] = useState('');
     const [selectedStationCode, setSelectedStationCode] = useState('');
     const [selectedAssetsType, setSelectedAssetsType] = useState('');
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
     // Enable all Community features
     ModuleRegistry.registerModules([AllCommunityModule]);
 
     const [selectedAsset, setSelectedAsset] = useState(null);
-    const handleViewClick = (asset) => {
-        setSelectedAsset(asset);   // store clicked asset
+    const handleViewClick = async (asset) => {
+        try {
+            const res = await api.get(`/hoAssets/${asset.id}`);
+            setSelectedAsset(res.data.data);   // full history இதுல வரும்
+        } catch (err) {
+            setSelectedAsset(asset); // fallback
+        }
         setOpenViewAllDialog(true);
     };
+
 
     const handleViewAllGroup = (group) => {
         setSelectedAsset(group);
@@ -394,7 +648,25 @@ const HoAssetsDetails = () => {
     };
 
     const handleEditClick = (asset) => {
-        navigate(`/inventory/update_EMPassets/${asset.id}`);
+        setSelectedAsset(asset);
+
+        let initialAssignedTo = asset.assigned_to || asset.users || (asset.assignedUser && asset.assignedUser.id);
+
+        setFormData({
+            ...formData,
+            id: asset.id,
+            assets_code: asset.assets_code || '',
+            users: initialAssignedTo || '',
+            station_name: asset.station_name || '',
+            station_code: asset.station_code || '',
+        });
+
+        setEditAction('asset');
+        setTransferMode('person');
+        setTransferToUserId('');
+        setTransferRemarks('');
+
+        setOpenEditDialog(true);
     };
 
     const handleDeleteClick = (asset) => {
@@ -414,6 +686,180 @@ const HoAssetsDetails = () => {
             .catch(() => {
                 alert("Delete failed");
             });
+    };
+
+    const handleToggleRepairEdit = () => {
+        if (!showUpdateSection && pendingRepair) {
+            // Edit mode ku pogum bodhu - pendingRepair values ah form la fill pannunga
+            setRepairForm({
+                issue_description: pendingRepair.issue_description || '',
+                repair_vendor: pendingRepair.repair_vendor || '',
+                sent_date: pendingRepair.sent_date?.split('T')[0] || '',
+                expected_return_date: pendingRepair.expected_return_date?.split('T')[0] || '',
+                repair_document: null,
+                remarks: pendingRepair.remarks || '',
+                actual_return_date: pendingRepair.actual_return_date?.split('T')[0] || ''
+            });
+        } else {
+            // Create mode ku thirumba varum bodhu - form reset
+            setRepairForm({
+                issue_description: '',
+                repair_vendor: '',
+                sent_date: '',
+                expected_return_date: '',
+                repair_document: null,
+                remarks: '',
+                actual_return_date: ''
+            });
+        }
+        setShowUpdateSection(prev => !prev);
+    };
+
+    const handleRepairFormUpdateSubmit = async () => {
+        if (!repairForm.issue_description || !repairForm.sent_date) {
+            setSnackbar({ open: true, message: 'Please fill Issue Description and Sent Date', severity: 'error' });
+            return;
+        }
+
+        const data = new FormData();
+        data.append('issue_description', repairForm.issue_description);
+        data.append('repair_vendor', repairForm.repair_vendor);
+        data.append('sent_date', repairForm.sent_date);
+        if (repairForm.expected_return_date) data.append('expected_return_date', repairForm.expected_return_date);
+        if (repairForm.remarks) data.append('remarks', repairForm.remarks);
+        if (repairForm.actual_return_date) data.append('actual_return_date', repairForm.actual_return_date);
+        if (repairForm.repair_document) data.append('repair_document', repairForm.repair_document);
+
+        try {
+            await api.put(`/hoAssets/${selectedAsset.id}/repair/${pendingRepair.id}`, data, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+            setSnackbar({ open: true, message: 'Repair updated successfully', severity: 'success' });
+            setOpenRepairDialog(false);
+            setShowUpdateSection(false);
+            dispatch(fetchHoAssets());
+        } catch (err) {
+            console.error(err);
+            setSnackbar({ open: true, message: 'Failed to update repair', severity: 'error' });
+        }
+    };
+
+    const handleRepairClick = async (asset) => {
+        if (asset.status !== 'In Repair' && !canRaiseRepairFor(asset) && user?.role?.toUpperCase() !== 'CEO') {
+            setSnackbar({ open: true, message: 'Only the user this asset is assigned to can raise a repair request.', severity: 'error' });
+            return;
+        }
+        setSelectedAsset(asset);
+
+        if (asset.status === 'In Repair') {
+            try {
+                const res = await api.get(`/hoAssets/${asset.id}`);
+                const fullAsset = res.data.data;
+                const latestRepair = fullAsset.repairHistory?.find(
+                    r => !['Returned', 'Unrepairable', 'Rejected'].includes(r.repair_status)
+                ) || fullAsset.repairHistory?.[0];
+
+                if (!latestRepair) {
+                    if (user?.role?.toUpperCase() === 'CEO' && fullAsset.repairHistory?.length > 0) {
+                        setSelectedAsset(fullAsset);
+                        setActiveRepair(fullAsset.repairHistory[0]);
+                        setOpenRepairWorkflowDialog(true);
+                        return;
+                    }
+                    setSnackbar({ open: true, message: 'No active repair found for this asset.', severity: 'info' });
+                    dispatch(fetchHoAssets());
+                    return;
+                }
+
+                setSelectedAsset(fullAsset);
+                setActiveRepair(latestRepair);
+                setOpenRepairWorkflowDialog(true);
+            } catch {
+                setOpenRepairWorkflowDialog(false);
+                setSnackbar({ open: true, message: 'Failed to load repair details', severity: 'error' });
+            }
+            return;
+        }
+
+        setRepairForm({ issue_description: '' });
+        setPendingRepair(null);
+        setActualReturnDate('');
+        setShowUpdateSection(false);
+        setOpenRepairDialog(true);
+    };
+
+    const handleSoftDeleteReopen = (asset) => {
+        setSelectedAsset(asset);
+        setRepairForm({ issue_description: '' });
+        setPendingRepair(null);
+        setActualReturnDate('');
+        setShowUpdateSection(false);
+        setOpenRepairDialog(true);
+    };
+
+    const handleRepairSubmit = async () => {
+        if (!repairForm.issue_description?.trim()) {
+            setSnackbar({ open: true, message: 'Please describe the issue', severity: 'error' });
+            return;
+        }
+        try {
+            await api.post(`/hoAssets/${selectedAsset.id}/repair`, {
+                issue_description: repairForm.issue_description.trim()
+            });
+            setSnackbar({ open: true, message: 'Repair request raised! Manager and assigned user notified.', severity: 'success' });
+            setOpenRepairDialog(false);
+            dispatch(fetchHoAssets());
+        } catch (err) {
+            const msg = err?.response?.data?.message || 'Failed to raise repair request';
+            setSnackbar({ open: true, message: msg, severity: 'error' });
+        }
+    };
+
+    const handleUpdateActualReturn = async () => {
+        if (!actualReturnDate) {
+            setSnackbar({ open: true, message: 'Please select Actual Return Date', severity: 'error' });
+            return;
+        }
+
+        try {
+            await api.put(`/hoAssets/${selectedAsset.id}/repair/${pendingRepair.id}`, {
+                actual_return_date: actualReturnDate
+            });
+            setSnackbar({ open: true, message: 'Actual return date updated', severity: 'success' });
+            setOpenRepairDialog(false);
+            setShowUpdateSection(false);
+            dispatch(fetchHoAssets());
+        } catch (err) {
+            console.error(err);
+            setSnackbar({ open: true, message: 'Failed to update return date', severity: 'error' });
+        }
+    };
+
+    const handleUpdateRepairClick = (asset, repair) => {
+        setSelectedAsset(asset);
+        setSelectedRepair(repair);
+        setUpdateRepairForm({
+            actual_return_date: repair.actual_return_date?.split('T')[0] || '',
+            repair_cost: repair.repair_cost || '',
+            repair_status: repair.repair_status || 'Sent'
+        });
+        setOpenUpdateRepairDialog(true);
+    };
+
+    const handleUpdateRepairSubmit = async () => {
+        try {
+            await api.put(`/hoAssets/${selectedAsset.id}/repair/${selectedRepair.id}`, {
+                actual_return_date: updateRepairForm.actual_return_date || null,
+                repair_cost: updateRepairForm.repair_cost || null,
+                repair_status: updateRepairForm.repair_status
+            });
+            setSnackbar({ open: true, message: 'Repair updated successfully', severity: 'success' });
+            setOpenUpdateRepairDialog(false);
+            dispatch(fetchHoAssets());
+        } catch (err) {
+            console.error(err);
+            setSnackbar({ open: true, message: 'Failed to update repair', severity: 'error' });
+        }
     };
 
 
@@ -556,6 +1002,7 @@ const HoAssetsDetails = () => {
                 department: selectedAsset.department,
                 location: selectedAsset.location,
                 assigned_to: selectedAsset.assigned_to,
+                users: selectedAsset.assigned_to,
                 mobile_number: selectedAsset.mobile_number,
                 sim_name: selectedAsset.sim_name,
                 plan_type: selectedAsset.plan_type,
@@ -705,10 +1152,13 @@ const HoAssetsDetails = () => {
 
     const handleExportAssets = () => {
         if (!filteredAssets || filteredAssets.length === 0) {
-            alert("No assets to export");
+            setSnackbar({ open: true, message: 'No assets to export', severity: 'error' });
             return;
         }
 
+        const formatHistoryDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '-';
+
+        // ── Sheet 1: Assets ──────────────────────────────
         const exportData = filteredAssets.map((asset, index) => ({
             "S.No": index + 1,
             "Asset Type": asset.assets_type || "-",
@@ -724,7 +1174,7 @@ const HoAssetsDetails = () => {
                     ? asset.sim_name || "-"
                     : asset.brand || "-",
 
-            "User": asset.assignedUser?.name || "-",
+            "Assigned To": asset.assignedUser ? `${asset.assignedUser.firstName} ${asset.assignedUser.lastName}` : "-",
             "Department": asset.departmentInfo?.name || "-",
             "Status": asset.status || "-",
             "Assigned By": asset.assigned_by || "-",
@@ -737,10 +1187,56 @@ const HoAssetsDetails = () => {
             "Warranty End Date": asset.warranty_end_date || "-",
         }));
 
-        const worksheet = XLSX.utils.json_to_sheet(exportData);
+        // ── Sheet 2: Transfer History ──────────────────────────────
+        const transferData = [];
+        filteredAssets.forEach((asset) => {
+            (asset.assignmentHistory || []).forEach((h) => {
+                transferData.push({
+                    "Asset Code": asset.assets_code || "-",
+                    "Asset Type": asset.assets_type || "-",
+                    "From User": h.oldUser ? `${h.oldUser.firstName} ${h.oldUser.lastName}` : 'Unassigned',
+                    "From Department": h.oldUser?.department || "-",
+                    "To User": h.newUser ? `${h.newUser.firstName} ${h.newUser.lastName}` : 'Unassigned',
+                    "To Department": h.newUser?.department || "-",
+                    "Changed By": h.changedByUser ? `${h.changedByUser.firstName} ${h.changedByUser.lastName}` : "-",
+                    "Transferred On": formatHistoryDate(h.transferred_at),
+                });
+            });
+        });
+
+        // ── Sheet 3: Repair History ──────────────────────────────
+        const repairData = [];
+        filteredAssets.forEach((asset) => {
+            (asset.repairHistory || []).forEach((r) => {
+                repairData.push({
+                    "Asset Code": asset.assets_code || "-",
+                    "Asset Type": asset.assets_type || "-",
+                    "Issue Description": r.issue_description || "-",
+                    "Repair Status": r.repair_status || "-",
+                    "Repair Vendor": r.repair_vendor || "-",
+                    "Sent Date": formatHistoryDate(r.sent_date),
+                    "Expected Return Date": r.expected_return_date ? formatHistoryDate(r.expected_return_date) : "-",
+                    "Actual Return Date": r.actual_return_date ? formatHistoryDate(r.actual_return_date) : "In Process",
+                    "Repair Cost": r.repair_cost || "-",
+                    "Remarks": r.remarks || "-",
+                });
+            });
+        });
+
         const workbook = XLSX.utils.book_new();
 
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Assets");
+        const assetsSheet = XLSX.utils.json_to_sheet(exportData);
+        XLSX.utils.book_append_sheet(workbook, assetsSheet, "Assets");
+
+        const transferSheet = XLSX.utils.json_to_sheet(
+            transferData.length > 0 ? transferData : [{ "Note": "No transfer history found" }]
+        );
+        XLSX.utils.book_append_sheet(workbook, transferSheet, "Transfer History");
+
+        const repairSheet = XLSX.utils.json_to_sheet(
+            repairData.length > 0 ? repairData : [{ "Note": "No repair history found" }]
+        );
+        XLSX.utils.book_append_sheet(workbook, repairSheet, "Repair History");
 
         const excelBuffer = XLSX.write(workbook, {
             bookType: "xlsx",
@@ -752,7 +1248,120 @@ const HoAssetsDetails = () => {
             { type: "application/octet-stream" }
         );
 
-        downloadBlob(data, 'All_Assets.xlsx');
+        downloadBlob(data, 'Employee_Assets.xlsx');
+    };
+
+    const handleLogReport = () => {
+        if (!filteredAssets || filteredAssets.length === 0) {
+            setSnackbar({ open: true, message: 'No assets to generate report', severity: 'error' });
+            return;
+        }
+
+        const formatHistoryDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '-';
+        const dateStamp = new Date().toISOString().split('T')[0];
+
+        const toCSV = (headers, rows) => {
+            const csvHeader = headers.join(",");
+            const csvRows = rows.map(row =>
+                headers.map(h => `"${String(row[h] ?? "-").replace(/"/g, '""')}"`).join(",")
+            );
+            return [csvHeader, ...csvRows].join("\n");
+        };
+
+        // ── CSV 1: Assets (department-wise) ──────────────────────────────
+        const deptGroups = filteredAssets.reduce((acc, asset) => {
+            const key = asset.departmentInfo?.name || 'Unassigned';
+            if (!acc[key]) acc[key] = [];
+            acc[key].push(asset);
+            return acc;
+        }, {});
+
+        const assetHeaders = [
+            "S.No", "Department", "Asset Type", "Asset Code", "Model / Mobile No",
+            "Brand / SIM Name", "Assigned To", "Status", "Assigned By", "Location",
+            "Purchase Date", "Purchase Cost", "Vendor Supplier", "Has Warranty",
+            "Warranty Start Date", "Warranty End Date"
+        ];
+        const assetRows = [];
+        let serial = 1;
+        Object.entries(deptGroups).forEach(([deptName, assets]) => {
+            assets.forEach((asset) => {
+                assetRows.push({
+                    "S.No": serial++,
+                    "Department": deptName,
+                    "Asset Type": asset.assets_type || "-",
+                    "Asset Code": asset.assets_code || "-",
+                    "Model / Mobile No": asset.assets_type === "SIM" ? (asset.mobile_number || "-") : (asset.model || "-"),
+                    "Brand / SIM Name": asset.assets_type === "SIM" ? (asset.sim_name || "-") : (asset.brand || "-"),
+                    "Assigned To": asset.assignedUser ? `${asset.assignedUser.firstName} ${asset.assignedUser.lastName}` : "-",
+                    "Status": asset.status || "-",
+                    "Assigned By": asset.assigned_by || "-",
+                    "Location": asset.location || "-",
+                    "Purchase Date": asset.purchase_date || "-",
+                    "Purchase Cost": asset.purchase_cost || "-",
+                    "Vendor Supplier": asset.vendor_supplier || "-",
+                    "Has Warranty": asset.warranty_details || "-",
+                    "Warranty Start Date": asset.warranty_start_date || "-",
+                    "Warranty End Date": asset.warranty_end_date || "-"
+                });
+            });
+        });
+        downloadBlob(
+            new Blob([toCSV(assetHeaders, assetRows)], { type: "text/csv;charset=utf-8;" }),
+            `Employee_Asset_Log_Report_${dateStamp}.csv`
+        );
+
+        // ── CSV 2: Transfer History ──────────────────────────────
+        const transferHeaders = ["Asset Code", "Asset Type", "From User", "From Department", "To User", "To Department", "Changed By", "Transferred On"];
+        const transferRows = [];
+        filteredAssets.forEach((asset) => {
+            (asset.assignmentHistory || []).forEach((h) => {
+                transferRows.push({
+                    "Asset Code": asset.assets_code || "-",
+                    "Asset Type": asset.assets_type || "-",
+                    "From User": h.oldUser ? `${h.oldUser.firstName} ${h.oldUser.lastName}` : 'Unassigned',
+                    "From Department": h.oldUser?.department || "-",
+                    "To User": h.newUser ? `${h.newUser.firstName} ${h.newUser.lastName}` : 'Unassigned',
+                    "To Department": h.newUser?.department || "-",
+                    "Changed By": h.changedByUser ? `${h.changedByUser.firstName} ${h.changedByUser.lastName}` : "-",
+                    "Transferred On": formatHistoryDate(h.transferred_at)
+                });
+            });
+        });
+        if (transferRows.length > 0) {
+            downloadBlob(
+                new Blob([toCSV(transferHeaders, transferRows)], { type: "text/csv;charset=utf-8;" }),
+                `Employee_Transfer_History_${dateStamp}.csv`
+            );
+        }
+
+        // ── CSV 3: Repair History ──────────────────────────────
+        const repairHeaders = ["Asset Code", "Asset Type", "Issue Description", "Repair Status", "Repair Vendor", "Sent Date", "Expected Return Date", "Actual Return Date", "Repair Cost", "Remarks"];
+        const repairRows = [];
+        filteredAssets.forEach((asset) => {
+            (asset.repairHistory || []).forEach((r) => {
+                repairRows.push({
+                    "Asset Code": asset.assets_code || "-",
+                    "Asset Type": asset.assets_type || "-",
+                    "Issue Description": r.issue_description || "-",
+                    "Repair Status": r.repair_status || "-",
+                    "Repair Vendor": r.repair_vendor || "-",
+                    "Sent Date": formatHistoryDate(r.sent_date),
+                    "Expected Return Date": r.expected_return_date ? formatHistoryDate(r.expected_return_date) : "-",
+                    "Actual Return Date": r.actual_return_date ? formatHistoryDate(r.actual_return_date) : "In Process",
+                    "Repair Cost": r.repair_cost || "-",
+                    "Remarks": r.remarks || "-"
+                });
+            });
+        });
+        if (repairRows.length > 0) {
+            downloadBlob(
+                new Blob([toCSV(repairHeaders, repairRows)], { type: "text/csv;charset=utf-8;" }),
+                `Employee_Repair_History_${dateStamp}.csv`
+            );
+        }
+
+        setSnackbar({ open: true, message: 'Log report(s) downloaded successfully', severity: 'success' });
     };
 
 
@@ -865,16 +1474,35 @@ const HoAssetsDetails = () => {
     const stationsCodeForState = stationCodes.filter(s => s.state === selectedState);
 
     const handleUpdate = () => {
-        if (!formData.assets_code || !formData.users) {
-            alert("Please fill required fields");
+        if (!formData.id) {
+            setSnackbar({ open: true, message: 'Asset selection is missing', severity: 'error' });
             return;
+        }
+
+        if (editAction === 'transfer') {
+            if (!transferToUserId) {
+                setSnackbar({ open: true, message: 'Please select transfer user', severity: 'error' });
+                return;
+            }
+            if (!formData.users) {
+                setSnackbar({ open: true, message: 'Current assigned user is missing', severity: 'error' });
+                return;
+            }
+        } else {
+            if (!formData.assets_code || !formData.users) {
+                alert("Please fill required fields");
+                return;
+            }
         }
 
         const data = new FormData();
 
         // append normal fields
         Object.entries(formData).forEach(([key, value]) => {
-            if (value !== null && value !== undefined && value !== '') {
+            if (value !== null && value !== undefined && value !== '' &&
+                !['assets_document', 'billing_document', 'warranty_document'].includes(key)
+            ) {
+                if (editAction === 'transfer' && (key === 'users' || key === 'assigned_to')) return;
                 data.append(key, value);
             }
         });
@@ -890,6 +1518,19 @@ const HoAssetsDetails = () => {
             data.append('warranty_document', formData.warranty_document);
         }
 
+        let transferSummary = '';
+        if (editAction === 'transfer') {
+            const fromUser = assetUsers.find(u => Number(u.id) === Number(formData.users));
+            const toUser = assetUsers.find(u => Number(u.id) === Number(transferToUserId));
+            const fromName = fromUser ? fromUser.name : 'Unassigned';
+            const toName = toUser ? toUser.name : 'Unassigned';
+            transferSummary = `${fromName} → ${toName}`;
+
+            data.append('old_assigned_to', String(formData.users || ''));
+            data.append('assigned_to', String(transferToUserId));
+            if (transferRemarks) data.append('transfer_remarks', transferRemarks);
+        }
+
         dispatch(updateHOAssets({
             id: formData.id,
             assetsData: data
@@ -897,9 +1538,14 @@ const HoAssetsDetails = () => {
             .unwrap()
             .then(() => {
                 setshowSuccess(true);
-                fetchHoAssets();
+                if (transferSummary) {
+                    setSnackbar({ open: true, message: `Asset transferred successfully: ${transferSummary}`, severity: 'success' });
+                }
+                dispatch(fetchHoAssets());
                 setOpenEditDialog(false);
-                setOpenViewDialog(true);
+                setEditAction('transfer');
+                setTransferToUserId('');
+                setTransferRemarks('');
             })
             .catch((err) => {
                 console.error(err);
@@ -1558,6 +2204,7 @@ const HoAssetsDetails = () => {
         Hoassets?.filter((asset) => {
             // --- Role & Department Based Filtering ---
             const isCEOorAdmin = ['CEO', 'ADMIN'].includes(user?.role);
+            const isAccountsManager = user?.role === 'MANAGER' && user?.department?.toUpperCase() === 'ACCOUNTS';
             const isManager = user?.role === 'MANAGER';
             const isStaff = user?.role === 'STAFF';
 
@@ -1570,7 +2217,7 @@ const HoAssetsDetails = () => {
                 matchesRole = Number(asset.assigned_to) === user?.id || assetDept === user?.department;
             }
 
-            if (!matchesRole && !isCEOorAdmin) return false;
+            if (!matchesRole && !isCEOorAdmin && !isAccountsManager) return false;
 
             const departmentName = asset.departmentInfo?.name?.toLowerCase() || '';
             const userName = asset.assignedUser?.name?.toLowerCase() || '';
@@ -1621,8 +2268,34 @@ const HoAssetsDetails = () => {
             );
         }) || [];
 
-    const totalPages = Math.ceil(filteredAssets.length / itemsPerPage);
-    const paginatedAssets = filteredAssets.slice(
+    const sortedFilteredAssets = useMemo(() => {
+        const arr = [...filteredAssets];
+        const getVal = (asset) => {
+            switch (hoSortBy) {
+                case 'alphabetical':
+                    return `${asset.assignedUser?.firstName || ''} ${asset.assignedUser?.lastName || ''}`.trim().toLowerCase()
+                        || (asset.assets_code || '').toLowerCase();
+                case 'assetType':
+                    return (asset.assets_type || '').toLowerCase();
+                default: // createdDate
+                    return asset.createdAt || asset.created_at ? new Date(asset.createdAt || asset.created_at).getTime() : 0;
+            }
+        };
+        arr.sort((a, b) => {
+            const av = getVal(a), bv = getVal(b);
+            let cmp;
+            if (typeof av === 'number' && typeof bv === 'number') {
+                cmp = av - bv;
+            } else {
+                cmp = String(av).localeCompare(String(bv));
+            }
+            return hoSortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredAssets, hoSortBy, hoSortOrder]);
+
+    const totalPages = Math.ceil(sortedFilteredAssets.length / itemsPerPage);
+    const paginatedAssets = sortedFilteredAssets.slice(
         (currentPage - 1) * itemsPerPage,
         currentPage * itemsPerPage
     );
@@ -1661,11 +2334,13 @@ const HoAssetsDetails = () => {
 
     // Role-aware stat calculations
     const isCEOorAdmin = ['CEO', 'ADMIN'].includes(user?.role);
+    const isAccountsManager = user?.role === 'MANAGER' && user?.department?.toUpperCase() === 'ACCOUNTS';
     const isManager = user?.role === 'MANAGER';
     const isStaff = user?.role === 'STAFF';
 
     const totalAssetsCount = useMemo(() => {
         if (isCEOorAdmin) return Hoassets?.length || 0;
+        if (isAccountsManager) return Hoassets?.length || 0;
         if (isManager) {
             return Hoassets?.filter(asset => {
                 const assetDept = asset.assignedUser?.departmentInfo?.name || asset.assignedUser?.department;
@@ -1674,10 +2349,11 @@ const HoAssetsDetails = () => {
         }
         // STAFF: only their own assets
         return Hoassets?.filter(asset => Number(asset.assigned_to) === user?.id).length || 0;
-    }, [Hoassets, user, isCEOorAdmin, isManager, isStaff]);
+    }, [Hoassets, user, isCEOorAdmin, isAccountsManager, isManager, isStaff]);
 
     const activeAssetsCount = useMemo(() => {
         if (isCEOorAdmin) return Hoassets?.filter(a => a?.status === 'Available').length || 0;
+        if (isAccountsManager) return Hoassets?.filter(a => a?.status === 'Available').length || 0;
         if (isManager) {
             return Hoassets?.filter(asset => {
                 const assetDept = asset.assignedUser?.departmentInfo?.name || asset.assignedUser?.department;
@@ -1687,17 +2363,18 @@ const HoAssetsDetails = () => {
         }
         // STAFF: only their own available assets
         return Hoassets?.filter(asset => Number(asset.assigned_to) === user?.id && asset?.status === 'Available').length || 0;
-    }, [Hoassets, user, isCEOorAdmin, isManager, isStaff]);
+    }, [Hoassets, user, isCEOorAdmin, isAccountsManager, isManager, isStaff]);
 
     const totalNoOfUsers = useMemo(() => {
         if (isCEOorAdmin) return assetUsers.length;
+        if (isAccountsManager) return assetUsers.length;
         if (isManager) {
             // Manager sees their department's staff + themselves
             return assetUsers.filter(u => u.department === user?.department).length;
         }
         // STAFF: only themselves
         return 1;
-    }, [assetUsers, user, isCEOorAdmin, isManager]);
+    }, [assetUsers, user, isCEOorAdmin, isAccountsManager, isManager, isStaff]);
 
     // No. of Category (replaces Total Department for all roles)
     const totalCategories = allCategories.length;
@@ -1834,7 +2511,7 @@ const HoAssetsDetails = () => {
                 justifyContent: 'space-between',
                 alignItems: { xs: 'flex-start', md: 'center' },
                 gap: { xs: 3, md: 2 },
-                mb: { xs: 8, md: 6 }
+                mb: { xs: 4, md: 6 }
             }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 2, md: 2.5 } }}>
                     <Box
@@ -1938,7 +2615,7 @@ const HoAssetsDetails = () => {
 
             {/* Summary Cards */}
             <Grid container spacing={3} sx={{ mb: 6 }}>
-                <Grid item xs={6} sm={6} md={3}>
+                <Grid item xs={6} sm={4} md={3}>
                     <StatCard
                         title="Total Assets"
                         value={totalAssetsCount}
@@ -1946,7 +2623,7 @@ const HoAssetsDetails = () => {
                         cornerPatternColor="#ffae1f"
                     />
                 </Grid>
-                <Grid item xs={6} sm={6} md={3}>
+                <Grid item xs={6} sm={4} md={3}>
                     <StatCard
                         title="Available Assets"
                         value={activeAssetsCount}
@@ -1954,7 +2631,7 @@ const HoAssetsDetails = () => {
                         cornerPatternColor="#5D87FF"
                     />
                 </Grid>
-                <Grid item xs={6} sm={6} md={3}>
+                <Grid item xs={6} sm={4} md={3}>
                     <StatCard
                         title="No. of Users"
                         value={totalNoOfUsers}
@@ -1962,7 +2639,7 @@ const HoAssetsDetails = () => {
                         cornerPatternColor="#FA896B"
                     />
                 </Grid>
-                <Grid item xs={6} sm={6} md={3}>
+                <Grid item xs={6} sm={4} md={3}>
                     <StatCard
                         title="No. of Category"
                         value={totalCategories}
@@ -2024,26 +2701,47 @@ const HoAssetsDetails = () => {
                             </Typography>
                         </Box>
                     </Stack>
-                    <Button
-                        variant="contained"
-                        onClick={handleExportAssets}
-                        fullWidth={false}
-                        startIcon={<DownloadIcon />}
-                        sx={{
-                            backgroundColor: '#0085db',
-                            color: 'white',
-                            borderRadius: '4px',
-                            px: 3,
-                            py: 1,
-                            width: { xs: '100%', sm: 'auto' },
-                            textTransform: 'none',
-                            fontWeight: 600,
-                            boxShadow: '0 8px 16px rgba(0, 133, 219, 0.25)',
-                            '&:hover': { backgroundColor: '#006bbd' }
-                        }}
-                    >
-                        Export All
-                    </Button>
+                    <Stack direction="row" spacing={2} sx={{ width: { xs: '100%', sm: 'auto' } }}>
+                        <Button
+                            variant="contained"
+                            onClick={handleExportAssets}
+                            fullWidth={false}
+                            startIcon={<DownloadIcon />}
+                            sx={{
+                                backgroundColor: '#0085db',
+                                color: 'white',
+                                borderRadius: '4px',
+                                px: 3,
+                                py: 1,
+                                width: { xs: '100%', sm: 'auto' },
+                                textTransform: 'none',
+                                fontWeight: 600,
+                                boxShadow: '0 8px 16px rgba(0, 133, 219, 0.25)',
+                                '&:hover': { backgroundColor: '#006bbd' }
+                            }}
+                        >
+                            Export All
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            onClick={handleLogReport}
+                            fullWidth={false}
+                            startIcon={<DownloadIcon />}
+                            sx={{
+                                color: '#0085db',
+                                borderColor: '#0085db',
+                                borderRadius: '4px',
+                                px: 3,
+                                py: 1,
+                                width: { xs: '100%', sm: 'auto' },
+                                textTransform: 'none',
+                                fontWeight: 600,
+                                '&:hover': { borderColor: '#006bbd', backgroundColor: '#ECF2FF' }
+                            }}
+                        >
+                            Log Report
+                        </Button>
+                    </Stack>
                 </Stack>
 
                 <Box sx={{ mb: 4 }}>
@@ -2231,6 +2929,69 @@ const HoAssetsDetails = () => {
                             </Grid>
                         )}
 
+                        <Grid item xs={12} sm={3}>
+                            <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700, color: '#2A3547', ml: 0.5 }}>
+                                Sort
+                            </Typography>
+                            <Button
+                                fullWidth
+                                onClick={(e) => setHoSortMenuAnchor(e.currentTarget)}
+                                startIcon={<SwapVertIcon sx={{ fontSize: 18 }} />}
+                                sx={{
+                                    textTransform: 'none',
+                                    fontWeight: 700,
+                                    color: '#1A335E',
+                                    backgroundColor: '#ffffff',
+                                    border: '1px solid rgba(0, 0, 0, 0.4)',
+                                    borderRadius: '4px',
+                                    height: '48px',
+                                    justifyContent: 'flex-start',
+                                    px: 2,
+                                    '&:hover': { backgroundColor: '#F5F9FF', borderColor: '#0085db' }
+                                }}
+                            >
+                                Sort By
+                            </Button>
+                            <Menu
+                                anchorEl={hoSortMenuAnchor}
+                                open={Boolean(hoSortMenuAnchor)}
+                                onClose={() => setHoSortMenuAnchor(null)}
+                                PaperProps={{ sx: { borderRadius: '16px', minWidth: '220px', mt: 1, boxShadow: '0 10px 30px rgba(15,23,42,0.15)' } }}
+                            >
+                                <Typography sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: '11px', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em' }}>
+                                    SORT BY
+                                </Typography>
+                                {[
+                                    { key: 'createdDate', label: 'Date Created' },
+                                    { key: 'alphabetical', label: 'Alphabetical (User Name)' },
+                                    { key: 'assetType', label: 'Asset Type' },
+                                ].map((opt) => (
+                                    <MenuItem
+                                        key={opt.key}
+                                        onClick={() => { setHoSortBy(opt.key); setCurrentPage(1); }}
+                                        sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                                    >
+                                        {hoSortBy === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                                        <span style={{ marginLeft: hoSortBy === opt.key ? 0 : 24 }}>{opt.label}</span>
+                                    </MenuItem>
+                                ))}
+                                <Divider sx={{ my: 0.5 }} />
+                                {[
+                                    { key: 'asc', label: 'Ascending' },
+                                    { key: 'desc', label: 'Descending' },
+                                ].map((opt) => (
+                                    <MenuItem
+                                        key={opt.key}
+                                        onClick={() => { setHoSortOrder(opt.key); setCurrentPage(1); }}
+                                        sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                                    >
+                                        {hoSortOrder === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                                        <span style={{ marginLeft: hoSortOrder === opt.key ? 0 : 24 }}>{opt.label}</span>
+                                    </MenuItem>
+                                ))}
+                            </Menu>
+                        </Grid>
+
                     </Grid>
                 </Box>
 
@@ -2245,7 +3006,7 @@ const HoAssetsDetails = () => {
                         overflowX: 'auto'
                     }}
                 >
-                    <Table sx={{ minWidth: { md: 1000 } }}>
+                    <Table sx={{ minWidth: { lg: 1000 } }}>
                         <TableHead sx={{
                             '& .MuiTableCell-head': {
                                 backgroundColor: '#0085db !important',
@@ -2253,21 +3014,42 @@ const HoAssetsDetails = () => {
                                 fontWeight: 700,
                                 borderBottom: 'none',
                                 textTransform: 'uppercase',
-                                fontSize: '13px',
-                                letterSpacing: '0.05em'
+                                fontSize: isUltraCompact ? '10px' : '13px',
+                                letterSpacing: isUltraCompact ? '0.02em' : '0.05em'
                             }
                         }}>
                             <TableRow sx={{ backgroundColor: '#0085db !important' }}>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, borderTopLeftRadius: '16px' }}>S.No</TableCell>
-                                <TableCell sx={{ borderTopLeftRadius: { xs: '16px', md: '0px' } }}>Asset Type</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Asset Code</TableCell>
+                                {/* S.No — tablet+ */}
+                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, borderTopLeftRadius: { sm: '16px', lg: '16px' } }}>S.No</TableCell>
+
+                                {/* Asset Type — always */}
+                                <TableCell sx={{ borderTopLeftRadius: { xs: '16px', sm: '0px' } }}>Asset Type</TableCell>
+
+                                {/* Asset Code — tablet+ */}
+                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>Asset Code</TableCell>
+
+                                {/* Assigned To — always */}
                                 <TableCell>Assigned To</TableCell>
-                                <TableCell>Assigned By</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Department</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Model / Detail</TableCell>
-                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Actions</TableCell>
-                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' }, borderTopRightRadius: '16px' }}>Quick View</TableCell>
-                                <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, borderTopRightRadius: '16px' }}></TableCell>
+
+                                {/* Assigned By — always */}
+                                {!isIphoneCompact && (
+                                    <TableCell>Assigned By</TableCell>
+                                )}
+
+                                {/* Department — desktop only */}
+                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>Department</TableCell>
+
+                                {/* Model/Detail — desktop only */}
+                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>Model / Detail</TableCell>
+
+                                {/* Actions — desktop only */}
+                                <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>Actions</TableCell>
+
+                                {/* Quick View — desktop only */}
+                                <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, borderTopRightRadius: '16px' }}>View</TableCell>
+
+                                {/* Expand toggle — mobile & tablet */}
+                                <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, borderTopRightRadius: { xs: '16px', lg: '0px' } }} />
                             </TableRow>
                         </TableHead>
 
@@ -2278,114 +3060,158 @@ const HoAssetsDetails = () => {
                                         const flatIndex = groupedAssets.slice(0, groupIndex).reduce((sum, g) => sum + g.assets.length, 0) + assetIndex + 1;
                                         return (
                                             <React.Fragment key={`${groupIndex}-${assetIndex}`}>
-                                                <TableRow
-                                                    sx={{
-                                                        '&:hover': { backgroundColor: '#F8FAFC' },
-                                                        transition: 'background-color 0.2s'
-                                                    }}
-                                                >
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 600, color: '#2A3547' }}>
+                                                <TableRow sx={{ '&:hover': { backgroundColor: '#F8FAFC' }, transition: 'background-color 0.2s' }}>
+
+                                                    {/* S.No — tablet+ */}
+                                                    <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 600, color: '#2A3547' }}>
                                                         {flatIndex}
                                                     </TableCell>
 
+                                                    {/* Asset Type — always */}
                                                     <TableCell>
                                                         <Chip
                                                             label={asset.assets_type}
                                                             size="small"
-                                                            sx={{
-                                                                backgroundColor: '#ECF2FF',
-                                                                color: '#0085db',
-                                                                fontWeight: 600,
-                                                                borderRadius: '6px'
-                                                            }}
+                                                            sx={{ backgroundColor: '#ECF2FF', color: '#0085db', fontWeight: 600, borderRadius: '6px' }}
                                                         />
-                                                        <Typography sx={{ display: { xs: 'block', md: 'none' }, color: '#5A6A85', fontSize: '13px', mt: 0.5, fontWeight: 500 }}>
+                                                        {/* Asset code shown under chip on mobile only */}
+                                                        <Typography sx={{ display: { xs: 'block', sm: 'none' }, color: '#5A6A85', fontSize: '13px', mt: 0.5, fontWeight: 500 }}>
                                                             {asset.assets_code}
                                                         </Typography>
                                                     </TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 500, color: '#2A3547' }}>{asset.assets_code}</TableCell>
-                                                    <TableCell sx={{ color: '#5A6A85' }}>
-                                                        {asset.assignedUser
-                                                            ? `${asset.assignedUser.firstName} ${asset.assignedUser.lastName}`
-                                                            : '—'}
+
+                                                    {/* Asset Code — tablet+ */}
+                                                    <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 500, color: '#2A3547' }}>
+                                                        {asset.assets_code}
                                                     </TableCell>
-                                                    <TableCell sx={{ color: '#5A6A85' }}>{asset.assigned_by}</TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, color: '#5A6A85' }}>{asset.departmentInfo?.name || asset.department || 'N/A'}</TableCell>
-                                                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, color: '#5A6A85' }}>
+
+                                                    {/* Assigned To — always */}
+                                                    <TableCell sx={{ color: '#5A6A85' }}>
+                                                        {(() => {
+                                                            const lastTransfer = asset.assignmentHistory?.[0];
+                                                            const isRecentTransfer = lastTransfer?.transferred_at &&
+                                                                (Date.now() - new Date(lastTransfer.transferred_at).getTime()) <= 3 * 24 * 60 * 60 * 1000;
+
+                                                            return (
+                                                                <Box>
+                                                                    <Typography sx={{ fontWeight: isRecentTransfer ? 700 : 600, color: isRecentTransfer ? '#0085db' : '#2A3547' }}>
+                                                                        {asset.assignedUser ? `${asset.assignedUser.firstName} ${asset.assignedUser.lastName}` : '—'}
+                                                                    </Typography>
+                                                                    {isRecentTransfer && (
+                                                                        <Typography sx={{ fontSize: '11px', color: '#0085db', fontWeight: 600, mt: 0.2 }}>
+                                                                            Recently Transferred
+                                                                        </Typography>
+                                                                    )}
+                                                                </Box>
+                                                            );
+                                                        })()}
+                                                    </TableCell>
+
+                                                    {!isIphoneCompact && (
+                                                        <TableCell sx={{ color: '#5A6A85' }}>
+                                                            {asset.assigned_by || '—'}
+                                                        </TableCell>
+                                                    )}
+
+
+                                                    {/* Department — desktop only */}
+                                                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, color: '#5A6A85' }}>
+                                                        {asset.departmentInfo?.name || asset.department || 'N/A'}
+                                                    </TableCell>
+
+                                                    {/* Model/Detail — desktop only */}
+                                                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, color: '#5A6A85' }}>
                                                         {asset.assets_type === "SIM" ? asset.sim_name : asset.model}
                                                     </TableCell>
 
-                                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                    {/* Actions — desktop only */}
+                                                    <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                         <Stack direction="row" spacing={1} justifyContent="center">
                                                             <Tooltip title="View Details">
-                                                                <IconButton
-                                                                    size="small"
-                                                                    onClick={() => handleViewClick(asset)}
-                                                                    sx={{ color: '#0085db', '&:hover': { backgroundColor: '#ECF2FF' } }}
-                                                                >
+                                                                <IconButton size="small" onClick={() => handleViewClick(asset)} sx={{ color: '#0085db', '&:hover': { backgroundColor: '#ECF2FF' } }}>
                                                                     <VisibilityIcon fontSize="small" />
                                                                 </IconButton>
                                                             </Tooltip>
                                                             <Tooltip title="Edit Asset">
-                                                                <IconButton
-                                                                    size="small"
-                                                                    onClick={() => handleEditClick(asset)}
-                                                                    sx={{ color: '#5D87FF', '&:hover': { backgroundColor: '#ECF2FF' } }}
-                                                                >
+                                                                <IconButton size="small" onClick={() => handleEditClick(asset)} sx={{ color: '#5D87FF', '&:hover': { backgroundColor: '#ECF2FF' } }}>
                                                                     <CustomEditIcon size={18} />
                                                                 </IconButton>
                                                             </Tooltip>
                                                             <Tooltip title="Delete Asset">
-                                                                <IconButton
-                                                                    size="small"
-                                                                    onClick={() => handleDeleteClick(asset)}
-                                                                    sx={{ color: '#FA896B', '&:hover': { backgroundColor: '#FDEFF2' } }}
-                                                                >
+                                                                <IconButton size="small" onClick={() => handleDeleteClick(asset)} sx={{ color: '#FA896B', '&:hover': { backgroundColor: '#FDEFF2' } }}>
                                                                     <CustomDeleteIcon size={18} />
+                                                                </IconButton>
+                                                            </Tooltip>
+                                                            <Tooltip title={asset.status === 'In Repair' ? 'View Repair Workflow' : (canRaiseRepairFor(asset) ? 'Send for Repair' : 'Only the assigned user can raise this')}>
+                                                                <IconButton onClick={() => handleRepairClick(asset)}
+                                                                    sx={{
+                                                                        color: asset.status === 'In Repair' ? '#FFAE1F' : '#b4adb1ff',
+                                                                        bgcolor: asset.status === 'In Repair' ? '#FEF5E5' : 'transparent',
+                                                                        opacity: (asset.status !== 'In Repair' && !canRaiseRepairFor(asset)) ? 0.4 : 1,
+                                                                    }}>
+                                                                    <BuildIcon size={18} />
                                                                 </IconButton>
                                                             </Tooltip>
                                                         </Stack>
                                                     </TableCell>
 
-                                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                                                    {/* Quick View — desktop only */}
+                                                    <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                         {assetIndex === 0 && (
                                                             <Button
                                                                 variant="text"
                                                                 onClick={() => handleViewAllGroup(group)}
-                                                                sx={{
-                                                                    fontSize: "13px",
-                                                                    fontWeight: 600,
-                                                                    color: '#0085db',
-                                                                    textTransform: 'none',
-                                                                    '&:hover': { backgroundColor: 'transparent', textDecoration: 'underline' }
-                                                                }}
+                                                                sx={{ fontSize: "13px", fontWeight: 600, color: '#0085db', textTransform: 'none', '&:hover': { backgroundColor: 'transparent', textDecoration: 'underline' } }}
                                                             >
                                                                 View All
                                                             </Button>
                                                         )}
                                                     </TableCell>
 
-                                                    <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+                                                    {/* Expand toggle — mobile & tablet */}
+                                                    <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                                                         <IconButton size="small" onClick={() => setExpandedRow(expandedRow === asset.id ? null : asset.id)}>
                                                             {expandedRow === asset.id ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                                                         </IconButton>
                                                     </TableCell>
+
                                                 </TableRow>
 
-                                                <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
-                                                    <TableCell style={{ paddingBottom: 0, paddingTop: 0, borderBottom: expandedRow === asset.id ? '1px solid rgba(224, 224, 224, 1)' : 'none' }} colSpan={4}>
+                                                {/* Expanded row — mobile & tablet */}
+                                                <TableRow sx={{ display: { xs: 'table-row', lg: 'none' } }}>
+                                                    <TableCell
+                                                        style={{ paddingBottom: 0, paddingTop: 0, borderBottom: expandedRow === asset.id ? '1px solid rgba(224,224,224,1)' : 'none' }}
+                                                        colSpan={isMobile ? 4 : 6}
+                                                    >
                                                         <Collapse in={expandedRow === asset.id} timeout="auto" unmountOnExit>
                                                             <Box sx={{ margin: 1, p: 2, bgcolor: '#F8FAFC', borderRadius: '12px', border: '1px solid #EAEFF4' }}>
                                                                 <Grid container spacing={2}>
-                                                                    <Grid item xs={12}>
+                                                                    {/* ✅ Assigned By — only inside expand on ≤301px */}
+                                                                    {isIphoneCompact && (
+                                                                        <Grid item xs={6}>
+                                                                            <Typography sx={{ fontSize: '11px', color: '#5A6A85', mb: 0.5 }}>Assigned By</Typography>
+                                                                            <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#2A3547' }}>
+                                                                                {asset.assigned_by || '—'}
+                                                                            </Typography>
+                                                                        </Grid>
+                                                                    )}
+
+                                                                    {/* Department & Model — both mobile and tablet (not in main row) */}
+                                                                    <Grid item xs={12} sm={6}>
                                                                         <Typography sx={{ fontSize: '11px', color: '#5A6A85', mb: 0.5 }}>Department</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#2A3547' }}>{asset.departmentInfo?.name || asset.department || 'N/A'}</Typography>
+                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#2A3547' }}>
+                                                                            {asset.departmentInfo?.name || asset.department || 'N/A'}
+                                                                        </Typography>
                                                                     </Grid>
-                                                                    <Grid item xs={12}>
+                                                                    <Grid item xs={12} sm={6}>
                                                                         <Typography sx={{ fontSize: '11px', color: '#5A6A85', mb: 0.5 }}>Model / Detail</Typography>
-                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#2A3547' }}>{asset.assets_type === "SIM" ? asset.sim_name : (asset.model || 'N/A')}</Typography>
+                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 600, color: '#2A3547' }}>
+                                                                            {asset.assets_type === "SIM" ? asset.sim_name : (asset.model || 'N/A')}
+                                                                        </Typography>
                                                                     </Grid>
-                                                                    <Grid item xs={12}>
+
+                                                                    {/* Actions */}
+                                                                    <Grid item xs={12} sm={6}>
                                                                         <Typography sx={{ fontSize: '11px', color: '#5A6A85', mb: 0.5 }}>Actions</Typography>
                                                                         <Stack direction="row" spacing={1}>
                                                                             <IconButton size="small" onClick={() => handleViewClick(asset)} sx={{ color: '#0085db', bgcolor: '#ECF2FF' }}>
@@ -2397,11 +3223,26 @@ const HoAssetsDetails = () => {
                                                                             <IconButton size="small" onClick={() => handleDeleteClick(asset)} sx={{ color: '#FA896B', bgcolor: '#FDEFF2' }}>
                                                                                 <CustomDeleteIcon size={16} />
                                                                             </IconButton>
+                                                                            <IconButton onClick={() => handleRepairClick(asset)}
+                                                                                sx={{
+                                                                                    color: asset.status === 'In Repair' ? '#FFAE1F' : '#b4adb1ff',
+                                                                                    bgcolor: asset.status === 'In Repair' ? '#FEF5E5' : 'transparent',
+                                                                                    opacity: (asset.status !== 'In Repair' && !canRaiseRepairFor(asset)) ? 0.4 : 1,
+                                                                                }}>
+                                                                                <BuildIcon size={18} />
+                                                                            </IconButton>
                                                                         </Stack>
                                                                     </Grid>
+
                                                                     {assetIndex === 0 && (
-                                                                        <Grid item xs={12} sx={{ mt: 1 }}>
-                                                                            <Button fullWidth variant="outlined" size="small" onClick={() => handleViewAllGroup(group)} sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 600 }}>
+                                                                        <Grid item xs={12} sm={6} sx={{ mt: { xs: 1, sm: 0 } }}>
+                                                                            <Button
+                                                                                fullWidth
+                                                                                variant="outlined"
+                                                                                size="small"
+                                                                                onClick={() => handleViewAllGroup(group)}
+                                                                                sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 600 }}
+                                                                            >
                                                                                 View All for this User
                                                                             </Button>
                                                                         </Grid>
@@ -2411,6 +3252,7 @@ const HoAssetsDetails = () => {
                                                         </Collapse>
                                                     </TableCell>
                                                 </TableRow>
+
                                             </React.Fragment>
                                         );
                                     })
@@ -2919,11 +3761,12 @@ const HoAssetsDetails = () => {
                         position: 'relative',
                         mb: 0
                     }}>
-                        <Box sx={{ p: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box sx={{ p: { xs: '18px', sm: '24px' }, display: { xs: 'block', sm: 'flex' }, justifyContent: 'space-between', alignItems: 'center' }}>
                             <Typography variant="h5" sx={{
                                 fontWeight: 700,
                                 color: 'white',
-                                letterSpacing: '-0.02em'
+                                letterSpacing: '-0.02em',
+                                mb: { xs: '10px' }
                             }}>
                                 Asset {selectedAsset.assets_code} Details
                             </Typography>
@@ -3126,6 +3969,10 @@ const HoAssetsDetails = () => {
                                         />
                                     </Box>
                                 </Grid>
+                                <Grid item xs={6}>
+                                    <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Remarks</Typography>
+                                    <Typography sx={{ color: '#2A3547', fontWeight: 500, mt: 0.5 }}>{selectedAsset.remarks || 'N/A'}</Typography>
+                                </Grid>
                             </Grid>
                         </Box>
 
@@ -3152,6 +3999,86 @@ const HoAssetsDetails = () => {
                                     <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Locations</Typography>
                                     <Typography sx={{ color: '#2A3547', fontWeight: 500, mt: 0.5 }}>{selectedAsset.location || 'N/A'}</Typography>
                                 </Grid>
+                                {selectedAsset.assignmentHistory && selectedAsset.assignmentHistory.length > 0 && (
+                                    <Box sx={{ mt: 3, ml: 3 }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, borderLeft: '4px solid #0085db', pl: 1.5 }}>
+                                            <Typography variant="h6" sx={{ fontWeight: 700, color: '#2A3547' }}>
+                                                Transfer History
+                                            </Typography>
+                                        </Box>
+                                        {selectedAsset.assignmentHistory.map((h, idx) => (
+                                            <Box key={h.id} sx={{ p: 1.5, backgroundColor: '#F8FAFC', borderRadius: '8px' }}>
+                                                <Typography sx={{ fontSize: '13px', color: '#2A3547' }}>
+                                                    <b>{h.oldUser ? `${h.oldUser.firstName} ${h.oldUser.lastName} (${h.oldUser.department})` : 'Unassigned'}</b>
+                                                    {' → '}
+                                                    <b>{h.newUser ? `${h.newUser.firstName} ${h.newUser.lastName} (${h.newUser.department})` : 'Unassigned'}</b>
+                                                </Typography>
+                                                <Typography sx={{ fontSize: '11px', color: '#5A6A85', mt: 0.3 }}>
+                                                    Changed by {h.changedByUser ? `${h.changedByUser.firstName} ${h.changedByUser.lastName}` : '-'} on {new Date(h.transferred_at).toLocaleDateString('en-GB')}
+                                                </Typography>
+                                            </Box>
+                                        ))}
+                                    </Box>
+                                )}
+
+                                {selectedAsset.repairHistory && selectedAsset.repairHistory.length > 0 && (
+                                    <Box sx={{ mb: 4 }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, borderLeft: '4px solid #FFAE1F', pl: 1.5 }}>
+                                            <Typography variant="h6" sx={{ fontWeight: 700, color: '#2A3547' }}>
+                                                Repair History
+                                            </Typography>
+                                        </Box>
+                                        {selectedAsset.repairHistory.map((r) => {
+                                            const hideDetails = isRepairCreatorStaff(r);
+                                            return (
+                                                <Box key={r.id} sx={{ mb: 2, p: 2, backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #EAEFF4' }}>
+                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                                        <Typography sx={{ fontSize: '14px', fontWeight: 700, color: '#2A3547', flex: 1, pr: 1 }}>
+                                                            {r.issue_description}
+                                                        </Typography>
+                                                        <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+                                                            {r.is_deleted && (
+                                                                <Chip label="Removed by requester" size="small" sx={{ fontWeight: 700, fontSize: '10px', bgcolor: '#F1F5F9', color: '#64748B' }} />
+                                                            )}
+                                                            <Chip
+                                                                label={r.repair_status}
+                                                                size="small"
+                                                                sx={{ fontWeight: 700, fontSize: '11px', backgroundColor: REPAIR_STEP_BG[r.repair_status] || '#f5f5f5', color: REPAIR_STEP_COLORS[r.repair_status] || '#666' }}
+                                                            />
+                                                        </Box>
+                                                    </Box>
+
+                                                    {renderRepairStepper(r)}
+
+                                                    {!hideDetails && (
+                                                        <Box sx={{ display: 'flex', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+                                                            {r.bill_document && (
+                                                                <Chip label="Bill" size="small" clickable component="a" href={`${API_BASE}/${r.bill_document}`} target="_blank" sx={{ bgcolor: '#EBF9F1', color: '#13DEB9', fontWeight: 600, fontSize: '11px' }} />
+                                                            )}
+                                                            {r.invoice_document && (
+                                                                <Chip label="Invoice" size="small" clickable component="a" href={`${API_BASE}/${r.invoice_document}`} target="_blank" sx={{ bgcolor: '#EBF9F1', color: '#13DEB9', fontWeight: 600, fontSize: '11px' }} />
+                                                            )}
+                                                            {r.repair_document && (
+                                                                <Chip label="Doc" size="small" clickable component="a" href={`${API_BASE}/${r.repair_document}`} target="_blank" sx={{ bgcolor: '#ECF2FF', color: '#5D87FF', fontWeight: 600, fontSize: '11px' }} />
+                                                            )}
+                                                        </Box>
+                                                    )}
+
+                                                    {!['Returned', 'Unrepairable'].includes(r.repair_status) && (
+                                                        <Box sx={{ mt: 1.5 }}>
+                                                            <Button size="small" variant="outlined"
+                                                                onClick={() => handleRepairClick(selectedAsset)}
+                                                                startIcon={<BuildIcon />}
+                                                                sx={{ borderRadius: '8px', textTransform: 'none', fontSize: '12px', color: '#FFAE1F', borderColor: '#FFAE1F' }}>
+                                                                View Workflow
+                                                            </Button>
+                                                        </Box>
+                                                    )}
+                                                </Box>
+                                            );
+                                        })}
+                                    </Box>
+                                )}
                             </Grid>
                         </Box>
 
@@ -3318,7 +4245,7 @@ const HoAssetsDetails = () => {
                     <DialogContent sx={{ p: 4, overflow: 'visible' }}>
                         {selectedAsset.assets?.map((asset, index) => (
                             <Box key={index} sx={{ mb: 4, pb: 2, borderBottom: index === selectedAsset.assets.length - 1 ? 'none' : "1px solid #eee" }}>
-                                <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, borderLeft: '4px solid #0085db', pl: 1.5 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, mt: 2, borderLeft: '4px solid #0085db', pl: 1.5 }}>
                                     <Typography variant="h6" sx={{ fontWeight: 700, color: '#2A3547' }}>
                                         Asset {index + 1} ({asset.assets_code})
                                     </Typography>
@@ -3401,6 +4328,87 @@ const HoAssetsDetails = () => {
                                         <Typography sx={{ color: '#2A3547', fontWeight: 500, mt: 0.5 }}>{asset.assigned_by || 'N/A'}</Typography>
                                     </Grid>
 
+                                    {asset.assignmentHistory && asset.assignmentHistory.length > 0 && (
+                                        <Grid item xs={12}>
+                                            <Box sx={{ mt: 1, pt: 2, borderTop: '1px dashed #E2E8F0' }}>
+                                                <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 700, textTransform: 'uppercase', display: 'block', mb: 1 }}>
+                                                    Transfer History ({asset.assignmentHistory.length})
+                                                </Typography>
+                                                {asset.assignmentHistory.map((h) => (
+                                                    <Box
+                                                        key={h.id}
+                                                        sx={{
+                                                            mb: 1,
+                                                            p: 1.2,
+                                                            backgroundColor: '#F8FAFC',
+                                                            borderRadius: '8px',
+                                                            border: '1px solid #EAEFF4'
+                                                        }}
+                                                    >
+                                                        <Typography sx={{ fontSize: '13px', color: '#2A3547' }}>
+                                                            <b>{h.oldUser ? `${h.oldUser.firstName} ${h.oldUser.lastName} (${h.oldUser.department})` : 'Unassigned'}</b>
+                                                            {' → '}
+                                                            <b>{h.newUser ? `${h.newUser.firstName} ${h.newUser.lastName} (${h.newUser.department})` : 'Unassigned'}</b>
+                                                        </Typography>
+                                                        <Typography sx={{ fontSize: '11px', color: '#5A6A85', mt: 0.3 }}>
+                                                            Changed by {h.changedByUser ? `${h.changedByUser.firstName} ${h.changedByUser.lastName}` : '-'} on{' '}
+                                                            {h.transferred_at ? new Date(h.transferred_at).toLocaleDateString('en-GB') : '-'}
+                                                        </Typography>
+                                                    </Box>
+                                                ))}
+                                            </Box>
+                                        </Grid>
+                                    )}
+
+                                    {(() => {
+                                        const filteredRepairs = (asset.repairHistory || []).filter(
+                                            r => user?.role?.toUpperCase() === 'CEO' || !r.is_deleted
+                                        );
+                                        if (filteredRepairs.length === 0) return null;
+                                        return (
+                                            <Grid item xs={12}>
+                                                <Box sx={{ mt: 1, pt: 2, borderTop: '1px dashed #E2E8F0' }}>
+                                                    <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 700, textTransform: 'uppercase', display: 'block', mb: 1.5 }}>
+                                                        Repair Details ({filteredRepairs.length})
+                                                    </Typography>
+                                                    {filteredRepairs.map((r) => {
+                                                        const hideDetails = isRepairCreatorStaff(r);
+                                                        return (
+                                                            <Box key={r.id} sx={{ mb: 2, p: 1.5, backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #EAEFF4' }}>
+                                                                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#2A3547', flex: 1, pr: 1 }}>
+                                                                        {r.issue_description}
+                                                                    </Typography>
+                                                                    <Chip
+                                                                        label={r.repair_status}
+                                                                        size="small"
+                                                                        sx={{ fontWeight: 600, fontSize: '11px', backgroundColor: REPAIR_STEP_BG[r.repair_status] || '#f5f5f5', color: REPAIR_STEP_COLORS[r.repair_status] || '#666' }}
+                                                                    />
+                                                                </Box>
+
+                                                                {renderRepairStepper(r)}
+
+                                                                {!hideDetails && (
+                                                                    <Box sx={{ display: 'flex', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+                                                                        {r.bill_document && (
+                                                                            <Chip label="Bill" size="small" clickable component="a" href={`${API_BASE}/${r.bill_document}`} target="_blank" sx={{ bgcolor: '#EBF9F1', color: '#13DEB9', fontWeight: 600, fontSize: '11px' }} />
+                                                                        )}
+                                                                        {r.invoice_document && (
+                                                                            <Chip label="Invoice" size="small" clickable component="a" href={`${API_BASE}/${r.invoice_document}`} target="_blank" sx={{ bgcolor: '#EBF9F1', color: '#13DEB9', fontWeight: 600, fontSize: '11px' }} />
+                                                                        )}
+                                                                        {r.repair_document && (
+                                                                            <Chip label="Doc" size="small" clickable component="a" href={`${API_BASE}/${r.repair_document}`} target="_blank" sx={{ bgcolor: '#ECF2FF', color: '#5D87FF', fontWeight: 600, fontSize: '11px' }} />
+                                                                        )}
+                                                                    </Box>
+                                                                )}
+                                                            </Box>
+                                                        );
+                                                    })}
+                                                </Box>
+                                            </Grid>
+                                        );
+                                    })()}
+
                                     <Grid item xs={6}>
                                         <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Asset Document</Typography>
                                         <Box sx={{ mt: 0.5 }}>
@@ -3426,6 +4434,11 @@ const HoAssetsDetails = () => {
                                                 <Typography sx={{ color: '#5A6A85', fontSize: '0.875rem' }}>N/A</Typography>
                                             )}
                                         </Box>
+                                    </Grid>
+
+                                    <Grid item xs={6}>
+                                        <Typography variant="caption" sx={{ color: '#5A6A85', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Remarks</Typography>
+                                        <Typography sx={{ color: '#2A3547', fontWeight: 500, mt: 0.5 }}>{asset.remarks || 'N/A'}</Typography>
                                     </Grid>
 
                                     <Grid item xs={6}>
@@ -3513,7 +4526,9 @@ const HoAssetsDetails = () => {
                                             </Typography>
                                         </Grid>
                                     )}
+
                                 </Grid>
+
                             </Box>
                         ))}
                     </DialogContent>
@@ -3521,6 +4536,46 @@ const HoAssetsDetails = () => {
                     <DialogActions sx={{ p: 4, pt: 0 }} />
                 </>
             )}
+            </Dialog>
+
+            <Dialog open={openRepairDialog} onClose={() => setOpenRepairDialog(false)} fullWidth maxWidth="sm"
+                PaperProps={{ sx: { borderRadius: '16px', overflow: 'hidden' } }}>
+                <DialogTitle sx={{ p: 0, background: 'linear-gradient(135deg, #0085db 0%, #1e40af 100%)' }}>
+                    <Box sx={{ p: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Box>
+                            <Typography variant="h6" fontWeight={700} color="white">Send Asset for Repair</Typography>
+                            <Typography variant="caption" color="rgba(255,255,255,0.8)">
+                                {selectedAsset?.assets_code} • {selectedAsset?.assets_type}
+                            </Typography>
+                        </Box>
+                        <IconButton onClick={() => setOpenRepairDialog(false)} sx={{ color: 'white' }}>
+                            <CloseIcon />
+                        </IconButton>
+                    </Box>
+                </DialogTitle>
+                <DialogContent sx={{ p: 3 }}>
+                    <Typography variant="body2" color="#5A6A85" sx={{ mb: 2 }}>
+                        Describe the issue with the asset. The manager and assigned user will be notified and admin will upload repair quotes.
+                    </Typography>
+                    <TextField
+                        fullWidth multiline rows={4}
+                        label="Issue Description *"
+                        placeholder="Describe the problem in detail..."
+                        value={repairForm.issue_description}
+                        onChange={(e) => setRepairForm({ issue_description: e.target.value })}
+                        sx={{ '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
+                    />
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+                    <Button variant="contained" onClick={handleRepairSubmit}
+                        sx={{ borderRadius: '10px', textTransform: 'none', bgcolor: '#0085db', px: 3 }}>
+                        Raise Repair Request
+                    </Button>
+                    <Button onClick={() => setOpenRepairDialog(false)} variant="outlined"
+                        sx={{ borderRadius: '10px', textTransform: 'none' }}>
+                        Cancel
+                    </Button>
+                </DialogActions>
             </Dialog>
 
             {/* Edit Assets Dialog */}
@@ -3533,317 +4588,85 @@ const HoAssetsDetails = () => {
             >{selectedAsset && (
                 <>
                     <DialogTitle>
-                        Edit {selectedAsset.assets_code}Assets
+                        Choose Update Type for {selectedAsset.assets_code}
                     </DialogTitle>
                     <DialogContent sx={{ overflow: 'visible' }}>
-                        <Grid container spacing={3}>
-                            {/* LEFT : Purchase & Warranty */}
-                            <Grid item xs={12} md={6}>
-                                <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                                    Asset & Location Details
-                                </Typography>
-
-                                <Grid container spacing={2}>
-                                    {/* Asset Basic Info */}
-                                    <Grid item xs={6}>
-                                        <FormControl fullWidth>
-                                            <InputLabel>Asset Type</InputLabel>
-                                            <Select
-                                                value={formData.assets_type ?? ""}
-                                                label="Asset Type"
-                                                onChange={handleAssetsTypeChange}
-                                                MenuProps={selectMenuProps}
-                                                onOpen={handleSelectOpen}
-                                            >
-                                                {/* ✅ EMPTY OPTION */}
-                                                <MenuItem value="">
-                                                    <em>Select Asset Type</em>
-                                                </MenuItem>
-                                                {uniqueAssetTypes.map((type) => (
-
-                                                    <MenuItem key={type} value={type}>
-                                                        {type}
-                                                    </MenuItem>
-                                                ))}
-                                            </Select>
-                                        </FormControl>
-                                    </Grid>
-                                    {formData.assets_type === 'SIM' && (
-                                        <>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    label="Mobile Number"
-                                                    placeholder="Enter Mobile Number"
-                                                    value={formData.mobile_number || ''}
-                                                    onChange={(e) =>
-                                                        setFormData({ ...formData, mobile_number: e.target.value })
-                                                    }
-                                                    inputProps={{ maxLength: 10 }}
-                                                />
-                                            </Grid>
-
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    label="SIM Name"
-                                                    placeholder="e.g. Airtel / Jio / VI"
-                                                    value={formData.sim_name || ''}
-                                                    onChange={(e) =>
-                                                        setFormData({ ...formData, sim_name: e.target.value })
-                                                    }
-                                                />
-                                            </Grid>
-                                        </>
+                        <Box sx={{ mb: 3, p: 2, border: '1px solid #dbeafe', borderRadius: 2, bgcolor: '#f8fbff' }}>
+                            <FormControl>
+                                <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Update Type</Typography>
+                                <RadioGroup row value={editAction} onChange={(e) => setEditAction(e.target.value)}>
+                                    <FormControlLabel value="asset" control={<Radio />} label="Assets Update" />
+                                    {user?.role !== 'STAFF' && (
+                                        <FormControlLabel value="transfer" control={<Radio />} label="Transfer Updation" />
                                     )}
+                                </RadioGroup>
+                            </FormControl>
 
-                                    <Grid item xs={6}>
+                            {editAction === 'transfer' && (
+                                <Box sx={{ mt: 2 }}>
+                                    <FormControl>
+                                        <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700 }}>Transfer Type</Typography>
+                                        <RadioGroup row value={transferMode} onChange={(e) => setTransferMode(e.target.value)}>
+                                            <FormControlLabel value="person" control={<Radio />} label="Person" />
+                                        </RadioGroup>
+                                    </FormControl>
+                                </Box>
+                            )}
+                        </Box>
+
+                        {editAction === 'transfer' && (
+                            <Box sx={{ mb: 3, p: 2, border: '1px solid #e2e8f0', borderRadius: 2, bgcolor: '#fff' }}>
+                                <Grid container spacing={2}>
+                                    <Grid item xs={12} sm={4}>
                                         <TextField
                                             fullWidth
-                                            label="Asset Code"
-                                            value={formData.assets_code}
-                                            onChange={(e) => setFormData({ ...formData, assets_code: e.target.value })}
+                                            label="Assigned To"
+                                            value={assetUsers.find(u => Number(u.id) === Number(formData.users)) ? `${assetUsers.find(u => Number(u.id) === Number(formData.users)).name}` : 'Unassigned'}
+                                            InputProps={{ readOnly: true }}
                                         />
                                     </Grid>
-                                    {formData.assets_type !== 'SIM' && (
-                                        <>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    label="Model"
-                                                    value={formData.model}
-                                                    onChange={(e) =>
-                                                        setFormData({ ...formData, model: e.target.value })
-                                                    }
-                                                    placeholder="e.g., Dell Latitude, HP ProBook"
-                                                    style={{ marginLeft: "6%" }}
-                                                />
-                                            </Grid>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    label="Brand"
-                                                    value={formData.brand}
-                                                    onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
-                                                />
-                                            </Grid>
-                                        </>
-                                    )}
-
-                                    <Grid item xs={6}>
+                                    <Grid item xs={12} sm={4}>
                                         <FormControl fullWidth>
-                                            <InputLabel>Assigned To</InputLabel>
+                                            <InputLabel>Transfer To</InputLabel>
                                             <Select
-                                                value={formData.users ?? ""}
-                                                label="Assigned To"
-                                                MenuProps={selectMenuProps}
-                                                onOpen={handleSelectOpen}
-                                                onChange={(e) =>
-                                                    setFormData({ ...formData, users: e.target.value })
-                                                }
+                                                value={transferToUserId || ''}
+                                                label="Transfer To"
+                                                onChange={(e) => setTransferToUserId(e.target.value)}
                                             >
-                                                <MenuItem value="">
-                                                    <em>Select Users</em>
-                                                </MenuItem>
+                                                <MenuItem value=""><em>Select User</em></MenuItem>
                                                 {assetUsers.map((user) => (
                                                     <MenuItem key={user.id} value={user.id}>
-                                                        {user.name}
+                                                        {user.name} ({user.department || 'User'})
                                                     </MenuItem>
                                                 ))}
                                             </Select>
                                         </FormControl>
                                     </Grid>
-                                    <Grid item xs={6}>
-                                        <FormControl fullWidth>
-                                            <InputLabel>Department</InputLabel>
-                                            <Select
-                                                value={formData.department || ''}
-                                                label="Department"
-                                                MenuProps={selectMenuProps}
-                                                onOpen={handleSelectOpen}
-                                                onChange={(e) =>
-                                                    setFormData({ ...formData, department: e.target.value })
-                                                }
-                                            >
-                                                <MenuItem value="">
-                                                    <em>Select Department</em>
-                                                </MenuItem>
-                                                {allDepartments.map((dept) => (
-                                                    <MenuItem key={dept.id} value={dept.id}>
-                                                        {dept.name}
-                                                    </MenuItem>
-                                                ))}
-                                            </Select>
-                                        </FormControl>
-                                    </Grid>
-                                    <Grid item xs={6}>
+                                    <Grid item xs={12} sm={4}>
                                         <TextField
                                             fullWidth
-                                            label="Location"
-                                            value={formData.location}
-                                            onChange={(e) =>
-                                                setFormData({ ...formData, location: e.target.value })
-                                            }
-                                            style={{ marginLeft: "6%" }}
+                                            label="Remarks"
+                                            value={transferRemarks}
+                                            onChange={(e) => setTransferRemarks(e.target.value)}
                                         />
                                     </Grid>
-
-                                    <Grid item xs={6}>
-                                        <TextField
-                                            fullWidth
-                                            type="file"
-                                            label="Assets Document"
-                                            InputLabelProps={{ shrink: true }}
-                                            onChange={(e) => setFiles(e.target.files[0])}
-                                        />
-
-                                        {formData.assets_document === null && (
-                                            <Typography variant="caption">
-                                                Existing file will be kept
-                                            </Typography>
-                                        )}
-                                    </Grid>
-                                    <Grid item xs={6}>
-                                        <FormControl fullWidth>
-                                            <InputLabel>Status</InputLabel>
-                                            <Select
-                                                value={formData.status}
-                                                label="Status"
-                                                MenuProps={selectMenuProps}
-                                                onOpen={handleSelectOpen}
-                                                onChange={(e) =>
-                                                    setFormData({ ...formData, status: e.target.value })
-                                                }
-                                                required
-                                            >
-                                                <MenuItem value="Available">Available</MenuItem>
-                                                <MenuItem value="Assigned">Assigned</MenuItem>
-                                                <MenuItem value="In Repair">In Repair</MenuItem>
-                                                <MenuItem value="Damaged">Damaged</MenuItem>
-                                                <MenuItem value="Retired">Retired</MenuItem>
-                                            </Select>
-                                        </FormControl>
-                                    </Grid>
-
-                                    {/* Assignment */}
-
-                                    <Grid item xs={6}>
-                                        <TextField
-                                            fullWidth
-                                            label="Assigned By"
-                                            value={formData.assigned_by}
-                                            onChange={(e) => setFormData({ ...formData, assigned_by: e.target.value })}
-                                        />
-                                    </Grid>
-
                                 </Grid>
-                            </Grid>
-                            {/* RIGHT : Asset Basic Info + Location */}
-
-                            <Grid item xs={12} md={6}>
-                                <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
-                                    Purchase & Warranty
-                                </Typography>
-
-                                <Grid container spacing={2}>
-                                    <Grid item xs={6}>
-                                        <TextField
-                                            fullWidth
-                                            type="date"
-                                            label="Purchase Date"
-                                            InputLabelProps={{ shrink: true }}
-                                            value={formData.purchase_date}
-                                            onChange={(e) => setFormData({ ...formData, purchase_date: e.target.value })}
-                                        />
-                                    </Grid>
-                                    <Grid item xs={6}>
-                                        <TextField
-                                            fullWidth
-                                            label="Purchase Cost"
-                                            value={formData.purchase_cost}
-                                            onChange={(e) => setFormData({ ...formData, purchase_cost: e.target.value })}
-                                        />
-                                    </Grid>
-                                    <Grid item xs={6}>
-                                        <TextField
-                                            fullWidth
-                                            label="Vendor/Supplier"
-                                            value={formData.vendor_supplier}
-                                            onChange={(e) => setFormData({ ...formData, vendor_supplier: e.target.value })}
-                                        />
-                                    </Grid>
-
-                                    {/* Warranty Option */}
-                                    <Grid item xs={12}>
-                                        <FormControl>
-                                            <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-                                                Warranty
-                                            </Typography>
-                                            <RadioGroup
-                                                row
-                                                value={hasWarranty}
-                                                onChange={(e) => {
-                                                    setHasWarranty(e.target.value);
-                                                    // Clear warranty dates if "No" is selected
-                                                    if (e.target.value === 'no') {
-                                                        setFormData({
-                                                            ...formData,
-                                                            warranty_start_date: '',
-                                                            warranty_end_date: ''
-                                                        });
-                                                    }
-                                                }}
-                                            >
-                                                <FormControlLabel value="yes" control={<Radio />} label="Yes" />
-                                                <FormControlLabel value="no" control={<Radio />} label="No" />
-                                            </RadioGroup>
-                                        </FormControl>
-                                    </Grid>
-
-                                    {/* Warranty Dates - Only show if warranty is Yes */}
-                                    {hasWarranty === 'yes' && (
-                                        <>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    type="date"
-                                                    label="Warranty Start Date"
-                                                    InputLabelProps={{ shrink: true }}
-                                                    value={formData.warranty_start_date}
-                                                    onChange={(e) => setFormData({ ...formData, warranty_start_date: e.target.value })}
-                                                />
-                                            </Grid>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    type="date"
-                                                    label="Warranty End Date"
-                                                    InputLabelProps={{ shrink: true }}
-                                                    value={formData.warranty_end_date}
-                                                    onChange={(e) => setFormData({ ...formData, warranty_end_date: e.target.value })}
-                                                />
-                                            </Grid>
-                                            <Grid item xs={6}>
-                                                <TextField
-                                                    fullWidth
-                                                    label="Days Different"
-                                                    value={formData.daysDifference}
-                                                    onChange={(e) => setFormData({ ...formData, daysDifference: e.target.value })}
-                                                />
-                                            </Grid>
-                                        </>
-                                    )}
-                                </Grid>
-                            </Grid>
-                        </Grid>
-
+                            </Box>
+                        )}
                     </DialogContent>
                     <DialogActions>
                         <Button
-                            onClick={() => handleUpdate()}
+                            onClick={() => {
+                                if (editAction === 'asset') {
+                                    setOpenEditDialog(false);
+                                    navigate(`/inventory/update_EMPassets/${selectedAsset?.id}`);
+                                    return;
+                                }
+                                handleUpdate();
+                            }}
                             variant="contained"
                             color="primary"
-                        >Update</Button>
+                        >{editAction === 'transfer' ? 'Transfer' : 'Open Update Page'}</Button>
                         <Button
                             onClick={() => setOpenEditDialog(false)}
                             variant="outlined"
@@ -3897,6 +4720,19 @@ const HoAssetsDetails = () => {
                     Error updating asset!
                 </Alert>
             </Snackbar>
+
+            {openRepairWorkflowDialog && (
+                <Horepairworkflowdialog
+                    open={openRepairWorkflowDialog}
+                    onClose={() => setOpenRepairWorkflowDialog(false)}
+                    asset={selectedAsset}
+                    repair={activeRepair}
+                    user={user}
+                    onRefresh={() => dispatch(fetchHoAssets())}
+                    setSnackbar={setSnackbar}
+                    onSoftDeleted={handleSoftDeleteReopen}
+                />
+            )}
 
         </Box>
     )

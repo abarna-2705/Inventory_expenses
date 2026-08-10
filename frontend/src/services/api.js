@@ -1,21 +1,6 @@
 import axios from 'axios';
 
-export const advanceRequestAPI = {
-  createRequest: (advanceData) => api.post('/advanceReq/create', advanceData),
-  getMyRequests: () => api.get('/advanceReq/my-requests'),
-  getRequestById: (id) => api.get(`/advanceReq/${id}`),
-  updateRequest: (id, advanceData) => api.put(`/advanceReq/update/${id}`, advanceData),
-  deleteRequest: (id, reason) => api.delete(`/advanceReq/${id}`, { data: { reason } }),
-  getAllRequests: () => api.get('/advanceReq/all'),
-  approveRequest: (id, reason) => api.post(`/advanceReq/approve/${id}`, { reason }),
-  rejectRequest: (id, reason) => api.post(`/advanceReq/reject/${id}`, { reason }),
-  returnRequest: (id, reason) => api.post(`/advanceReq/return/${id}`, { reason }),
-  clearPayment: (id, formData) => api.post(`/advanceReq/clear-payment/${id}`, formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  }),
-};
-
-const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL = process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com';
 
 // Create axios instance with optimized config
 const api = axios.create({
@@ -25,6 +10,27 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+export const advanceRequestAPI = {
+  createRequest: (advanceData) => api.post('/advanceReq/create', advanceData, { timeout: 30000 }),
+  getMyRequests: () => api.get('/advanceReq/my-requests'),
+  getRequestById: (id) => api.get(`/advanceReq/${id}`),
+  updateRequest: (id, advanceData) => api.put(`/advanceReq/update/${id}`, advanceData),
+  deleteRequest: (id, reason) => api.delete(`/advanceReq/${id}`, { data: { reason } }),
+  cancelRequest: (id, reason) => api.post(`/advanceReq/cancel/${id}`, { reason }),
+  getAllRequests: () => api.get('/advanceReq/all'),
+  approveRequest: (id, reason) => api.post(`/advanceReq/approve/${id}`, { reason }),
+  rejectRequest: (id, reason) => api.post(`/advanceReq/reject/${id}`, { reason }),
+  returnRequest: (id, reason) => api.post(`/advanceReq/return/${id}`, { reason }),
+  clearPayment: (id, formData) => api.post(`/advanceReq/clear-payment/${id}`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  addTopUp: (id, payload) => api.post(`/advanceReq/${id}/topup`, payload),
+};
+
+export const expensesNavbarAPI = {
+  getStatusCounts: () => api.get('/expenses/status-counts'),
+}
 
 // Request interceptor to add auth token
 api.interceptors.request.use(
@@ -39,13 +45,34 @@ api.interceptors.request.use(
     const isSupplierAuthRoute = config.url && config.url.includes('/supplierAuth');
     const isSupplierDashboardRoute = config.url && config.url.includes('/supplierDashboard');
     const isSupplierNotificationRoute = config.url && config.url.includes('/supplierNotifications');
+    const isFcmRoute = config.url && config.url.includes('/fcm/');
 
     // '/api/suppliers' is for general management (Admin/Manager/CEO/Accounts)
     // Only routes specifically for supplier authentication or dashboard should use supplierToken
-    const isSupplierRoute = isSupplierAuthRoute || isSupplierDashboardRoute || isSupplierNotificationRoute;
+    const isSupplierRoute = isSupplierAuthRoute || isSupplierDashboardRoute || isSupplierNotificationRoute || isFcmRoute;
 
     // Use specific token based on route context
     let token = isSupplierRoute ? localStorage.getItem('supplierToken') : localStorage.getItem('userToken');
+
+    // For FCM routes, match the token to the app context explicitly.
+    // This prevents legacy supplier tokens from being reused after a user login,
+    // and vice versa.
+    if (isFcmRoute && config.data) {
+      const requestedApp = config.data.app || 'invexpenses';
+      const userToken = localStorage.getItem('userToken');
+      const supplierToken = localStorage.getItem('supplierToken');
+
+      if (requestedApp === 'ninjasuppliers') {
+        token = supplierToken || userToken;
+      } else if (requestedApp === 'invexpenses') {
+        token = userToken || supplierToken;
+      }
+    }
+
+    const fcmToken = localStorage.getItem('fcmToken');
+    if (fcmToken) {
+      config.headers['X-FCM-Token'] = fcmToken;
+    }
 
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -67,7 +94,8 @@ api.interceptors.response.use(
         error.config?.url?.includes('/supplierAuth') ||
         error.config?.url?.includes('/supplier');
 
-      // SILENT LOGOUT: Remove tokens and let the app handle the redirect via state/router
+      localStorage.removeItem('fcmToken');
+      // SILENT LOGOUT: Remove auth tokens and let the app handle the redirect via state/router
       // We avoid window.location.href to prevent infinite reload loops
       if (isSupplierRoute) {
         localStorage.removeItem('supplierToken');
@@ -111,6 +139,9 @@ export const authAPI = {
   getSupplierPurchaseRequestDetails: (id) => api.get(`/supplierAuth/purchase-request/${id}`),
   getSupplierInvoices: () => api.get('/supplierAuth/invoices'),
   getSupplierInvoiceDetails: (id) => api.get(`/supplierAuth/invoices/${id}`),
+  updateSupplierInvoice: (id, formData) => api.put(`/supplierAuth/invoices/${id}`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
   getSupplierDashboard: () => api.get('/supplierAuth/supplierDashboard'),
   submitSupplierQuotes: (payload) => api.post('/supplierAuth/supplier-pr-quotes', payload),
   getSupplierPRQuotes: () => api.get('/supplierAuth/supplier-pr-quotes'),
@@ -124,6 +155,10 @@ export const authAPI = {
   }),
   changePassword: (passwordData) => api.put('/auth/change-password', passwordData),
   supplierChangePassword: (passwordData) => api.put('/supplierAuth/change-password', passwordData),
+  forgotPassword: (payload) => api.post('/auth/forgot-password', payload),
+  resetForgotPassword: (payload) => api.post('/auth/reset-password', payload),
+  supplierForgotPassword: (payload) => api.post('/supplierAuth/forgot-password', payload),
+  supplierResetPassword: (payload) => api.post('/supplierAuth/reset-password', payload),
   // Supplier Product Catalog
   getSupplierCatalog: () => api.get('/supplierAuth/catalog'),
   addCatalogProduct: (formData) => api.post('/supplierAuth/catalog', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
@@ -133,6 +168,11 @@ export const authAPI = {
   getAllSupplierCatalog: () => api.get('/procurement/supplier-catalog'),
   // Notify supplier when product is added to cart
   notifyCartAdd: (productId, qty) => api.post('/procurement/cart-notification', { productId, qty }),
+  refillCatalogProduct: (id, unit) => api.post(`/supplierAuth/catalog/${id}/refill`, { unit }),
+
+  getSupCartItem: () => api.get('/supplierAuth/cart'),
+  removeSupCartItem: (id) => api.delete(`/supplierAuth/cart/${id}`),
+  addCartItem: (productId, quantity) => api.post('/supplierAuth/cart', { productId, quantity }),
 };
 
 // Cart API
@@ -155,6 +195,8 @@ export const dashboardAPI = {
   getAlerts: () => api.get('/dashboard/alerts'),
   getQuickStats: () => api.get('/dashboard/quick-stats'),
   getFinancialSummary: () => api.get('/dashboard/financial-summary'),
+  getRecentAssets: () => api.get('/dashboard/recent-assets'),
+  getMonthlyReceivedProducts: (year) => api.get(`/dashboard/monthly-received-products?year=${year}`),
 };
 
 // Inventory API
@@ -186,6 +228,8 @@ export const inventoryAPI = {
   getCategoryModels: () => api.get('/inventory/assets/category-models'),
   getMonthlyApprovedPOCost: (year) => api.get(`/inventory/monthly-approved-cost?year=${year}`),
   getMonthlyPurchaseRequests: (year) => api.get(`/inventory/monthly-pr?year=${year}`),
+  getPRAnalytics: (year) => api.get(`/inventory/pr-analytics?year=${year}`),
+  getPOAnalytics: (year) => api.get(`/inventory/po-analytics?year=${year}`),
   getTopQuotedPR: () => api.get('/inventory/purchase-requests/top-quoted'),
   getIndiaWideSupplier: () => api.get('/inventory/suppliers/worldwide'),
   getInvoicePayment: () => api.get('/inventory/invoicePayment'),
@@ -205,6 +249,7 @@ export const supplierAPI = {
   getStats: () => api.get('/suppliers/stats'),
   approveSupplier: (id) => api.post(`/suppliers/approve/${id}`),
   rejectSupplier: (id) => api.post(`/suppliers/reject/${id}`),
+  sendPendingReason: (id, payload) => api.post(`/suppliers/${id}/pending-reason`, payload),
   getAllPoItems: () => api.get('/suppliers/AllpoItem'),
   getSupDepartment: () => api.get('/suppliers/supDepartment'),
   getSupplierCategories: () => api.get('/suppliers/supplier-category'),
@@ -277,6 +322,7 @@ export const procurementAPI = {
   getProducts: (params) => api.get('/procurement/products', { params }),
   createPurchaseOrder: (poData) => api.post('/procurement/purchase-orders', poData),
   updatePurchaseOrder: (id, poData) => api.put(`/procurement/purchase-orders/${id}`, poData),
+  deletePurchaseOrder: (id) => api.delete(`/procurement/purchase-orders/${id}`),
 
   // Invoices
   getInvoices: (params) => api.get('/procurement/invoices', { params }),
@@ -297,6 +343,7 @@ export const procurementAPI = {
 
   // Stats
   getStats: () => api.get('/procurement/stats'),
+  subscribeRefill: (productId) => api.post('/procurement/refill-subscribe', { productId }),
 };
 
 export const expensesAPI = {
@@ -304,6 +351,8 @@ export const expensesAPI = {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
   getExpenses: (params) => api.get('/expenses', { params }),
+  getOverallRequests: (params) => api.get('/expenses/overall-request', { params }),
+  getExtractedExpenses: (params) => api.get('/expenses/extracted', { params }),
   getExpense: (id) => api.get(`/expenses/${id}`),
   updateExpense: (id, expenseData) => api.put(`/expenses/update/${id}`, expenseData),
   deleteExpense: (id, reason) => api.delete(`/expenses/${id}`, { data: { reason } }),
@@ -315,21 +364,47 @@ export const expensesAPI = {
   getExpenseById: (id) => api.get(`/expenses/getExpenses/${id}`),
   getExpenseBatchById: (batchId) => api.get(`/expenses/batch/${batchId}`),
   approveExpense: (id, comments, transactionRef) => api.post(`/expenses/${id}/approve`, { comments, transactionRef }),
-  updateBillSent: (id, billSent) => api.put(`/expenses/${id}/bill-sent`, { billSent }),
-  rejectExpense: (id, comments) => api.post(`/expenses/${id}/reject`, { comments }),
+  updateBillSent: (id, formData) => api.put(`/expenses/${id}/bill-sent`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+  onHoldExpense: (id, comments) => api.post(`/expenses/${id}/onHold`, { comments }),
+  approveFromHold: (id, data) => api.post(`/expenses/${id}/approveFromHold`, data),
   returnExpense: (id, comments) => api.post(`/expenses/${id}/return`, { comments }),
+  rejectExpense: (id, reason) => api.post(`/expenses/${id}/reject`, { reason }),
   getPendingExpenses: () => api.get('/expenses/pending'),
   getExtractedDrafts: () => api.get('/expenses/extracted-drafts'),
+  getOnHoldExpenses: () => api.get('/expenses/on-hold-expenses'),
+  getRejectedExpenses: () => api.get('/expenses/rejected'),
   getMatchingRequests: (params) => api.get('/expenses/matching-requests', { params }),
+  getImportedRequestIdsByType: () => api.get('/expenses/imported-request-ids'),
+  getMakeMyTripLedger: () => api.get('/expenses/make-my-trip-ledger'),
+  getMakeMyTripAccountDetail: () => api.get('/expenses/make-my-trip-account-detail'),
+  getMakeMyTripAccountHistory: () => api.get('/expenses/make-my-trip-account-history'),
+  getExpenseBatchById: (batchId) => api.get(`/expenses/batch/${batchId}`),
+  declineExpenseBills: (billIds, reason) => api.post('/expenses/decline-bills', { billIds, reason }),
+  saveMakeMyTripAccountDetail: (formData) => api.post('/expenses/make-my-trip-account-detail', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
+  getApprovedUsers: () => api.get('/expenses/approved-users'),
 }
 
+export const expensePermissionAPI = {
+  checkStatus: (module) => api.get('/expense-permission/status', { params: module ? { module } : undefined }),
+  raiseRequest: (reason, module) => api.post('/expense-permission/request', { reason, module }),
+  getAllTickets: () => api.get('/expense-permission/tickets'),
+  approveTicket: (id, adminComments) => api.put(`/expense-permission/tickets/${id}/approve`, { adminComments }),
+  rejectTicket: (id, rejectionReason) => api.put(`/expense-permission/tickets/${id}/reject`, { rejectionReason }),
+};
+
+
+
 export const travelRequestAPI = {
-  createRequest: (travelData) => api.post('/travelReq/create', travelData),
+  createRequest: (travelData) => api.post('/travelReq/create', travelData, { timeout: 30000 }),
   getMyRequests: () => api.get('/travelReq/my-requests'),
   getAllRequests: () => api.get('/travelReq/all'),
   getRequestById: (id) => api.get(`/travelReq/${id}`),
   updateRequest: (id, travelData) => api.put(`/travelReq/update/${id}`, travelData),
-  deleteRequest: (id, reason) => api.delete(`/travelReq/${id}`, { data: { reason } }),
+  cancelRequest: (id, reason) => api.post(`/travelReq/cancel/${id}`, { reason }),
   approveRequest: (id, reason) => api.post(`/travelReq/approve/${id}`, { reason }),
   rejectRequest: (id, reason) => api.post(`/travelReq/reject/${id}`, { reason }),
   returnRequest: (id, reason) => api.post(`/travelReq/return/${id}`, { reason }),
@@ -340,15 +415,17 @@ export const travelRequestAPI = {
   }),
   shareTicket: (id) => api.post(`/travelReq/shareTicket/${id}`),
   priceCheck: (id, payload) => api.post(`/travelReq/price-check/${id}`, payload),
+  deleteRequest: (id, reason) => api.delete(reason ? `/travelReq/${id}?reason=${encodeURIComponent(reason)}` : `/travelReq/${id}`),
 };
 
 
 export const accommodationRequestAPI = {
-  createRequest: (accomData) => api.post('/accommodationReq/create', accomData),
+  createRequest: (accomData) => api.post('/accommodationReq/create', accomData, { timeout: 30000 }),
   getMyRequests: () => api.get('/accommodationReq/my-requests'),
   getRequestById: (id) => api.get(`/accommodationReq/${id}`),
   updateRequest: (id, accomData) => api.put(`/accommodationReq/update/${id}`, accomData),
-  deleteRequest: (id, reason) => api.delete(`/accommodationReq/${id}`, { data: { reason } }),
+  cancelRequest: (id, reason) => api.post(`/accommodationReq/cancel/${id}`, { reason }),
+  deleteRequest: (id, reason) => api.delete(reason ? `/accommodationReq/${id}?reason=${encodeURIComponent(reason)}` : `/accommodationReq/${id}`),
   getAllRequests: () => api.get('/accommodationReq/all'),
   approveRequest: (id, reason) => api.post(`/accommodationReq/approve/${id}`, { reason }),
   rejectRequest: (id, reason) => api.post(`/accommodationReq/reject/${id}`, { reason }),
@@ -359,6 +436,12 @@ export const accommodationRequestAPI = {
     },
   }),
   priceCheck: (id, payload) => api.post(`/accommodationReq/price-check/${id}`, payload),
+};
+
+export const approvalFlowSettingsAPI = {
+  getSettings: () => api.get('/approval-flow-settings'),
+  getSettingsByModule: (module) => api.get(`/approval-flow-settings/${module}`),
+  updateSetting: (module, payload) => api.put(`/approval-flow-settings/${module}`, payload),
 };
 
 export const expensesDashboardAPI = {

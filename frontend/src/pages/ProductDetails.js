@@ -43,6 +43,9 @@ import {
     Typography,
     Tooltip,
     Pagination,
+    Popover,
+    useMediaQuery,
+    useTheme,
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -58,6 +61,7 @@ import {
     Visibility as ViewIcon,
     Refresh as RefreshIcon,
     Search as SearchIcon,
+    DateRange as DateRangeIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
     KeyboardArrowUp as KeyboardArrowUpIcon,
 } from '@mui/icons-material';
@@ -74,7 +78,26 @@ import {
     X,
     ArrowRight as ArrowRightLucide
 } from 'lucide-react';
-import api from '../services/api';
+import {
+    BarChart,
+    Bar,
+    CartesianGrid,
+    Cell,
+    PieChart,
+    Pie,
+    ResponsiveContainer,
+    Tooltip as RechartsTooltip,
+    XAxis,
+    YAxis,
+    Legend,
+} from 'recharts';
+import api, { supplierAPI } from '../services/api';
+import { DateRange } from 'react-date-range';
+import 'react-date-range/dist/styles.css';
+import 'react-date-range/dist/theme/default.css';
+import AssignmentReturnIcon from '@mui/icons-material/AssignmentReturn';
+import LocalAtmIcon from '@mui/icons-material/LocalAtm';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 
 import {
     fetchPurchaseOrders,
@@ -162,6 +185,12 @@ const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
 };
 
 const ProductDetails = () => {
+    const theme = useTheme();
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+
+    const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const PIE_COLORS = ['#10B981', '#F59E0B'];
+    const SUPPLIER_COLORS = ['#6979F8', '#0EA5E9', '#16A34A', '#F59E0B', '#EF4444', '#8B5CF6', '#14B8A6', '#F97316'];
 
 
     const [selectedProducts, setSelectedProducts] = useState(null);
@@ -174,6 +203,8 @@ const ProductDetails = () => {
     const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
     const [rejectionReason, setRejectionReason] = useState('');
     const [expandedId, setExpandedId] = useState(null);
+    const [rejectPoDialogOpen, setRejectPoDialogOpen] = useState(false);
+    const [poIdToReject, setPoIdToReject] = useState(null);
 
     const [openReceive, setOpenReceive] = useState(false);
     // const [selectedOrder, setSelectedOrder] = useState(null);
@@ -182,8 +213,24 @@ const ProductDetails = () => {
     const [previewImage, setPreviewImage] = useState(null);
     const [filterTab, setFilterTab] = useState('ALL');
     const [searchQuery, setSearchQuery] = useState('');
+    const [itemNameFilter, setItemNameFilter] = useState('');
+    const [supplierFilter, setSupplierFilter] = useState('');
+    const [fromDateFilter, setFromDateFilter] = useState(null);
+    const [toDateFilter, setToDateFilter] = useState(null);
+    const [dateRangeAnchorEl, setDateRangeAnchorEl] = useState(null);
+    const [poItemOptions, setPoItemOptions] = useState([]);
+    const [supplierOptions, setSupplierOptions] = useState([]);
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('date');
+    const [sortOrder, setSortOrder] = useState('desc');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => { setSortBy(field); handleSortMenuClose(); };
+    const handleOrderSelect = (order) => { setSortOrder(order); handleSortMenuClose(); };
 
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -205,6 +252,56 @@ const ProductDetails = () => {
         (product) => product.status === "DELIVERED"
     );
 
+    // ─── Role-based access control filtering ───────────────────────────────────
+    // CEO, ADMIN, Finance dept (any role) → see ALL products
+    // Other dept MANAGER → their own + their dept's staff products + products they approved
+    // Other dept STAFF   → only products they personally created (requester)
+    const visibleProducts = useMemo(() => {
+        if (!user) return [];
+
+        const role = user.role;         // 'CEO' | 'ADMIN' | 'MANAGER' | 'STAFF'
+        const dept = (user.department || '').toLowerCase();
+        const uid = user.id;
+
+        // Full access: CEO, ADMIN, Finance department (any role)
+        const isFullAccess =
+            role === 'CEO' ||
+            role === 'ADMIN' ||
+            dept === 'finance';
+
+        if (isFullAccess) return receivedProducts;
+
+        return receivedProducts.filter((product) => {
+            const requester = product?.purchaseRequest?.requester;
+            const requesterDept = (requester?.department || '').toLowerCase();
+            const requesterId = requester?.id;
+
+            if (role === 'MANAGER') {
+                // 1. They are the requester themselves
+                if (requesterId === uid) return true;
+
+                // 2. Requester is in the same department (dept staff product)
+                if (requesterDept && dept && requesterDept === dept) return true;
+
+                // 3. Manager appears in PO or PR approvals for this product
+                const prApprovals = product?.purchaseRequest?.approvals || [];
+                const poApprovals = product?.purchaseOrder?.approvals || [];
+                const allApprovals = [...prApprovals, ...poApprovals];
+                const hasPermission = allApprovals.some(
+                    (approval) => approval?.approver?.id === uid
+                );
+                if (hasPermission) return true;
+
+                return false;
+            }
+
+            // STAFF: see only products they personally created
+            return requesterId === uid;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [receivedProducts, user]);
+    // ──────────────────────────────────────────────────────────────────────────
+
 
     useEffect(() => {
         dispatch((fetchPurchaseOrders()));
@@ -213,6 +310,50 @@ const ProductDetails = () => {
     useEffect(() => {
         dispatch((fetchProducts()));
     }, [dispatch]);
+
+    useEffect(() => {
+        const fetchFilterOptions = async () => {
+            try {
+                const [poItemsRes, suppliersRes] = await Promise.all([
+                    supplierAPI.getAllPoItems(),
+                    supplierAPI.getSuppliers({ active: true, limit: 500 })
+                ]);
+
+                const poItemsRaw = poItemsRes?.data?.data || poItemsRes?.data || [];
+                const poItemsList = Array.isArray(poItemsRaw) ? poItemsRaw : [];
+                const itemNames = Array.from(
+                    new Set(
+                        poItemsList
+                            .map((item) => (
+                                item?.itemDescription ||
+                                item?.name ||
+                                item?.item_name ||
+                                item?.productName ||
+                                ''
+                            ).trim())
+                            .filter(Boolean)
+                    )
+                ).sort((a, b) => a.localeCompare(b));
+
+                const suppliersRaw = suppliersRes?.data?.data?.suppliers || suppliersRes?.data?.suppliers || suppliersRes?.data || [];
+                const suppliersList = Array.isArray(suppliersRaw) ? suppliersRaw : [];
+                const supplierNames = Array.from(
+                    new Set(
+                        suppliersList
+                            .map((supplier) => (supplier?.name || '').trim())
+                            .filter(Boolean)
+                    )
+                ).sort((a, b) => a.localeCompare(b));
+
+                setPoItemOptions(itemNames);
+                setSupplierOptions(supplierNames);
+            } catch (err) {
+                console.error('Failed to fetch ProductDetails filter options', err);
+            }
+        };
+
+        fetchFilterOptions();
+    }, []);
 
     const refreshData = useCallback(() => {
         dispatch(fetchPurchaseOrders());
@@ -340,21 +481,23 @@ const ProductDetails = () => {
         setActionError('');
     };
 
-    const getTaxValues = (item = {}) => {
-        const hasIGST = (item.igst || 0) > 0;
+    const toTaxNumber = (value) => {
+        const parsed = Number(value ?? 0);
+        return Number.isFinite(parsed) ? parsed : 0;
+    };
 
-        return {
-            cgst: hasIGST ? 0 : item.cgst || 0,
-            sgst: hasIGST ? 0 : item.sgst || 0,
-            igst: hasIGST ? item.igst || 0 : 0,
-        };
+    const getItemTaxMeta = (item = {}) => {
+        const cgst = toTaxNumber(item.cgstAmount ?? item.cgst ?? item.dynamicFields?.CGST ?? 0);
+        const sgst = toTaxNumber(item.sgstAmount ?? item.sgst ?? item.dynamicFields?.SGST ?? 0);
+        const igst = toTaxNumber(item.igstAmount ?? item.igst ?? item.dynamicFields?.IGST ?? 0);
+        const hasIGST = igst > 0 && cgst === 0 && sgst === 0;
+
+        return { cgst, sgst, igst, hasIGST };
     };
 
     const items = selectedProducts?.purchaseOrder?.items || [];
 
-    const showIGST = items.some(
-        (item) => Number(item?.dynamicFields?.IGST || 0) > 0
-    );
+    const showIGST = items.some((item) => getItemTaxMeta(item).hasIGST);
 
     const showCGSTSGST = !showIGST;
 
@@ -470,58 +613,70 @@ const ProductDetails = () => {
 
             // --- 3 Column Summary Row ---
             const colWidth = (pageWidth - 2 * margin) / 3;
+            const lineHeight = 4.5;
+            const contentWidth = colWidth - 3;
 
             doc.setFontSize(9);
             doc.setTextColor(0);
 
-            // Column 1: Order Info
-            let yCol = y;
-            doc.setFont(undefined, "bold");
-            doc.text("Order Info", margin, yCol);
-            doc.setFont(undefined, "normal");
-            yCol += 5;
-            doc.text(`PR Number: ${product.purchaseRequest?.prNumber || "N/A"}`, margin, yCol);
-            yCol += 5;
-            doc.text(`PO Number: ${product.purchaseOrder?.poNumber || "N/A"}`, margin, yCol);
-            yCol += 5;
+            const drawInfoColumn = (title, lines, startX, startY) => {
+                let yCursor = startY;
+                doc.setFont(undefined, "bold");
+                doc.text(title, startX, yCursor);
+                yCursor += lineHeight;
+
+                doc.setFont(undefined, "normal");
+                (lines || []).forEach((line) => {
+                    const wrapped = doc.splitTextToSize(String(line || "N/A"), contentWidth);
+                    doc.text(wrapped, startX, yCursor);
+                    yCursor += wrapped.length * lineHeight;
+                });
+
+                return yCursor;
+            };
+
             const orderDate = product.purchaseOrder?.orderDate
                 ? new Date(product.purchaseOrder.orderDate).toLocaleDateString()
                 : "N/A";
-            doc.text(`Order Date: ${orderDate}`, margin, yCol);
-
-            // Column 2: Order By
-            yCol = y;
-            doc.setFont(undefined, "bold");
-            doc.text("Order By", margin + colWidth, yCol);
-            doc.setFont(undefined, "normal");
-            yCol += 5;
             const orderBy = product.purchaseOrder?.orderedBy || {};
-            doc.text(orderBy.businessName || "N/A", margin + colWidth, yCol);
-            yCol += 5;
-            const addressLines = (orderBy.address || "").split(',').slice(0, 2).join(', ');
-            doc.text(addressLines || "N/A", margin + colWidth, yCol);
-            yCol += 5;
-            doc.text(`GST: ${orderBy.gstin || "N/A"}`, margin + colWidth, yCol);
-            yCol += 5;
-            doc.text(`PAN: ${orderBy.pan || "N/A"}`, margin + colWidth, yCol);
-
-            // Column 3: Supplier
-            yCol = y;
-            doc.setFont(undefined, "bold");
-            doc.text("Order To (Supplier)", margin + 2 * colWidth, yCol);
-            doc.setFont(undefined, "normal");
-            yCol += 5;
             const supplier = product.purchaseOrder?.supplier || {};
-            doc.text(supplier.name || "N/A", margin + 2 * colWidth, yCol);
-            yCol += 5;
-            const suppAddress = (supplier.address || "").split(',').slice(0, 2).join(', ');
-            doc.text(suppAddress || "N/A", margin + 2 * colWidth, yCol);
-            yCol += 5;
-            doc.text(`GST: ${supplier.gstNumber || "N/A"}`, margin + 2 * colWidth, yCol);
-            yCol += 5;
-            doc.text(`PAN: ${supplier.panNumber || "N/A"}`, margin + 2 * colWidth, yCol);
 
-            y = Math.max(yCol, y + 25) + 10;
+            const orderInfoEndY = drawInfoColumn(
+                "Order Info",
+                [
+                    `PR Number: ${product.purchaseRequest?.prNumber || "N/A"}`,
+                    `PO Number: ${product.purchaseOrder?.poNumber || "N/A"}`,
+                    `Order Date: ${orderDate}`
+                ],
+                margin,
+                y
+            );
+
+            const orderByEndY = drawInfoColumn(
+                "Order By",
+                [
+                    orderBy.businessName || "N/A",
+                    orderBy.address || "N/A",
+                    `GST: ${orderBy.gstin || "N/A"}`,
+                    `PAN: ${orderBy.pan || "N/A"}`
+                ],
+                margin + colWidth,
+                y
+            );
+
+            const supplierEndY = drawInfoColumn(
+                "Order To (Supplier)",
+                [
+                    supplier.name || "N/A",
+                    supplier.address || "N/A",
+                    `GST: ${supplier.gstNumber || "N/A"}`,
+                    `PAN: ${supplier.panNumber || "N/A"}`
+                ],
+                margin + 2 * colWidth,
+                y
+            );
+
+            y = Math.max(orderInfoEndY, orderByEndY, supplierEndY) + 6;
 
             // ===============================
             // PURCHASE REQUEST APPROVAL WORKFLOW
@@ -722,6 +877,8 @@ const ProductDetails = () => {
             doc.setTextColor(0);
 
             const items = product.purchaseOrder?.items || [];
+            const pdfShowIGST = items.some((item) => getItemTaxMeta(item).hasIGST);
+            const pdfColumnCount = pdfShowIGST ? 8 : 9;
             const tableRows = [];
             const imageMap = new Map();
 
@@ -729,25 +886,32 @@ const ProductDetails = () => {
                 const item = items[index];
 
                 // Main Row
-                tableRows.push([
+                const taxMeta = getItemTaxMeta(item);
+                const baseCells = [
                     index + 1,
                     item.itemDescription || "N/A",
                     item.quantity || 0,
                     formatCurrency(item.unitPrice),
                     formatCurrency((item.quantity || 0) * (item.unitPrice || 0)),
                     `${item.gstRate || 0}%`,
-                    formatCurrency(item.cgstAmount || 0),
-                    formatCurrency(item.sgstAmount || 0),
-                    formatCurrency(item.igstAmount || 0),
-                    formatCurrency(item.totalAmount || 0)
-                ]);
+                ];
+
+                if (pdfShowIGST) {
+                    baseCells.push(formatCurrency(taxMeta.igst || 0));
+                } else {
+                    baseCells.push(formatCurrency(taxMeta.cgst || 0));
+                    baseCells.push(formatCurrency(taxMeta.sgst || 0));
+                }
+
+                baseCells.push(formatCurrency(item.totalAmount || 0));
+                tableRows.push(baseCells);
 
                 // Remark Row
                 if (item.remarks) {
                     tableRows.push([
                         {
                             content: `Remark: ${item.remarks}`,
-                            colSpan: 10,
+                            colSpan: pdfColumnCount,
                             styles: { fontStyle: 'italic', textColor: [100, 100, 100], fontSize: 8 }
                         }
                     ]);
@@ -761,7 +925,7 @@ const ProductDetails = () => {
                         const imgBase64 = await getImageBase64(imgUrl);
                         const imgRowIndex = tableRows.length;
                         tableRows.push([
-                            { content: 'Item Image', colSpan: 10, styles: { minCellHeight: 25 } }
+                            { content: 'Item Image', colSpan: pdfColumnCount, styles: { minCellHeight: 25 } }
                         ]);
                         imageMap.set(imgRowIndex, imgBase64);
                     } catch (err) {
@@ -772,7 +936,10 @@ const ProductDetails = () => {
 
             autoTable(doc, {
                 startY: y,
-                head: [["S.No", "Item Name", "Qty", "Price", "Amount", "GST", "CGST", "SGST", "IGST", "Total"]],
+                head: [pdfShowIGST
+                    ? ["S.No", "Item Name", "Qty", "Price", "Amount", "GST", "IGST", "Total"]
+                    : ["S.No", "Item Name", "Qty", "Price", "Amount", "GST", "CGST", "SGST", "Total"]
+                ],
                 body: tableRows,
                 theme: 'grid',
                 headStyles: { fillColor: [41, 128, 185], textColor: 255 },
@@ -1065,22 +1232,23 @@ const ProductDetails = () => {
     };
 
 
-    const handleRejectPO = async (id) => {
+    const handleRejectPO = (id) => {
+        setPoIdToReject(id);
+        setRejectPoDialogOpen(true);
+    };
 
-        const confirmDelete = window.confirm(
-            "Are you sure you want to delete this Purchase Order?"
-        );
-
-        if (!confirmDelete) return; // Stop if user clicks Cancel
-
+    const handleConfirmRejectPO = async () => {
+        if (!poIdToReject) return;
         try {
             await dispatch(updatePurchaseOrderStatus({
-                id,
+                id: poIdToReject,
                 status: "REJECTED"
             }));
-
         } catch (error) {
             console.error("Failed to reject PO:", error);
+        } finally {
+            setRejectPoDialogOpen(false);
+            setPoIdToReject(null);
         }
     };
 
@@ -1150,7 +1318,7 @@ const ProductDetails = () => {
     const quotes = quoteData?.quotes || [];
     const poList = useMemo(() => {
         const uniquePOs = Object.values(
-            (receivedProducts || []).reduce((acc, product) => {
+            (visibleProducts || []).reduce((acc, product) => {
                 const poId = product.po_id;
                 if (!acc[poId]) acc[poId] = product;
                 return acc;
@@ -1162,7 +1330,7 @@ const ProductDetails = () => {
             const items = po?.items || [];
 
             const getReceivedQty = (itemId) => {
-                const records = receivedProducts.filter(
+                const records = visibleProducts.filter(
                     (p) => p.po_item_id === itemId && p.po_id === po?.id
                 );
                 return records.reduce((sum, r) => sum + Number(r.received_qty), 0);
@@ -1174,7 +1342,7 @@ const ProductDetails = () => {
 
             return { ...product, isComplete };
         });
-    }, [receivedProducts]);
+    }, [visibleProducts]);
 
     const counts = useMemo(() => ({
         ALL: poList.length,
@@ -1182,18 +1350,92 @@ const ProductDetails = () => {
         PENDING: poList.filter(p => !p.isComplete).length,
     }), [poList]);
 
+    const formatDateLabel = (dateValue) => {
+        if (!dateValue) return '';
+        const d = new Date(dateValue);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('en-US');
+    };
+
+    const dateRangeLabel = useMemo(() => {
+        const fromLabel = formatDateLabel(fromDateFilter);
+        const toLabel = formatDateLabel(toDateFilter);
+        if (fromLabel && toLabel) return `${fromLabel} - ${toLabel}`;
+        if (fromLabel) return `${fromLabel} - Select end date`;
+        if (toLabel) return `Select start date - ${toLabel}`;
+        return '';
+    }, [fromDateFilter, toDateFilter]);
+
+    const selectedDateRange = useMemo(() => ({
+        startDate: fromDateFilter || new Date(),
+        endDate: toDateFilter || fromDateFilter || new Date(),
+        key: 'selection'
+    }), [fromDateFilter, toDateFilter]);
+
+    const isDateRangeOpen = Boolean(dateRangeAnchorEl);
+
+    const poItemOptionsFromData = useMemo(() => {
+        return Array.from(
+            new Set(
+                poList
+                    .flatMap((product) => product?.purchaseOrder?.items || [])
+                    .map((item) => (item?.itemDescription || item?.name || '').trim())
+                    .filter(Boolean)
+            )
+        ).sort((a, b) => a.localeCompare(b));
+    }, [poList]);
+
+    const availablePoItemOptions = poItemOptions.length ? poItemOptions : poItemOptionsFromData;
+
     const groupedProducts = poList.filter(p => {
         // Tab Filtering
         let tabMatch = true;
         if (filterTab === 'DELIVERED') tabMatch = p.isComplete;
         else if (filterTab === 'PENDING') tabMatch = !p.isComplete;
 
-        // Search Filtering
         if (!tabMatch) return false;
+
+        const po = p.purchaseOrder;
+        const items = po?.items || [];
+        const supplierName = po?.supplier?.name || po?.vendor?.name || p.vendorName || '';
+        const dateSource = p.delivered_at || po?.actualDeliveryDate || po?.updatedAt || po?.createdAt;
+
+        if (itemNameFilter) {
+            const itemFilterMatch = items.some((item) => {
+                const itemName = (item?.itemDescription || item?.name || '').toLowerCase();
+                return itemName === itemNameFilter.toLowerCase();
+            });
+            if (!itemFilterMatch) return false;
+        }
+
+        if (supplierFilter) {
+            if ((supplierName || '').toLowerCase() !== supplierFilter.toLowerCase()) return false;
+        }
+
+        if (fromDateFilter || toDateFilter) {
+            const parsedDate = dateSource ? new Date(dateSource) : null;
+            if (!parsedDate || Number.isNaN(parsedDate.getTime())) return false;
+
+            const rowDateOnly = new Date(parsedDate);
+            rowDateOnly.setHours(0, 0, 0, 0);
+
+            if (fromDateFilter) {
+                const fromDateOnly = new Date(fromDateFilter);
+                fromDateOnly.setHours(0, 0, 0, 0);
+                if (rowDateOnly < fromDateOnly) return false;
+            }
+
+            if (toDateFilter) {
+                const toDateOnly = new Date(toDateFilter);
+                toDateOnly.setHours(0, 0, 0, 0);
+                if (rowDateOnly > toDateOnly) return false;
+            }
+        }
+
+        // Search Filtering
         if (!searchQuery) return true;
 
         const q = searchQuery.toLowerCase();
-        const po = p.purchaseOrder;
 
         // Match PO Number
         if (po?.poNumber?.toLowerCase().includes(q)) return true;
@@ -1215,20 +1457,132 @@ const ProductDetails = () => {
         return itemMatch;
     });
 
+    const sortedProducts = useMemo(() => {
+        const arr = [...groupedProducts];
+        arr.sort((a, b) => {
+            const po_a = a.purchaseOrder;
+            const po_b = b.purchaseOrder;
+            let valA, valB;
+            switch (sortBy) {
+                case 'amount':
+                    valA = (po_a?.items || []).reduce((s, it) => s + (it.totalAmount || 0), 0);
+                    valB = (po_b?.items || []).reduce((s, it) => s + (it.totalAmount || 0), 0);
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'supplier':
+                    valA = po_a?.supplier?.name || po_a?.vendor?.name || a.vendorName || '';
+                    valB = po_b?.supplier?.name || po_b?.vendor?.name || b.vendorName || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'status':
+                    valA = a.isComplete ? 1 : 0;
+                    valB = b.isComplete ? 1 : 0;
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'poNumber':
+                    valA = po_a?.poNumber || '';
+                    valB = po_b?.poNumber || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'date':
+                default:
+                    valA = new Date(a.delivered_at || po_a?.actualDeliveryDate || po_a?.updatedAt || po_a?.createdAt || 0).getTime();
+                    valB = new Date(b.delivered_at || po_b?.actualDeliveryDate || po_b?.updatedAt || po_b?.createdAt || 0).getTime();
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+            }
+        });
+        return arr;
+    }, [groupedProducts, sortBy, sortOrder]);
+
     const paginatedProducts = useMemo(() => {
-        return groupedProducts.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-    }, [groupedProducts, page, itemsPerPage]);
+        return sortedProducts.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+    }, [sortedProducts, page, itemsPerPage]);
 
     useEffect(() => {
         setPage(1);
-    }, [filterTab, searchQuery]);
+    }, [filterTab, searchQuery, itemNameFilter, supplierFilter, fromDateFilter, toDateFilter, sortBy, sortOrder]);
 
-    const totalValueValue = receivedProducts.reduce((sum, p) => {
+    const totalValueValue = visibleProducts.reduce((sum, p) => {
         const item = p.purchaseOrder?.items?.find(it => it.id === p.po_item_id);
         const qty = Number(p.received_qty) || 0;
         const price = Number(item?.unitPrice) || 0;
         return sum + (qty * price);
     }, 0);
+
+    const analytics = useMemo(() => {
+        const monthlyDeliveredQty = MONTH_LABELS.map((month) => ({ month, deliveredQty: 0 }));
+        const supplierMap = new Map();
+
+        let deliveredItemLines = 0;
+        let remainingItemLines = 0;
+        let totalPendingQty = 0;
+
+        poList.forEach((product) => {
+            const po = product.purchaseOrder;
+            const items = po?.items || [];
+            const supplierName = po?.supplier?.name || po?.vendor?.name || product.vendorName || 'Unknown Supplier';
+
+            let poDeliveredQty = 0;
+            let poPendingQty = 0;
+
+            items.forEach((item) => {
+                const orderedQty = Number(item.quantity) || 0;
+                const itemDeliveries = visibleProducts.filter(
+                    (p) => p.po_item_id === item.id && p.po_id === po?.id
+                );
+                const receivedQtyRaw = itemDeliveries.reduce((sum, r) => sum + (Number(r.received_qty) || 0), 0);
+                const receivedQty = Math.min(receivedQtyRaw, orderedQty);
+                const pendingQty = Math.max(orderedQty - receivedQty, 0);
+
+                poDeliveredQty += receivedQty;
+                poPendingQty += pendingQty;
+
+                if (orderedQty > 0 && receivedQty >= orderedQty) deliveredItemLines += 1;
+                else remainingItemLines += 1;
+
+                totalPendingQty += pendingQty;
+            });
+
+            const monthSource = product.delivered_at || po?.actualDeliveryDate || po?.updatedAt || po?.createdAt;
+            const dt = monthSource ? new Date(monthSource) : null;
+            const monthIndex = dt && !Number.isNaN(dt.getTime()) ? dt.getMonth() : -1;
+            if (monthIndex >= 0 && monthIndex < 12) {
+                monthlyDeliveredQty[monthIndex].deliveredQty += poDeliveredQty;
+            }
+
+            if (!supplierMap.has(supplierName)) {
+                supplierMap.set(supplierName, {
+                    supplier: supplierName,
+                    deliveredQty: 0,
+                    pendingQty: 0,
+                    deliveredPOs: 0,
+                    pendingPOs: 0,
+                });
+            }
+
+            const supplierStats = supplierMap.get(supplierName);
+            supplierStats.deliveredQty += poDeliveredQty;
+            supplierStats.pendingQty += poPendingQty;
+            if (product.isComplete) supplierStats.deliveredPOs += 1;
+            else supplierStats.pendingPOs += 1;
+        });
+
+        const supplierWiseQty = Array.from(supplierMap.values()).sort(
+            (a, b) => (b.deliveredQty + b.pendingQty) - (a.deliveredQty + a.pendingQty)
+        );
+
+        return {
+            monthlyDeliveredQty,
+            completionPie: [
+                { name: 'Fully Delivered Items', value: deliveredItemLines },
+                { name: 'Remaining Items', value: remainingItemLines },
+            ],
+            supplierWiseQty,
+            deliveredItemLines,
+            remainingItemLines,
+            totalPendingQty,
+        };
+    }, [poList, receivedProducts, MONTH_LABELS]);
 
 
 
@@ -1237,14 +1591,29 @@ const ProductDetails = () => {
             <Box sx={{ p: { xs: 2, lg: 4 }, minHeight: '100vh', backgroundColor: 'transparent' }}>
 
                 {/* Header Section */}
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, pb: 4, backgroundColor: 'transparent' }}>
+                <Box sx={{
+                    display: 'flex',
+                    flexDirection: { xs: isUltraCompact ? 'row' : 'row', sm: 'row' },
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    mb: 2,
+                    gap: isUltraCompact ? 2 : 0
+                }}>
+                    <Box sx={{
+                        display: 'flex',
+                        flexDirection: isUltraCompact ? 'row' : 'row',
+                        alignItems: 'center',
+                        gap: isUltraCompact ? 1.5 : 3,
+                        pb: isUltraCompact ? 2 : 4,
+                        backgroundColor: 'transparent',
+                        textAlign: isUltraCompact ? 'center' : 'left'
+                    }}>
                         <Box
                             component="img"
                             src="/assets/products.svg"
                             sx={{
-                                width: 120,
-                                height: 120,
+                                width: isUltraCompact ? 80 : 120,
+                                height: isUltraCompact ? 80 : 120,
                                 filter: 'drop-shadow(0 8px 16px rgba(0,0,0,0.1))',
                                 p: 0,
                                 backgroundColor: 'transparent',
@@ -1260,11 +1629,16 @@ const ProductDetails = () => {
                                 color: '#1e293b',
                                 letterSpacing: '-0.02em',
                                 mb: 0.5,
-                                fontFamily: "'IBM Plex Sans Condensed', sans-serif"
+                                fontFamily: "'IBM Plex Sans Condensed', sans-serif",
+                                fontSize: isUltraCompact ? '1.5rem' : undefined
                             }}>
                                 Products
                             </Typography>
-                            <Typography variant="body1" sx={{ color: '#64748b', fontWeight: 500 }}>
+                            <Typography variant="body1" sx={{
+                                color: '#64748b',
+                                fontWeight: 500,
+                                fontSize: isUltraCompact ? '0.75rem' : undefined
+                            }}>
                                 Monitor and manage delivered inventory and product arrivals
                             </Typography>
                         </Box>
@@ -1297,9 +1671,8 @@ const ProductDetails = () => {
                 )}
 
 
-                {/* Filter Controls Row */}
-                <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-                    {/* Status Tabs */}
+                {/* Status Row */}
+                <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
                     <Box sx={{
                         display: 'flex',
                         bgcolor: 'white',
@@ -1316,7 +1689,7 @@ const ProductDetails = () => {
                                     key={tab}
                                     onClick={() => setFilterTab(tab)}
                                     sx={{
-                                        px: 3,
+                                        px: isUltraCompact ? '18px' : '24px',
                                         py: 1.2,
                                         cursor: 'pointer',
                                         display: 'flex',
@@ -1353,8 +1726,94 @@ const ProductDetails = () => {
                             );
                         })}
                     </Box>
+                </Box>
 
-                    {/* Search Bar */}
+                {/* Filter Row */}
+                <Box sx={{
+                    mb: 4,
+                    display: 'flex',
+                    justifyContent: 'flex-start',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 1.5
+                }}>
+
+                    {/* All Items */}
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={itemNameFilter}
+                        onChange={(e) => setItemNameFilter(e.target.value)}
+                        sx={{
+                            width: { xs: '100%', sm: 'calc(50% - 6px)', md: '220px', lg: '260px' },
+                            bgcolor: 'white',
+                            borderRadius: '10px',
+                            fontSize: isUltraCompact ? '0.75rem' : undefined
+                        }}
+                        MenuProps={{
+                            PaperProps: {
+                                sx: {
+                                    '& .MuiMenuItem-root': {
+                                        fontSize: isUltraCompact ? '0.75rem' : undefined
+                                    }
+                                }
+                            }
+                        }}
+                    >
+                        <MenuItem value="" sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>All Items</MenuItem>
+                        {availablePoItemOptions.map((name) => (
+                            <MenuItem key={name} value={name} sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>{name}</MenuItem>
+                        ))}
+                    </Select>
+
+                    {/* All Suppliers */}
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={supplierFilter}
+                        onChange={(e) => setSupplierFilter(e.target.value)}
+                        sx={{
+                            width: { xs: '100%', sm: 'calc(50% - 6px)', md: '220px', lg: '260px' },
+                            bgcolor: 'white',
+                            borderRadius: '10px',
+                            fontSize: isUltraCompact ? '0.75rem' : undefined
+                        }}
+                        MenuProps={{
+                            PaperProps: {
+                                sx: {
+                                    '& .MuiMenuItem-root': {
+                                        fontSize: isUltraCompact ? '0.75rem' : undefined
+                                    }
+                                }
+                            }
+                        }}
+                    >
+                        <MenuItem value="" sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>All Suppliers</MenuItem>
+                        {supplierOptions.map((name) => (
+                            <MenuItem key={name} value={name} sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>{name}</MenuItem>
+                        ))}
+                    </Select>
+
+                    {/* Date Range */}
+                    <TextField
+                        size="small"
+                        label="Date Range"
+                        placeholder="Select date range"
+                        value={dateRangeLabel}
+                        onClick={(e) => setDateRangeAnchorEl(e.currentTarget)}
+                        InputProps={{
+                            readOnly: true,
+                            startAdornment: <DateRangeIcon sx={{ color: '#94A3B8', mr: 1, fontSize: '20px' }} />,
+                        }}
+                        sx={{
+                            width: { xs: '100%', sm: 'calc(50% - 6px)', md: '220px', lg: '260px' },
+                            bgcolor: 'white',
+                            '& .MuiOutlinedInput-root': { borderRadius: '10px', cursor: 'pointer' },
+                            '& .MuiInputBase-input': { cursor: 'pointer' }
+                        }}
+                    />
+
+                    {/* Search */}
                     <TextField
                         placeholder="Search by PO, vendor or product..."
                         variant="outlined"
@@ -1362,7 +1821,7 @@ const ProductDetails = () => {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         sx={{
-                            width: { xs: '100%', sm: '350px' },
+                            width: { xs: '100%', sm: 'calc(50% - 6px)', md: '220px', lg: '300px' },
                             bgcolor: 'white',
                             '& .MuiOutlinedInput-root': {
                                 borderRadius: '10px',
@@ -1377,7 +1836,108 @@ const ProductDetails = () => {
                             )
                         }}
                     />
+
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={handleSortMenuOpen}
+                        sx={{
+                            height: '40px',
+                            borderColor: '#E2E8F0',
+                            color: '#374151',
+                            bgcolor: 'white',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            borderRadius: '10px',
+                            fontSize: isUltraCompact ? '0.75rem' : undefined
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Popover
+                        open={Boolean(sortAnchorEl)}
+                        anchorEl={sortAnchorEl}
+                        onClose={handleSortMenuClose}
+                        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                    >
+                        <Box sx={{ minWidth: 200, py: 1 }}>
+                            <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                                Sort By
+                            </Typography>
+                            {[
+                                { key: 'date', label: 'Delivered Date' },
+                                { key: 'amount', label: 'Amount' },
+                                { key: 'supplier', label: 'Supplier' },
+                                { key: 'poNumber', label: 'PO Number' },
+                                { key: 'status', label: 'Status' },
+                            ].map((opt) => (
+                                <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                    {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                                </MenuItem>
+                            ))}
+                            <Divider />
+                            {[
+                                { key: 'asc', label: 'Ascending' },
+                                { key: 'desc', label: 'Descending' },
+                            ].map((opt) => (
+                                <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                                    {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                                </MenuItem>
+                            ))}
+                        </Box>
+                    </Popover>
+
                 </Box>
+
+                <Popover
+                    open={isDateRangeOpen}
+                    anchorEl={dateRangeAnchorEl}
+                    onClose={() => setDateRangeAnchorEl(null)}
+                    anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                    transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                    PaperProps={{ sx: { borderRadius: '14px', overflow: 'hidden' } }}
+                >
+                    <Box sx={{ p: 1 }}>
+                        <DateRange
+                            onChange={(ranges) => {
+                                const selection = ranges.selection;
+                                setFromDateFilter(selection.startDate || null);
+                                setToDateFilter(selection.endDate || null);
+                            }}
+                            moveRangeOnFirstSelection={false}
+                            ranges={[selectedDateRange]}
+                            showDateDisplay={false}
+                            direction="horizontal"
+                            months={1}
+                            editableDateInputs={false}
+                            rangeColors={['#4f46e5']}
+                            staticRanges={[]}
+                            inputRanges={[]}
+                        />
+
+                        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ px: 1.5, pb: 1.5 }}>
+                            <Button
+                                variant="outlined"
+                                size="small"
+                                onClick={() => {
+                                    setFromDateFilter(null);
+                                    setToDateFilter(null);
+                                }}
+                            >
+                                Reset
+                            </Button>
+                            <Button
+                                variant="contained"
+                                size="small"
+                                onClick={() => setDateRangeAnchorEl(null)}
+                            >
+                                Done
+                            </Button>
+                        </Stack>
+                    </Box>
+                </Popover>
 
 
                 <Box sx={{ mt: 2 }}>
@@ -1390,32 +1950,56 @@ const ProductDetails = () => {
                         <>
                             <Paper elevation={0} sx={{ borderRadius: '12px', border: '1px solid #E5E7EB', overflow: 'hidden' }}>
                                 <TableContainer>
-                                    <Table>
+                                    <Table sx={{ minWidth: { lg: 800 } }}>  {/* ← lg only */}
                                         <TableHead>
                                             <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                                                {/* # — always */}
                                                 <TableCell sx={{ fontWeight: 700, color: '#374151', fontSize: { xs: '10px', md: '12px' }, width: { xs: 20, md: 36 }, p: { xs: 1, md: 2 } }}>#</TableCell>
+
+                                                {/* PO Number — always */}
                                                 <TableCell sx={{ fontWeight: 700, color: '#374151', fontSize: { xs: '10px', md: '12px' }, p: { xs: 1, md: 2 } }}>PO Number</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>PR Number</TableCell>
+
+                                                {/* PR Number — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>PR Number</TableCell>
+
+                                                {/* Product — always */}
                                                 <TableCell sx={{ fontWeight: 700, color: '#374151', fontSize: { xs: '10px', md: '12px' }, p: { xs: 1, md: 2 } }}>Product</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>Supplier</TableCell>
+
+                                                {/* Supplier — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>Supplier</TableCell>
+
+                                                {/* Amount — always */}
                                                 <TableCell sx={{ fontWeight: 700, color: '#374151', fontSize: { xs: '10px', md: '12px' }, p: { xs: 1, md: 2 } }} align="right">Amount</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Items</TableCell>
-                                                <TableCell sx={{ fontWeight: 700, color: '#374151', fontSize: { xs: '10px', md: '12px' }, p: { xs: 1, md: 2 } }} align="center">Received</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px', minWidth: 140 }}>Fulfilment</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Status</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>Date</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Actions</TableCell>
-                                                <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, bgcolor: '#F8FAFC', py: 2.5, borderBottom: 'none', width: 40 }}></TableCell>
+
+                                                {/* Items — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Items</TableCell>
+
+                                                {/* Received — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Received</TableCell>
+
+                                                {/* Fulfilment — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px', minWidth: 140 }}>Fulfilment</TableCell>
+
+                                                {/* Status — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Status</TableCell>
+
+                                                {/* Date — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }}>Date</TableCell>
+
+                                                {/* Actions — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 700, color: '#374151', fontSize: '12px' }} align="center">Actions</TableCell>
+
+                                                {/* Expand toggle — mobile & tablet */}
+                                                <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, bgcolor: '#F8FAFC', py: 2.5, borderBottom: 'none', width: 40 }} />
                                             </TableRow>
                                         </TableHead>
+
                                         <TableBody>
                                             {paginatedProducts.map((product, index) => {
                                                 const po = product.purchaseOrder;
                                                 const items = po?.items || [];
                                                 const getReceivedQty = (itemId) => {
-                                                    const records = receivedProducts.filter(
-                                                        (p) => p.po_item_id === itemId && p.po_id === po?.id
-                                                    );
+                                                    const records = receivedProducts.filter((p) => p.po_item_id === itemId && p.po_id === po?.id);
                                                     return records.reduce((sum, r) => sum + Number(r.received_qty), 0);
                                                 };
                                                 const totalQty = items.reduce((sum, it) => sum + (it.quantity || 0), 0);
@@ -1427,19 +2011,29 @@ const ProductDetails = () => {
                                                 const isExpanded = expandedId === product.id;
 
                                                 return (
-                                                    <>
+                                                    <React.Fragment key={product.id}>
                                                         <TableRow hover sx={{ '&:last-child td': { border: 0 } }}>
-                                                            <TableCell sx={{ fontSize: '12px', color: '#6B7280' }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
+
+                                                            {/* # — always */}
+                                                            <TableCell sx={{ fontSize: '12px', color: '#6B7280', p: { xs: 1, md: 2 } }}>
+                                                                {(page - 1) * itemsPerPage + index + 1}
+                                                            </TableCell>
+
+                                                            {/* PO Number — always */}
                                                             <TableCell sx={{ py: 1, px: 1, minWidth: '90px' }}>
                                                                 <Typography sx={{ fontWeight: 700, fontSize: { xs: '11px', md: '13px' }, fontFamily: '"JetBrains Mono", monospace', color: '#111827', whiteSpace: 'nowrap' }}>
                                                                     {po?.poNumber || `PO-${product.id}`}
                                                                 </Typography>
                                                             </TableCell>
-                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* PR Number — tablet+ */}
+                                                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                                 <Typography sx={{ fontSize: '12px', color: '#6B7280', fontWeight: 500 }}>
                                                                     {product.purchaseRequest?.prNumber || 'N/A'}
                                                                 </Typography>
                                                             </TableCell>
+
+                                                            {/* Product — always */}
                                                             <TableCell sx={{ py: 1, px: 1 }}>
                                                                 {items.length === 1 ? (
                                                                     <Typography sx={{ fontSize: { xs: '11px', md: '12px' }, color: '#111827', fontWeight: 500, maxWidth: { xs: '80px', md: 'none' }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1451,111 +2045,108 @@ const ProductDetails = () => {
                                                                             {items[0]?.itemDescription || 'N/A'}
                                                                         </Typography>
                                                                         {items.length > 1 && (
-                                                                            <Typography sx={{ fontSize: '10px', color: '#6B7280' }}>
-                                                                                +{items.length - 1} more
-                                                                            </Typography>
+                                                                            <Typography sx={{ fontSize: '10px', color: '#6B7280' }}>+{items.length - 1} more</Typography>
                                                                         )}
                                                                     </Box>
                                                                 )}
                                                             </TableCell>
-                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* Supplier — tablet+ */}
+                                                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                                 <Typography sx={{ fontSize: '13px', color: '#111827', fontWeight: 600 }} noWrap>
                                                                     {po?.supplier?.name || 'N/A'}
                                                                 </Typography>
                                                             </TableCell>
+
+                                                            {/* Amount — always */}
                                                             <TableCell align="right" sx={{ py: 1, px: 1 }}>
                                                                 <Typography sx={{ fontSize: { xs: '11px', md: '13px' }, fontWeight: 800, color: '#111827' }}>
                                                                     {Number(totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                                 </Typography>
                                                             </TableCell>
-                                                            <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                                                                <Typography sx={{ fontSize: '12px', color: '#374151', fontWeight: 600 }}>
-                                                                    {items.length}
+
+                                                            {/* Items — desktop only */}
+                                                            <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                                                                <Typography sx={{ fontSize: '12px', color: '#374151', fontWeight: 600 }}>{items.length}</Typography>
+                                                            </TableCell>
+
+                                                            {/* Received — tablet+ */}
+                                                            <TableCell align="center" sx={{ display: { xs: 'none', sm: 'table-cell' }, py: 1, px: 1 }}>
+                                                                <Typography sx={{ fontSize: '12px', fontWeight: 700, color: '#10B981' }}>
+                                                                    {totalReceived} / {totalQty}
                                                                 </Typography>
                                                             </TableCell>
-                                                            <TableCell align="center" sx={{ py: 1, px: 1 }}>
-                                                                <Typography sx={{ fontSize: { xs: '11px', md: '12px' }, fontWeight: 700, color: '#10B981' }}>
-                                                                    {totalReceived} <Box component="span" sx={{ display: { xs: 'inline', md: 'none' }, color: '#6B7280', fontSize: '10px' }}>/ {totalQty}</Box>
-                                                                </Typography>
-                                                            </TableCell>
-                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* Fulfilment — tablet+ */}
+                                                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                                                     <Box sx={{ flex: 1, height: 6, bgcolor: '#F3F4F6', borderRadius: '3px', overflow: 'hidden', minWidth: 60 }}>
                                                                         <Box sx={{ width: `${percentComplete}%`, height: '100%', bgcolor: statusColor, transition: 'width 0.5s ease' }} />
                                                                     </Box>
-                                                                    <Typography sx={{ fontSize: '11px', fontWeight: 700, color: '#374151', minWidth: 32 }}>
-                                                                        {percentComplete}%
-                                                                    </Typography>
+                                                                    <Typography sx={{ fontSize: '11px', fontWeight: 700, color: '#374151', minWidth: 32 }}>{percentComplete}%</Typography>
                                                                 </Box>
                                                             </TableCell>
-                                                            <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* Status — tablet+ */}
+                                                            <TableCell align="center" sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                                 {isComplete ? (
                                                                     <Chip label="Complete" size="small" sx={{ bgcolor: '#10B981', color: 'white', fontWeight: 700, fontSize: '11px' }} />
                                                                 ) : (
                                                                     <Chip label="Pending" size="small" sx={{ bgcolor: '#FEF3C7', color: '#D97706', fontWeight: 700, fontSize: '11px', border: '1px solid #FCD34D' }} />
                                                                 )}
                                                             </TableCell>
-                                                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* Date — desktop only */}
+                                                            <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                                 <Typography sx={{ fontSize: '12px', color: '#374151', fontWeight: 500 }}>
                                                                     {formatDateTime(product.delivered_at).split(',')[0]}
                                                                 </Typography>
                                                             </TableCell>
-                                                            <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                            {/* Actions — desktop only */}
+                                                            <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                                 <Stack direction="row" spacing={1} justifyContent="center">
-                                                                    <Button
-                                                                        size="small"
-                                                                        variant="outlined"
-                                                                        startIcon={<ViewIcon sx={{ fontSize: '14px !important' }} />}
-                                                                        onClick={() => handleViewDetails(product)}
-                                                                        sx={{
-                                                                            borderColor: '#E5E7EB',
-                                                                            color: '#374151',
-                                                                            fontSize: '10px',
-                                                                            fontWeight: 700,
-                                                                            textTransform: 'none',
-                                                                            borderRadius: '6px',
-                                                                            py: 0.5,
-                                                                            '&:hover': { borderColor: '#D1D5DB', bgcolor: '#F9FAFB' }
-                                                                        }}
-                                                                    >
+                                                                    <Button size="small" variant="outlined" startIcon={<ViewIcon sx={{ fontSize: '14px !important' }} />} onClick={() => handleViewDetails(product)}
+                                                                        sx={{ borderColor: '#E5E7EB', color: '#374151', fontSize: '10px', fontWeight: 700, textTransform: 'none', borderRadius: '6px', py: 0.5, '&:hover': { borderColor: '#D1D5DB', bgcolor: '#F9FAFB' } }}>
                                                                         View
                                                                     </Button>
-                                                                    <Button
-                                                                        size="small"
-                                                                        variant="contained"
-                                                                        startIcon={<PictureAsPdfIcon sx={{ fontSize: '14px !important' }} />}
-                                                                        onClick={() => generateProductPDF(product)}
-                                                                        sx={{
-                                                                            bgcolor: '#0085db',
-                                                                            color: 'white',
-                                                                            fontSize: '10px',
-                                                                            fontWeight: 700,
-                                                                            textTransform: 'none',
-                                                                            borderRadius: '6px',
-                                                                            py: 0.5,
-                                                                            '&:hover': { bgcolor: '#FF9F80' }
-                                                                        }}
-                                                                    >
+                                                                    <Button size="small" variant="contained" startIcon={<PictureAsPdfIcon sx={{ fontSize: '14px !important' }} />} onClick={() => generateProductPDF(product)}
+                                                                        sx={{ bgcolor: '#0085db', color: 'white', fontSize: '10px', fontWeight: 700, textTransform: 'none', borderRadius: '6px', py: 0.5, '&:hover': { bgcolor: '#FF9F80' } }}>
                                                                         PDF
                                                                     </Button>
                                                                 </Stack>
                                                             </TableCell>
-                                                            <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                                                            {/* Expand toggle — mobile & tablet */}
+                                                            <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                                                                 <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : product.id)}>
                                                                     {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                                                                 </IconButton>
                                                             </TableCell>
+
                                                         </TableRow>
-                                                        <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
+
+                                                        {/* Expanded row — mobile & tablet */}
+                                                        <TableRow sx={{ display: { xs: 'table-row', lg: 'none' } }}>
                                                             <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={10}>
                                                                 <Collapse in={isExpanded} timeout="auto" unmountOnExit>
                                                                     <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                                                                         <Grid container spacing={2}>
-                                                                            <Grid item xs={6}>
+
+                                                                            {/* PR Number — mobile only (tablet shows in main row) */}
+                                                                            <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                                                                 <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
                                                                                 <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{product.purchaseRequest?.prNumber || 'N/A'}</Typography>
                                                                             </Grid>
-                                                                            <Grid item xs={6}>
+
+                                                                            {/* Supplier — mobile only (tablet shows in main row) */}
+                                                                            <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
+                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Supplier</Typography>
+                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{po?.supplier?.name || 'N/A'}</Typography>
+                                                                            </Grid>
+
+                                                                            {/* Status — mobile only (tablet shows in main row) */}
+                                                                            <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                                                                 <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Status</Typography>
                                                                                 {isComplete ? (
                                                                                     <Chip label="Complete" size="small" sx={{ bgcolor: '#10B981', color: 'white', fontWeight: 700, fontSize: '10px' }} />
@@ -1563,11 +2154,15 @@ const ProductDetails = () => {
                                                                                     <Chip label="Pending" size="small" sx={{ bgcolor: '#FEF3C7', color: '#D97706', fontWeight: 700, fontSize: '10px' }} />
                                                                                 )}
                                                                             </Grid>
-                                                                            <Grid item xs={12}>
-                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Supplier</Typography>
-                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{po?.supplier?.name || 'N/A'}</Typography>
+
+                                                                            {/* Received — mobile only (tablet shows in main row) */}
+                                                                            <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
+                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Received</Typography>
+                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#10B981' }}>{totalReceived} / {totalQty}</Typography>
                                                                             </Grid>
-                                                                            <Grid item xs={12}>
+
+                                                                            {/* Fulfilment — mobile only (tablet shows in main row) */}
+                                                                            <Grid item xs={12} sx={{ display: { sm: 'none' } }}>
                                                                                 <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Fulfilment</Typography>
                                                                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                                                                     <Box sx={{ flex: 1, height: 6, bgcolor: '#E2E8F0', borderRadius: '3px', overflow: 'hidden' }}>
@@ -1576,39 +2171,35 @@ const ProductDetails = () => {
                                                                                     <Typography sx={{ fontSize: '11px', fontWeight: 700 }}>{percentComplete}%</Typography>
                                                                                 </Box>
                                                                             </Grid>
-                                                                            <Grid item xs={12}>
-                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Ordered Date</Typography>
-                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{formatDateTime(product.delivered_at)}</Typography>
+
+                                                                            {/* Items — both mobile & tablet */}
+                                                                            <Grid item xs={6} sm={4}>
+                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Items</Typography>
+                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#374151' }}>{items.length}</Typography>
                                                                             </Grid>
+
+                                                                            {/* Date — both mobile & tablet */}
+                                                                            <Grid item xs={6} sm={4}>
+                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Ordered Date</Typography>
+                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{formatDateTime(product.delivered_at).split(',')[0]}</Typography>
+                                                                            </Grid>
+
+                                                                            {/* Actions */}
                                                                             <Grid item xs={12}>
                                                                                 <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 600, textTransform: 'uppercase' }}>Actions</Typography>
                                                                                 <Stack direction="row" spacing={1}>
-                                                                                    <Button
-                                                                                        size="small"
-                                                                                        variant="contained"
-                                                                                        startIcon={<ViewIcon sx={{ fontSize: 14 }} />}
-                                                                                        onClick={() => handleViewDetails(product)}
-                                                                                        sx={{ bgcolor: '#0085db', textTransform: 'none' }}
-                                                                                    >
-                                                                                        View
-                                                                                    </Button>
-                                                                                    <Button
-                                                                                        size="small"
-                                                                                        variant="outlined"
-                                                                                        startIcon={<PictureAsPdfIcon sx={{ fontSize: 14 }} />}
-                                                                                        onClick={() => generateProductPDF(product)}
-                                                                                        sx={{ color: '#0085db', borderColor: '#0085db', textTransform: 'none' }}
-                                                                                    >
-                                                                                        PDF
-                                                                                    </Button>
+                                                                                    <Button size="small" variant="contained" startIcon={<ViewIcon sx={{ fontSize: 14 }} />} onClick={() => handleViewDetails(product)} sx={{ bgcolor: '#0085db', textTransform: 'none' }}>View</Button>
+                                                                                    <Button size="small" variant="outlined" startIcon={<PictureAsPdfIcon sx={{ fontSize: 14 }} />} onClick={() => generateProductPDF(product)} sx={{ color: '#0085db', borderColor: '#0085db', textTransform: 'none' }}>PDF</Button>
                                                                                 </Stack>
                                                                             </Grid>
+
                                                                         </Grid>
                                                                     </Box>
                                                                 </Collapse>
                                                             </TableCell>
                                                         </TableRow>
-                                                    </>
+
+                                                    </React.Fragment>
                                                 );
                                             })}
                                         </TableBody>
@@ -1617,6 +2208,8 @@ const ProductDetails = () => {
                                 <Box sx={{
                                     p: 2,
                                     display: 'flex',
+                                    flexDirection: { xs: isUltraCompact ? 'row' : 'row', sm: 'row' },
+                                    gap: isUltraCompact ? 2 : 0,
                                     justifyContent: 'space-between',
                                     alignItems: 'center',
                                     bgcolor: 'white',
@@ -1624,19 +2217,36 @@ const ProductDetails = () => {
                                     borderRadius: '0 0 12px 12px'
                                 }}>
                                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                        <Typography variant="body2" color="textSecondary">Rows per page:</Typography>
+                                        <Typography variant="body2" color="textSecondary" sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>Rows per page:</Typography>
                                         <Select
                                             value={itemsPerPage}
                                             onChange={(e) => { setItemsPerPage(e.target.value); setPage(1); }}
                                             variant="outlined"
                                             size="small"
-                                            sx={{ borderRadius: '8px', minWidth: '70px' }}
+                                            sx={{
+                                                borderRadius: '8px',
+                                                minWidth: '70px',
+                                                fontSize: isUltraCompact ? '0.75rem' : undefined
+                                            }}
+                                            MenuProps={{
+                                                PaperProps: {
+                                                    sx: {
+                                                        '& .MuiMenuItem-root': {
+                                                            fontSize: isUltraCompact ? '0.75rem' : undefined
+                                                        }
+                                                    }
+                                                }
+                                            }}
                                         >
-                                            {[5, 10, 50, 100].map(val => <MenuItem key={val} value={val}>{val}</MenuItem>)}
+                                            {[5, 10, 50, 100].map(val => (
+                                                <MenuItem key={val} value={val} sx={{ fontSize: isUltraCompact ? '0.75rem' : undefined }}>
+                                                    {val}
+                                                </MenuItem>
+                                            ))}
                                         </Select>
                                     </Box>
                                     <Pagination
-                                        count={Math.ceil(groupedProducts.length / itemsPerPage)}
+                                        count={Math.ceil(sortedProducts.length / itemsPerPage)}
                                         page={page}
                                         onChange={(e, v) => setPage(v)}
                                         color="primary"
@@ -1645,6 +2255,167 @@ const ProductDetails = () => {
                                     />
                                 </Box>
                             </Paper>
+
+                            <Box sx={{ mt: 3 }}>
+                                <Grid container spacing={2}>
+                                    <Grid item xs={12} lg={6}>
+                                        <Paper elevation={0} sx={{ p: 2, borderRadius: '14px', border: '1px solid #E5E7EB', height: '100%' }}>
+                                            <Typography sx={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: 1.1, color: '#64748B', fontWeight: 800 }}>
+                                                Monthly Analytics
+                                            </Typography>
+                                            <Typography sx={{ fontSize: '20px', color: '#1E293B', fontWeight: 800, mb: 1 }}>
+                                                Month-wise Delivered Quantity
+                                            </Typography>
+                                            <Box sx={{ height: 300 }}>
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart data={analytics.monthlyDeliveredQty} margin={{ top: 10, right: 10, left: -8, bottom: 0 }}>
+                                                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" vertical={false} />
+                                                        <XAxis dataKey="month" tick={{ fontSize: 11, fontWeight: 700, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                                                        <YAxis tick={{ fontSize: 10, fontWeight: 700, fill: '#94A3B8' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                                                        <RechartsTooltip formatter={(value) => [`${Number(value || 0).toLocaleString('en-IN')}`, 'Delivered Qty']} />
+                                                        <Bar dataKey="deliveredQty" name="Delivered Qty" fill="#0085db" radius={[6, 6, 0, 0]} />
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            </Box>
+                                        </Paper>
+                                    </Grid>
+
+                                    <Grid item xs={12} lg={6}>
+                                        <Paper elevation={0} sx={{ p: 2, borderRadius: '14px', border: '1px solid #E5E7EB', height: '100%' }}>
+                                            <Typography sx={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: 1.1, color: '#64748B', fontWeight: 800 }}>
+                                                Delivery Completion
+                                            </Typography>
+                                            <Typography sx={{ fontSize: '20px', color: '#1E293B', fontWeight: 800, mb: 1 }}>
+                                                Fully Delivered vs Remaining Items
+                                            </Typography>
+                                            <Grid container spacing={2} alignItems="center">
+                                                <Grid item xs={12} md={7}>
+                                                    <Box sx={{ height: 300 }}>
+                                                        <ResponsiveContainer width="100%" height="100%">
+                                                            <PieChart>
+                                                                <Pie
+                                                                    data={analytics.completionPie}
+                                                                    dataKey="value"
+                                                                    nameKey="name"
+                                                                    cx="50%"
+                                                                    cy="50%"
+                                                                    innerRadius={64}
+                                                                    outerRadius={102}
+                                                                    paddingAngle={2}
+                                                                    label={({ percent }) => `${((percent || 0) * 100).toFixed(0)}%`}
+                                                                >
+                                                                    {analytics.completionPie.map((entry, index) => (
+                                                                        <Cell key={entry.name} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                                                                    ))}
+                                                                </Pie>
+                                                                <Legend wrapperStyle={{ fontSize: 11, fontWeight: 700 }} />
+                                                                <RechartsTooltip formatter={(value, name) => [value, name]} />
+                                                            </PieChart>
+                                                        </ResponsiveContainer>
+                                                    </Box>
+                                                </Grid>
+                                                <Grid item xs={12} md={5}>
+                                                    <Box sx={{ display: 'grid', gap: 1.5 }}>
+                                                        <Card elevation={0} sx={{ border: '1px solid #BBF7D0', bgcolor: '#F0FDF4', borderRadius: '12px' }}>
+                                                            <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+                                                                <Typography sx={{ fontSize: 10, textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1, color: '#15803D' }}>
+                                                                    Fully Delivered Items
+                                                                </Typography>
+                                                                <Typography sx={{ fontSize: 28, fontWeight: 800, color: '#166534' }}>
+                                                                    {analytics.deliveredItemLines}
+                                                                </Typography>
+                                                            </CardContent>
+                                                        </Card>
+
+                                                        <Card elevation={0} sx={{ border: '1px solid #FDE68A', bgcolor: '#FFFBEB', borderRadius: '12px' }}>
+                                                            <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+                                                                <Typography sx={{ fontSize: 10, textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1, color: '#B45309' }}>
+                                                                    Remaining Items
+                                                                </Typography>
+                                                                <Typography sx={{ fontSize: 28, fontWeight: 800, color: '#D97706' }}>
+                                                                    {analytics.remainingItemLines}
+                                                                </Typography>
+                                                                <Typography sx={{ mt: 0.5, fontSize: 11, fontWeight: 700, color: '#92400E' }}>
+                                                                    Pending Qty: {Number(analytics.totalPendingQty || 0).toLocaleString('en-IN')}
+                                                                </Typography>
+                                                            </CardContent>
+                                                        </Card>
+                                                    </Box>
+                                                </Grid>
+                                            </Grid>
+                                        </Paper>
+                                    </Grid>
+                                </Grid>
+
+                                <Grid container spacing={2} sx={{ mt: 0 }}>
+                                    <Grid item xs={12} lg={6}>
+                                        <Paper elevation={0} sx={{ p: 2, borderRadius: '14px', border: '1px solid #E5E7EB' }}>
+                                            <Typography sx={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: 1.1, color: '#64748B', fontWeight: 800 }}>
+                                                Supplier Analytics
+                                            </Typography>
+                                            <Typography sx={{ fontSize: '20px', color: '#1E293B', fontWeight: 800, mb: 1 }}>
+                                                Supplier-wise Delivered vs Pending (Quantity)
+                                            </Typography>
+                                            <Box sx={{ height: 320 }}>
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart
+                                                        data={analytics.supplierWiseQty.slice(0, 10)}
+                                                        layout="vertical"
+                                                        margin={{ top: 8, right: 20, left: 20, bottom: 8 }}
+                                                    >
+                                                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" horizontal={false} />
+                                                        <XAxis type="number" axisLine={false} tickLine={false} tick={{ fontSize: 10, fontWeight: 700, fill: '#94A3B8' }} allowDecimals={false} />
+                                                        <YAxis
+                                                            type="category"
+                                                            dataKey="supplier"
+                                                            width={145}
+                                                            tick={{ fontSize: 11, fontWeight: 700, fill: '#64748B' }}
+                                                            axisLine={false}
+                                                            tickLine={false}
+                                                        />
+                                                        <RechartsTooltip
+                                                            formatter={(value, name) => [value, name === 'deliveredQty' ? 'Delivered Qty' : 'Pending Qty']}
+                                                        />
+                                                        <Legend formatter={(value) => (value === 'deliveredQty' ? 'Delivered Qty' : 'Pending Qty')} />
+                                                        <Bar dataKey="deliveredQty" stackId="qty" fill="#10B981" radius={[0, 6, 6, 0]} />
+                                                        <Bar dataKey="pendingQty" stackId="qty" fill="#F59E0B" radius={[0, 6, 6, 0]} />
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            </Box>
+
+                                            <TableContainer sx={{ mt: 1 }}>
+                                                <Table size="small">
+                                                    <TableHead>
+                                                        <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                                                            <TableCell sx={{ fontWeight: 700, color: '#374151' }}>Supplier</TableCell>
+                                                            <TableCell sx={{ fontWeight: 700, color: '#374151' }} align="right">Delivered PO</TableCell>
+                                                            <TableCell sx={{ fontWeight: 700, color: '#374151' }} align="right">Pending PO</TableCell>
+                                                            <TableCell sx={{ fontWeight: 700, color: '#16A34A' }} align="right">Delivered Qty</TableCell>
+                                                            <TableCell sx={{ fontWeight: 700, color: '#D97706' }} align="right">Pending Qty</TableCell>
+                                                        </TableRow>
+                                                    </TableHead>
+                                                    <TableBody>
+                                                        {analytics.supplierWiseQty.map((row, idx) => (
+                                                            <TableRow key={`${row.supplier}-${idx}`}>
+                                                                <TableCell>
+                                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                                        <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: SUPPLIER_COLORS[idx % SUPPLIER_COLORS.length] }} />
+                                                                        <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#334155' }}>{row.supplier}</Typography>
+                                                                    </Box>
+                                                                </TableCell>
+                                                                <TableCell align="right" sx={{ fontWeight: 700 }}>{row.deliveredPOs}</TableCell>
+                                                                <TableCell align="right" sx={{ fontWeight: 700 }}>{row.pendingPOs}</TableCell>
+                                                                <TableCell align="right" sx={{ fontWeight: 700, color: '#16A34A' }}>{Number(row.deliveredQty || 0).toLocaleString('en-IN')}</TableCell>
+                                                                <TableCell align="right" sx={{ fontWeight: 700, color: '#D97706' }}>{Number(row.pendingQty || 0).toLocaleString('en-IN')}</TableCell>
+                                                            </TableRow>
+                                                        ))}
+                                                    </TableBody>
+                                                </Table>
+                                            </TableContainer>
+                                        </Paper>
+                                    </Grid>
+                                </Grid>
+                            </Box>
                         </>
 
                     )}
@@ -1922,7 +2693,7 @@ const ProductDetails = () => {
                                                             return (
                                                                 <React.Fragment key={index}>
                                                                     <TableRow sx={{ opacity: thisQuoteRejected ? 0.65 : 1, bgcolor: thisQuoteRejected ? '#fef2f2' : 'inherit' }}>
-                                                                        
+
                                                                         <TableCell>{index + 1}</TableCell>
                                                                         <TableCell>
                                                                             <Typography variant="body2" sx={{ fontWeight: 600 }}>
@@ -2059,7 +2830,7 @@ const ProductDetails = () => {
                                                     }
                                                 }}>
                                                     {/* Expand toggle (mobile only) */}
-                                                    
+
                                                     <TableCell rowSpan={2}>Item Name</TableCell>
                                                     <TableCell rowSpan={2} align="right">Qty</TableCell>
                                                     <TableCell rowSpan={2} align="right">Unit Price</TableCell>
@@ -2114,6 +2885,7 @@ const ProductDetails = () => {
 
                                             <TableBody>
                                                 {(selectedProducts?.purchaseOrder?.items || []).map((item, idx) => {
+                                                    const taxMeta = getItemTaxMeta(item);
                                                     const receives = receivedProducts.filter(
                                                         (p) =>
                                                             p.po_item_id === item.id &&
@@ -2128,7 +2900,7 @@ const ProductDetails = () => {
                                                     return (
                                                         <React.Fragment key={idx}>
                                                             <TableRow sx={{ backgroundColor: isFullyReceived ? '#e8f5e9' : '#ffebee' }}>
-                                                                
+
                                                                 <TableCell>{item.itemDescription}</TableCell>
                                                                 <TableCell align="right">
                                                                     {item.quantity}
@@ -2148,12 +2920,12 @@ const ProductDetails = () => {
                                                                 {/* Desktop-only cells */}
                                                                 {showCGSTSGST && (
                                                                     <>
-                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.cgstAmount || 0)}</TableCell>
-                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.sgstAmount || 0)}</TableCell>
+                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(taxMeta.cgst || 0)}</TableCell>
+                                                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(taxMeta.sgst || 0)}</TableCell>
                                                                     </>
                                                                 )}
                                                                 {showIGST && (
-                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.igstAmount || 0)}</TableCell>
+                                                                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(taxMeta.igst || 0)}</TableCell>
                                                                 )}
                                                                 {showDiscountWithTax && (
                                                                     <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>{formatCurrency(item.taxDiscountAmount || 0)}</TableCell>
@@ -2200,18 +2972,18 @@ const ProductDetails = () => {
                                                                                     <>
                                                                                         <Grid item xs={6}>
                                                                                             <Typography variant="caption" color="textSecondary" display="block">CGST</Typography>
-                                                                                            <Typography variant="body2">{formatCurrency(item.cgstAmount || 0)}</Typography>
+                                                                                            <Typography variant="body2">{formatCurrency(taxMeta.cgst || 0)}</Typography>
                                                                                         </Grid>
                                                                                         <Grid item xs={6}>
                                                                                             <Typography variant="caption" color="textSecondary" display="block">SGST</Typography>
-                                                                                            <Typography variant="body2">{formatCurrency(item.sgstAmount || 0)}</Typography>
+                                                                                            <Typography variant="body2">{formatCurrency(taxMeta.sgst || 0)}</Typography>
                                                                                         </Grid>
                                                                                     </>
                                                                                 )}
                                                                                 {showIGST && (
                                                                                     <Grid item xs={6}>
                                                                                         <Typography variant="caption" color="textSecondary" display="block">IGST</Typography>
-                                                                                        <Typography variant="body2">{formatCurrency(item.igstAmount || 0)}</Typography>
+                                                                                        <Typography variant="body2">{formatCurrency(taxMeta.igst || 0)}</Typography>
                                                                                     </Grid>
                                                                                 )}
                                                                                 {showDiscountWithTax && (
@@ -2317,6 +3089,42 @@ const ProductDetails = () => {
 
                                     )}
 
+                                    {/* PRODUCT INFORMATION (Return Policy / COD / Warranty) */}
+                                    {selectedProducts.purchaseOrder?.extra?.catalogProductInfo && (
+                                        <Box p={1} mt={2}>
+                                            <Typography fontWeight={600} fontSize="14px">
+                                                Product Information
+                                            </Typography>
+                                            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mt: 0.5 }}>
+                                                {selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicy && (
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                        <AssignmentReturnIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                        <Typography fontSize="13px">
+                                                            Return Policy: {selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicyDays || 0} Day
+                                                            {Number(selectedProducts.purchaseOrder.extra.catalogProductInfo.returnPolicyDays) === 1 ? "" : "s"}
+                                                        </Typography>
+                                                    </Box>
+                                                )}
+
+                                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                    <LocalAtmIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                    <Typography fontSize="13px">
+                                                        Cash on Delivery: {selectedProducts.purchaseOrder.extra.catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"}
+                                                    </Typography>
+                                                </Box>
+
+                                                {selectedProducts.purchaseOrder.extra.catalogProductInfo.warranty && (
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                        <VerifiedUserIcon sx={{ fontSize: 16, color: "#2f67d9" }} />
+                                                        <Typography fontSize="13px">
+                                                            Warranty: {selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyValue} {selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyUnit}
+                                                            {Number(selectedProducts.purchaseOrder.extra.catalogProductInfo.warrantyValue) === 1 ? "" : "S"}
+                                                        </Typography>
+                                                    </Box>
+                                                )}
+                                            </Box>
+                                        </Box>
+                                    )}
 
                                     <Grid container mt={1}>
                                         {/* LEFT SIDE */}
@@ -2654,6 +3462,19 @@ const ProductDetails = () => {
                     >
                         Received
                     </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog open={rejectPoDialogOpen} onClose={() => setRejectPoDialogOpen(false)} maxWidth="xs" fullWidth>
+                <DialogTitle>Delete Purchase Order</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Are you sure you want to delete this Purchase Order?
+                    </Typography>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setRejectPoDialogOpen(false)}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmRejectPO}>Delete</Button>
                 </DialogActions>
             </Dialog>
 

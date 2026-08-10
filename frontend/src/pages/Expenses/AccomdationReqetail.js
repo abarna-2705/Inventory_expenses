@@ -101,6 +101,9 @@ const AccomdationReqetail = () => {
     const [viewOpen, setViewOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [cancelOpen, setCancelOpen] = useState(false);
+    const [isCancelling, setIsCancelling] = useState(false);
+    const [cancelReason, setCancelReason] = useState('');
 
     useEffect(() => {
         const fetchRequests = async () => {
@@ -161,6 +164,35 @@ const AccomdationReqetail = () => {
     const handleAskDelete = (request) => {
         setSelectedRequest(request);
         setDeleteOpen(true);
+    };
+
+    const handleCancelReq = (request) => {
+        setSelectedRequest(request);
+        setCancelOpen(true);
+    }
+
+    const handleConfirmCancel = async () => {
+        console.log('Canceling request with reason:', cancelReason);
+        if (!selectedRequest?.id) {
+            console.log('Bailing out — no selectedRequest.id!'); // add this
+            return;
+        }
+        if (!cancelReason.trim()) {
+            setSnackbar({ open: true, message: 'Please enter a reason for cancellation', severity: 'warning' });
+            return;
+        }
+        setIsCanceling(true);
+        try {
+            await accommodationRequestAPI.cancelRequest(selectedRequest.id, cancelReason.trim());
+            setSnackbar({ open: true, message: 'Request cancelled successfully', severity: 'success' });
+            setCancelOpen(false);
+            setCancelReason('');
+            fetchRequests();
+        } catch (error) {
+            setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to cancel request', severity: 'error' });
+        } finally {
+            setIsCanceling(false);
+        }
     };
 
     const handleConfirmDelete = async () => {
@@ -332,6 +364,7 @@ const AccomdationReqetail = () => {
                                         <Tooltip title="View"><IconButton onClick={() => handleView(req)}><EyeIcon /></IconButton></Tooltip>
                                         <Tooltip title="Edit"><IconButton onClick={() => handleEdit(req)}><EditIcon /></IconButton></Tooltip>
                                         <Tooltip title="Delete"><IconButton color="error" onClick={() => handleAskDelete(req)}><DeleteIcon /></IconButton></Tooltip>
+                                        <Tooltip title="Cancel"><IconButton color="warning" onClick={() => handleCancelReq(req)}><CloseIcon /></IconButton></Tooltip>
                                         <Tooltip title="Download PDF"><IconButton onClick={handleDownloadPDF}><ReceiptLongIcon /></IconButton></Tooltip>
                                     </TableCell>
                                 </TableRow>
@@ -380,6 +413,46 @@ const AccomdationReqetail = () => {
                     <Button color="error" onClick={handleConfirmDelete} disabled={isDeleting}>Delete</Button>
                 </DialogActions>
             </Dialog>
+
+            <Dialog
+                open={cancelOpen}
+                onClose={() => { setCancelOpen(false); setCancelReason(''); }}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle>Cancel Advance Request</DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ mb: 2 }}>
+                        Are you sure you want to cancel this request
+                        {selectedRequest?.requestCode ? ` (${selectedRequest.requestCode})` : ''}?
+                    </Typography>
+                    <TextField
+                        label="Reason for cancellation"
+                        placeholder="Please explain why you're cancelling this request..."
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                        fullWidth
+                        multiline
+                        rows={3}
+                        required
+                        autoFocus
+                    />
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => { setCancelOpen(false); setCancelReason(''); }} disabled={isCanceling}>
+                        Keep Request
+                    </Button>
+                    <Button
+                        color="error"
+                        variant="contained"
+                        onClick={handleConfirmCancel}
+                        disabled={isCanceling || !cancelReason.trim()}
+                    >
+                        {isCanceling ? 'Canceling...' : 'Cancel Request'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
             <Snackbar
                 open={snackbar.open}
                 autoHideDuration={3500}

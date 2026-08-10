@@ -4,7 +4,8 @@ import {
     Paper,
     Divider,
     IconButton,
-    Select, FormControl, InputLabel, MenuItem
+    Select, FormControl, InputLabel, MenuItem,
+    useMediaQuery
 } from "@mui/material";
 import EditOutlinedIcon from "@mui/icons-material/Edit";
 import AddOutlinedIcon from "@mui/icons-material/AddOutlined";
@@ -45,7 +46,7 @@ const OrderByCard = ({ onBusinessSelect, initialId }) => {
     const [selectedBusiness, setSelectedBusiness] = useState(null);
     const [showSuccess, setShowSuccess] = useState(false);
     const [showError, setShowError] = useState(false);
-
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
     const [openDropdown, setOpenDropdown] = useState(false);
 
     const apiUrl = process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com';
@@ -325,14 +326,15 @@ const OrderByCard = ({ onBusinessSelect, initialId }) => {
                         .filter(biz => biz.id === selectedBusinessId)
                         .map(biz => (
                             <Box key={biz.id}>
-                                <DetailRow label="Business Name" value={biz.businessName} />
+                                <DetailRow label="Business Name" value={biz.businessName} column={isIphoneCompact} />
                                 <DetailRow
                                     label="Address"
                                     value={`${biz.address}, ${biz.pincode}, ${biz.city}, ${biz.state}, ${biz.country}`}
+                                    column={isIphoneCompact}
                                 />
-                                <DetailRow label="GSTIN" value={biz.gstin} />
-                                <DetailRow label="PAN" value={biz.pan} />
-                                <DetailRow label="State" value={biz.state} />
+                                <DetailRow label="GSTIN" value={biz.gstin} column={isIphoneCompact} />
+                                <DetailRow label="PAN" value={biz.pan} column={isIphoneCompact} />
+                                <DetailRow label="State" value={biz.state} column={isIphoneCompact} />
                             </Box>
                         ))
                 ) : (
@@ -554,18 +556,21 @@ const OrderByCard = ({ onBusinessSelect, initialId }) => {
     );
 };
 
-const DetailRow = ({ label, value }) => {
-    return (
-        <Box sx={{ display: "flex", gap: 2, mb: 1 }}>
-            <Typography
-                sx={{ minWidth: 120 }}
-                color="text.secondary"
-                variant="body2"
-            >
-                {label}
-            </Typography>
-            <Typography variant="body2">{value}</Typography>
-        </Box>
-    );
-};
+const DetailRow = ({ label, value, column }) => (
+    <Box sx={{ 
+        display: 'flex', 
+        flexDirection: column ? 'column' : 'row',
+        alignItems: column ? 'flex-start' : 'center',
+        gap: column ? 0.3 : 0,
+        mb: 1 
+    }}>
+        <Typography sx={{ fontWeight: 700, minWidth: column ? 'unset' : '140px', color: '#64748b', fontSize: '13px' }}>
+            {label}
+        </Typography>
+        <Typography sx={{ color: '#1e293b', fontSize: '13px' }}>
+            {value}
+        </Typography>
+    </Box>
+);
+
 export default OrderByCard;

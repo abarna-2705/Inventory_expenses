@@ -158,6 +158,7 @@ const UpdatePO = () => {
     const [snackbarOpen, setSnackbarOpen] = useState(false);
     const [snackbarMessage, setSnackbarMessage] = useState('');
     const [snackbarSeverity, setSnackbarSeverity] = useState('success');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
     const [advancedOptions, setAdvancedOptions] = useState({
         hsnView: "merge",
@@ -1076,7 +1077,7 @@ const UpdatePO = () => {
                 </Grid>
             </Box>
 
-            <Box sx={{ mt: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <Box sx={{ mt: 4, display: 'flex', flexDirection: isIphoneCompact ? "column" : "row", justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <Box item xs={12} md={6}>
                     <Advancedoption options={advancedOptions} setOptions={setAdvancedOptions} />
                 </Box>

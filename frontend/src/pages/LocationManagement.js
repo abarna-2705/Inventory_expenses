@@ -39,6 +39,8 @@ import {
   ListItemText,
   Pagination,
   InputAdornment,
+  useMediaQuery,
+  Menu,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -47,6 +49,10 @@ import {
   Close as CloseIcon,
   Refresh as RefreshIcon,
   Visibility as VisibilityIcon,
+  KeyboardArrowDown as KeyboardArrowDownIcon,
+  KeyboardArrowUp as KeyboardArrowUpIcon,
+  SwapVert as SwapVertIcon,
+  Check as CheckIcon,
 } from '@mui/icons-material';
 import { MapPin, Building2, Users, CheckCircle, ArrowUpRight, Search, Plus } from 'lucide-react';
 import {
@@ -141,6 +147,16 @@ const LocationManagement = () => {
   const [locationToDelete, setLocationToDelete] = useState(null);
   const [removedStationIds, setRemovedStationIds] = useState([]);
   const [addMode, setAddMode] = useState('single'); // 'single' or 'bulk'
+  const [sortBy, setSortBy] = useState("state");
+  const [sortOrder, setSortOrder] = useState("asc");
+
+  const [groupBy, setGroupBy] = useState("none");
+
+  const [filterState, setFilterState] = useState("");
+  const [filterDivision, setFilterDivision] = useState("");
+  const [filterStation, setFilterStation] = useState("");
+
+
 
   const [formData, setFormData] = useState({
     state: '',
@@ -498,6 +514,18 @@ const LocationManagement = () => {
 
 
   const handleFilterChange = (field, value) => {
+    if (field === 'state') {
+      // Reset dependent filters when state changes so stale values do not hide results.
+      dispatch(setFilters({ state: value, division: '', station_name: '' }));
+      return;
+    }
+
+    if (field === 'division') {
+      // Reset station filter when division changes.
+      dispatch(setFilters({ division: value, station_name: '' }));
+      return;
+    }
+
     dispatch(setFilters({ [field]: value }));
   };
 
@@ -519,6 +547,39 @@ const LocationManagement = () => {
       location.stationCode.toLowerCase().includes(filters.search.toLowerCase());
 
     return matchesState && matchesDivision && matchesStationName && matchesSearch;
+  });
+
+  const sortedLocations = [...filteredLocations].sort((a, b) => {
+    let first, second;
+
+    switch (sortBy) {
+      case "state":
+        first = a.state;
+        second = b.state;
+        break;
+
+      case "division":
+        first = a.division;
+        second = b.division;
+        break;
+
+      case "station":
+        first = a.stationName;
+        second = b.stationName;
+        break;
+
+      case "stationCode":
+        first = a.stationCode;
+        second = b.stationCode;
+        break;
+
+      default:
+        return 0;
+    }
+
+    return sortOrder === "asc"
+      ? first.localeCompare(second)
+      : second.localeCompare(first);
   });
 
   const locationsByState = useMemo(() => {
@@ -547,22 +608,47 @@ const LocationManagement = () => {
 
   const [viewPage, setViewPage] = useState(1);
   const [viewItemsPerPage, setViewItemsPerPage] = useState(10);
+  const [expandedViewRows, setExpandedViewRows] = useState({});
+  const [viewSortBy, setViewSortBy] = useState('state');
+  const [viewSortOrder, setViewSortOrder] = useState('asc');
+  const [sortMenuAnchor, setSortMenuAnchor] = useState(null);
+
+  const toggleViewRowExpansion = (rowKey) => {
+    setExpandedViewRows((prev) => ({
+      ...prev,
+      [rowKey]: !prev[rowKey],
+    }));
+  };
 
   useEffect(() => {
     setViewPage(1);
   }, [filters]);
 
+  const summaryLocations = useMemo(() => {
+    if (!filters.state) return locations;
+    return locations.filter(loc => loc.state === filters.state);
+  }, [locations, filters.state]);
+
   const filteredStates = useMemo(() => {
+    const groupedByState = summaryLocations.reduce((acc, loc) => {
+      if (!acc[loc.state]) {
+        acc[loc.state] = [];
+      }
+      acc[loc.state].push(loc);
+      return acc;
+    }, {});
+
+    const entries = Object.entries(groupedByState);
     const search = stateSearch.toLowerCase();
-    if (!search) return Object.entries(locationsByState);
-    return Object.entries(locationsByState).filter(([state, locs]) =>
+    if (!search) return entries;
+    return entries.filter(([state, locs]) =>
       state.toLowerCase().includes(search) ||
       locs.some(loc =>
         loc.stationName.toLowerCase().includes(search) ||
         loc.stationCode.toLowerCase().includes(search)
       )
     );
-  }, [locationsByState, stateSearch]);
+  }, [summaryLocations, stateSearch]);
 
   const filterDivisions = useMemo(() => {
     const deps = filters.state
@@ -582,6 +668,9 @@ const LocationManagement = () => {
     division: '',
     station: ''
   });
+  const [expandedDialogRows, setExpandedDialogRows] = useState({});
+  const isDialogMobile = useMediaQuery('(max-width:900px)');
+  const isUltraCompactMobile = useMediaQuery('(max-width:400px)');
 
   const dialogFilteredLocations = useMemo(() => {
     if (!selectedState?.locations) return [];
@@ -597,12 +686,49 @@ const LocationManagement = () => {
     return [...new Set(selectedState.locations.map(loc => loc.division))];
   }, [selectedState]);
 
+  const dialogStates = useMemo(() => {
+    if (!selectedState?.locations) return [];
+    return [...new Set(locations.map(loc => loc.state))];
+  }, [locations, selectedState]);
+
   const dialogStations = useMemo(() => {
     if (!selectedState?.locations) return [];
     return [...new Set(selectedState.locations
       .filter(loc => !dialogFilters.division || loc.division === dialogFilters.division)
       .map(loc => loc.stationName))];
   }, [selectedState, dialogFilters.division]);
+
+  const dialogGroupedLocations = useMemo(() => {
+    return Object.values(
+      dialogFilteredLocations.reduce((acc, loc) => {
+        const key = `${loc.state}_${loc.division}`;
+        acc[key] = acc[key] || [];
+        acc[key].push(loc);
+        return acc;
+      }, {})
+    );
+  }, [dialogFilteredLocations]);
+
+  const dialogMobileRows = useMemo(() => {
+    return dialogGroupedLocations.flatMap((group) =>
+      group.map((loc, index) => ({
+        loc,
+        group,
+        rowKey: loc.id || `${loc.state}_${loc.division}_${loc.stationCode}_${index}`
+      }))
+    );
+  }, [dialogGroupedLocations]);
+
+  useEffect(() => {
+    setExpandedDialogRows({});
+  }, [showStateViewDialog, dialogFilters.division, dialogFilters.station, selectedState]);
+
+  const toggleDialogRowExpansion = (rowKey) => {
+    setExpandedDialogRows((prev) => ({
+      ...prev,
+      [rowKey]: !prev[rowKey]
+    }));
+  };
 
   // Group locations by division (for showing division presence across states)
   const locationsByDivision = useMemo(() => {
@@ -626,9 +752,27 @@ const LocationManagement = () => {
     return acc;
   }, {});
 
+  const sortedViewGroups = useMemo(() => {
+    const getSortValue = (group) => {
+      const first = group[0];
+      switch (viewSortBy) {
+        case 'division': return first.division || '';
+        case 'station': return first.stationName || '';
+        case 'stationCode': return first.stationCode || '';
+        default: return first.state || '';
+      }
+    };
+    const arr = Object.values(grouped);
+    arr.sort((a, b) => {
+      const cmp = getSortValue(a).localeCompare(getSortValue(b));
+      return viewSortOrder === 'asc' ? cmp : -cmp;
+    });
+    return arr;
+  }, [grouped, viewSortBy, viewSortOrder]);
+
   const paginatedViewGroups = useMemo(() => {
-    return Object.values(grouped).slice((viewPage - 1) * viewItemsPerPage, viewPage * viewItemsPerPage);
-  }, [grouped, viewPage, viewItemsPerPage]);
+    return sortedViewGroups.slice((viewPage - 1) * viewItemsPerPage, viewPage * viewItemsPerPage);
+  }, [sortedViewGroups, viewPage, viewItemsPerPage]);
 
   const statCardColors = ['#ffae1f', '#5D87FF', '#FA896B', '#13DEB9', '#49BEFF'];
 
@@ -639,7 +783,7 @@ const LocationManagement = () => {
         sx={{
           height: '100%',
           minHeight: '100px',
-          
+
           bgcolor: '#0085db',
           color: 'white',
           borderRadius: '24px',
@@ -679,10 +823,10 @@ const LocationManagement = () => {
             justifyContent: 'center',
             flexDirection: 'column',
             '@media (max-width:600px)': {
-              pl: '20px',
+              pl: '15px',
               pb: '0px',
-              pt: '20px',
-              pr: '20px',
+              pt: '25px',
+              pr: '10px',
             },
           }}
         >
@@ -816,7 +960,11 @@ const LocationManagement = () => {
                 fontWeight: 700,
                 color: '#2A3547',
                 lineHeight: 1.2,
-                fontSize: { xs: '1.5rem', md: '2.125rem' },
+                fontSize: {
+                  xs: '22px',      // 320px - 400px → ~17.6px
+                  sm: '1.5rem',      // 400px+ → original
+                  md: '2.125rem'     // desktop → original
+                },
                 textTransform: 'uppercase'
               }}
             >
@@ -842,7 +990,7 @@ const LocationManagement = () => {
           gap: 2.5,
           width: { xs: '100%', md: 'auto' },
           justifyContent: { xs: 'flex-start', md: 'flex-end' },
-          alignItems: { md: 'start' }  
+          alignItems: { md: 'start' }
         }}>
           <Button
             variant="contained"
@@ -897,14 +1045,14 @@ const LocationManagement = () => {
 
       {/* Summary Metrics Cards */}
       {/* Summary Metrics Cards */}
-      <Grid container spacing={3} sx={{ mb: 6 }} justifyContent="start">
+      <Grid container spacing={{ xs: 1.5, sm: 2, md: 3 }} sx={{ mb: 6, gap: { lg: 4 } }} justifyContent="start">
         {metrics.map((metric, idx) => (
           <Grid
             item
-            xs={6}
-            sm={6}
-            md={2.4}
-            key={idx}
+            xs={6}      // mobile: 2 per row
+            sm={4}      // tablet: 3 per row  ← ADD THIS
+            md={2}      // desktop: 3 per row (adjust as needed)
+            lg={2}
             sx={{
               // Center the last card if it's alone on a row
               ...(metrics.length % 2 !== 0 && idx === metrics.length - 1 && {
@@ -934,7 +1082,7 @@ const LocationManagement = () => {
         className="mesh-surface"
       >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
-          <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase' }}>
+          <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase', fontSize: { xs: '1.125rem', sm: '1.5rem' } }}>
             SUMMARY BY STATE/UT
           </Typography>
           <Typography sx={{ color: '#5A6A85', fontSize: '14px', fontWeight: 500 }}>
@@ -968,7 +1116,10 @@ const LocationManagement = () => {
                 fullWidth
                 options={states}
                 value={filters.state || null}
-                onChange={(e, newValue) => handleFilterChange('state', newValue || '')}
+                onChange={(e, newValue) => {
+                  handleFilterChange('state', newValue || '');
+                  setPage(1);
+                }}
                 openOnFocus
                 disablePortal={false}
                 isOptionEqualToValue={(option, value) => option === value}
@@ -980,10 +1131,15 @@ const LocationManagement = () => {
                   },
                   paper: {
                     sx: {
+                      color: '#1E293B',
                       mt: 0.5,
                       borderRadius: '12px',
                       border: '1px solid #E2E8F0',
                       boxShadow: '0 10px 30px rgba(15, 23, 42, 0.18)',
+                      '& .MuiAutocomplete-option': {
+                        color: '#1E293B',
+                        WebkitTextFillColor: '#1E293B',
+                      },
                     },
                   },
                 }}
@@ -1003,7 +1159,12 @@ const LocationManagement = () => {
                         borderRadius: '12px',
                         backgroundColor: '#ffffff',
                         height: '48px'
-                      }
+                      },
+                      '& .MuiInputBase-input': {
+                        color: '#1E293B',
+                        WebkitTextFillColor: '#1E293B',
+                      },
+                      '& .MuiSvgIcon-root': { color: '#475569' },
                     }}
                   />
                 )}
@@ -1073,7 +1234,8 @@ const LocationManagement = () => {
                   position: 'relative',
                   overflow: 'hidden',
                   display: 'flex',
-                  flexDirection: 'column',
+                  flexDirection: 'row',
+                  gap: '12px',
                   p: 3,
                   pt: 4,
                   backgroundColor: '#FFF5F2',
@@ -1130,16 +1292,19 @@ const LocationManagement = () => {
                 }}>
                   <CustomLocationIcon size={26} color="white" />
                 </Box>
+                <Box>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+                    <Typography sx={{ fontWeight: 800, color: '#2A3547', fontSize: '18px' }}>
+                      {state}
+                    </Typography>
+                  </Box>
 
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
-                  <Typography sx={{ fontWeight: 800, color: '#2A3547', fontSize: '20px' }}>
-                    {state}
+                  <Typography sx={{ color: '#5A6A85', fontSize: '13px', fontWeight: 600, letterSpacing: '0.5px' }}>
+                    STATIONS: {locs.length}
                   </Typography>
                 </Box>
 
-                <Typography sx={{ color: '#5A6A85', fontSize: '13px', fontWeight: 600, letterSpacing: '0.5px' }}>
-                  STATIONS: {locs.length}
-                </Typography>
+
               </Box>
             </Grid>
           ))}
@@ -1164,6 +1329,11 @@ const LocationManagement = () => {
                   backgroundColor: 'white',
                   fontSize: '13px',
                   fontWeight: 600,
+                  '& .MuiSelect-select': {
+                    color: '#1E293B',
+                    WebkitTextFillColor: '#1E293B',
+                  },
+                  '& .MuiSvgIcon-root': { color: '#475569' },
                   '& .MuiOutlinedInput-notchedOutline': { borderColor: '#E2E8F0' },
                   '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#0085db' },
                 }}
@@ -1175,7 +1345,7 @@ const LocationManagement = () => {
                 ))}
               </Select>
             </Box>
-            
+
             <Pagination
               count={Math.ceil(filteredStates.length / itemsPerPage)}
               page={page}
@@ -1205,8 +1375,8 @@ const LocationManagement = () => {
       >
         <DialogTitle sx={{ m: 0, p: 3, pr: 8, display: 'flex', alignItems: 'center', gap: 2 }}>
           <Box sx={{
-            width: 48,
-            height: 48,
+            width: { xs: '42px', sm: '50px' },
+            height: { xs: '33px', sm: '50px' },
             borderRadius: '50%',
             backgroundColor: '#5D87FF',
             color: 'white',
@@ -1218,10 +1388,10 @@ const LocationManagement = () => {
             <CustomLocationIcon size={24} color="white" />
           </Box>
           <Box>
-            <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547' }}>
+            <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', fontSize: { xs: '22px' } }}>
               View All Locations
             </Typography>
-            <Typography variant="body2" sx={{ color: '#5A6A85', fontWeight: 500 }}>
+            <Typography variant="body2" sx={{ color: '#5A6A85', fontWeight: 500, fontSize: { xs: '13px' } }}>
               Complete listing of all registered locations and stations
             </Typography>
           </Box>
@@ -1245,10 +1415,10 @@ const LocationManagement = () => {
             <CloseIcon />
           </IconButton>
         </DialogTitle>
-        <DialogContent sx={{ p: 4 }}>
+        <DialogContent sx={{ p: 4, padding: { xs: '15px' } }}>
           {/* Filters in View Dialog */}
           <Grid container spacing={2} sx={{ mb: 4 }}>
-            <Grid item xs={12} md={3}>
+            <Grid item xs={12} sm={6} md={3}>
               <TextField
                 fullWidth
                 placeholder="Search..."
@@ -1264,25 +1434,35 @@ const LocationManagement = () => {
                 }}
               />
             </Grid>
-            <Grid item xs={12} md={3}>
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete
-                fullWidth
                 options={states}
                 value={filters.state || null}
                 onChange={(e, newValue) => handleFilterChange('state', newValue || '')}
-                disablePortal={false}
+                disablePortal
+                openOnFocus
+                ListboxProps={{
+                  style: {
+                    maxHeight: 240,
+                    color: '#1A335E',
+                    fontWeight: 600,
+                  },
+                }}
                 slotProps={{
-                  popper: { placement: 'bottom-start', sx: { width: '100%' } },
+                  popper: {
+                    placement: 'bottom-start',
+                    disablePortal: true,
+                    sx: { zIndex: 2000 }
+                  },
                   paper: {
                     sx: {
-                      borderRadius: '12px',
-                      mt: 1,
-                      boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
-                      border: '1px solid #E2E8F0',
+                      mt: 0.5,
+                      borderRadius: '4px',
+                      border: '1px solid #EAEFF4',
+                      boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
                       '& .MuiAutocomplete-option': {
-                        py: 1, mx: 1, borderRadius: '8px', fontWeight: 500, fontSize: '14px',
-                        '&[aria-selected="true"]': { backgroundColor: '#5D87FF', color: 'white' },
-                        '&:hover': { backgroundColor: '#ECF2FF', color: '#5D87FF' }
+                        color: '#1A335E',
+                        fontWeight: 600,
                       }
                     }
                   }
@@ -1293,62 +1473,166 @@ const LocationManagement = () => {
                     placeholder="Select State/UT"
                     sx={{
                       '& .MuiOutlinedInput-root': {
-                        borderRadius: '12px',
+                        borderRadius: '4px',
                         backgroundColor: '#ffffff',
-                        height: '48px',
-                        paddingTop: '0px',
-                        paddingBottom: '0px',
+                        height: '48px'
                       }
                     }}
                   />
                 )}
               />
             </Grid>
-            <Grid item xs={12} md={3}>
+
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete
-                fullWidth
                 options={filterDivisions}
                 value={filters.division || null}
                 onChange={(e, newValue) => handleFilterChange('division', newValue || '')}
+                disablePortal
+                openOnFocus
+                ListboxProps={{
+                  style: {
+                    maxHeight: 240,
+                    color: '#1A335E',
+                    fontWeight: 600,
+                  },
+                }}
+                slotProps={{
+                  popper: { placement: 'bottom-start', disablePortal: true, sx: { zIndex: 2000 } },
+                  paper: {
+                    sx: {
+                      mt: 0.5,
+                      borderRadius: '4px',
+                      border: '1px solid #EAEFF4',
+                      boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                      '& .MuiAutocomplete-option': {
+                        color: '#1A335E',
+                        fontWeight: 600,
+                      }
+                    }
+                  }
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
                     placeholder="Select Division"
                     sx={{
                       '& .MuiOutlinedInput-root': {
-                        borderRadius: '12px',
+                        borderRadius: '4px',
                         backgroundColor: '#ffffff',
-                        height: '48px',
-                        paddingTop: '0px',
-                        paddingBottom: '0px',
+                        height: '48px'
                       }
                     }}
                   />
                 )}
               />
             </Grid>
-            <Grid item xs={12} md={3}>
+
+            <Grid item xs={12} sm={6} md={3}>
               <Autocomplete
-                fullWidth
                 options={filterStations}
                 value={filters.station_name || null}
                 onChange={(e, newValue) => handleFilterChange('station_name', newValue || '')}
+                disablePortal
+                openOnFocus
+                ListboxProps={{
+                  style: {
+                    maxHeight: 240,
+                    color: '#1A335E',
+                    fontWeight: 600,
+                  },
+                }}
+                slotProps={{
+                  popper: {
+                    placement: 'bottom-start',
+                    disablePortal: true,
+                    sx: { zIndex: 2000 }
+                  },
+                  paper: {
+                    sx: {
+                      mt: 0.5,
+                      borderRadius: '4px',
+                      border: '1px solid #EAEFF4',
+                      boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                      '& .MuiAutocomplete-option': {
+                        color: '#1A335E',
+                        fontWeight: 600,
+                      }
+                    }
+                  }
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
                     placeholder="Select Station"
                     sx={{
                       '& .MuiOutlinedInput-root': {
-                        borderRadius: '12px',
+                        borderRadius: '4px',
                         backgroundColor: '#ffffff',
-                        height: '48px',
-                        paddingTop: '0px',
-                        paddingBottom: '0px',
+                        height: '48px'
                       }
                     }}
                   />
                 )}
               />
+            </Grid>
+            <Grid item xs={12} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button
+                onClick={(e) => setSortMenuAnchor(e.currentTarget)}
+                startIcon={<SwapVertIcon sx={{ fontSize: 18 }} />}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 700,
+                  color: '#1A335E',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '12px',
+                  px: 2.5,
+                  height: '40px',
+                  '&:hover': { backgroundColor: '#F5F9FF', borderColor: '#0085db' }
+                }}
+              >
+                Sort
+              </Button>
+              <Menu
+                anchorEl={sortMenuAnchor}
+                open={Boolean(sortMenuAnchor)}
+                onClose={() => setSortMenuAnchor(null)}
+                PaperProps={{ sx: { borderRadius: '16px', minWidth: '220px', mt: 1, boxShadow: '0 10px 30px rgba(15,23,42,0.15)' } }}
+              >
+                <Typography sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: '11px', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em' }}>
+                  SORT BY
+                </Typography>
+                {[
+                  { key: 'state', label: 'State/UT' },
+                  { key: 'division', label: 'Division' },
+                  { key: 'station', label: 'Station Name' },
+                  { key: 'stationCode', label: 'Station Code' },
+                ].map((opt) => (
+                  <MenuItem
+                    key={opt.key}
+                    onClick={() => { setViewSortBy(opt.key); setViewPage(1); }}
+                    sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                  >
+                    {viewSortBy === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                    <span style={{ marginLeft: viewSortBy === opt.key ? 0 : 24 }}>{opt.label}</span>
+                  </MenuItem>
+                ))}
+                <Divider sx={{ my: 0.5 }} />
+                {[
+                  { key: 'asc', label: 'Ascending' },
+                  { key: 'desc', label: 'Descending' },
+                ].map((opt) => (
+                  <MenuItem
+                    key={opt.key}
+                    onClick={() => { setViewSortOrder(opt.key); setViewPage(1); }}
+                    sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+                  >
+                    {viewSortOrder === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+                    <span style={{ marginLeft: viewSortOrder === opt.key ? 0 : 24 }}>{opt.label}</span>
+                  </MenuItem>
+                ))}
+              </Menu>
             </Grid>
           </Grid>
 
@@ -1357,131 +1641,229 @@ const LocationManagement = () => {
               <CircularProgress />
             </Box>
           ) : (
-            <TableContainer component={Paper} className="mesh-surface" sx={{ backgroundColor: 'transparent' }}>
-              <Table>
+            <TableContainer component={Paper} className="mesh-surface" sx={{ backgroundColor: 'transparent', overflowX: 'auto' }}>
+              <Table sx={{ minWidth: { xs: 'auto', md: 650 }, tableLayout: 'fixed' }}>
                 <TableHead sx={{
                   '& .MuiTableCell-head': {
                     backgroundColor: '#0085db !important',
                     color: 'white !important',
                     fontWeight: 700,
-                    borderBottom: 'none'
+                    borderBottom: 'none',
+                    py: 1.5,
+                    px: { xs: 1, md: 2 },
+                    fontSize: { xs: '12px', md: '14px' },
                   }
                 }}>
                   <TableRow sx={{ backgroundColor: '#0085db !important' }}>
-                    <TableCell align="center">State/UT</TableCell>
-                    <TableCell align="center">Division</TableCell>
-                    <TableCell align="center">Station Name</TableCell>
-                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Station Code</TableCell>
-                    <TableCell align="center">Created By</TableCell>
-                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Actions</TableCell>
+                    <TableCell align="center" sx={{ width: { xs: '25%', md: '20%' } }}>State/UT</TableCell>
+                    <TableCell align="center" sx={{ width: { xs: '30%', md: '30%' } }}>Division</TableCell>
+                    <TableCell align="center" sx={{ width: { xs: '35%', md: '45%' } }}>St. Name</TableCell>
+                    {/* Expand toggle header - moved to last column */}
+                    <TableCell align="center" sx={{ width: '40px', px: 0.5 }} />
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {paginatedViewGroups.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} align="center" sx={{ py: 3 }}>
+                      <TableCell colSpan={4} align="center" sx={{ py: 3 }}>
                         <Typography variant="body1" color="textSecondary">No locations found</Typography>
                       </TableCell>
                     </TableRow>
-                  ) : (
-                    paginatedViewGroups.map((group, i) =>
-                      group.map((loc, index) => (
-                        <TableRow key={`${i}-${index}-${loc.id}`} sx={{ '&:hover': { backgroundColor: '#F9FAFB' } }}>
-                        {index === 0 && (
-                          <>
-                            <TableCell rowSpan={group.length}>
-                              <Chip
-                                label={loc.state}
-                                size="small"
-                                sx={{
-                                  backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                                  color: '#2563EB',
-                                  fontWeight: 700,
-                                  borderRadius: '8px'
-                                }}
-                              />
-                            </TableCell>
-                            <TableCell rowSpan={group.length}>
-                              {loc.division}
-                            </TableCell>
-                          </>
-                        )}
+                  ) : (() => {
+                    // Precompute total row count (across all divisions) for each state,
+                    // and mark which group is the FIRST group for its state so the
+                    // State cell only shows its label once (visually) even though every
+                    // row still renders a real <TableCell> to keep columns aligned.
+                    const stateRowSpans = {};
+                    paginatedViewGroups.forEach(group => {
+                      const stateName = group[0].state;
+                      stateRowSpans[stateName] = (stateRowSpans[stateName] || 0) + group.length;
+                    });
+                    const seenStates = new Set();
 
-                        <TableCell>
-                          <Box sx={{ display: 'flex', flexDirection: 'column' }}>
-                            <Typography variant="body2">{loc.stationName}</Typography>
-                            <Box sx={{ display: { xs: 'flex', md: 'none' }, justifyContent: 'space-between', alignItems: 'center', mt: 0.5 }}>
-                              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                                {loc.stationCode}
-                              </Typography>
-                              {index === group.length - 1 && (
-                                <Box sx={{ display: 'flex', gap: 1 }}>
-                                  <IconButton
+                    return paginatedViewGroups.map((group, i) => {
+                      const stateName = group[0].state;
+                      const isFirstGroupForState = !seenStates.has(stateName);
+                      if (isFirstGroupForState) seenStates.add(stateName);
+
+                      return group.map((loc, index) => {
+                        const rowKey = `${loc.id || i + '_' + index}`;
+                        const isExpanded = !!expandedViewRows[rowKey];
+                        return (
+                          <React.Fragment key={rowKey}>
+                            <TableRow
+                              sx={{
+                                '&:hover': { backgroundColor: '#F0F7FF' },
+                                cursor: 'pointer',
+                                backgroundColor: isExpanded ? '#EBF5FF' : 'inherit',
+                                transition: 'background-color 0.2s',
+                              }}
+                              onClick={() => toggleViewRowExpansion(rowKey)}
+                            >
+                              {/* State - text shown only on first row of first group for this state; cell always present to keep column alignment stable even when rows above get expanded */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, verticalAlign: 'middle' }}>
+                                {isFirstGroupForState && index === 0 && (
+                                  <Chip
+                                    label={loc.state}
                                     size="small"
-                                    sx={{ p: 0.5 }}
-                                    onClick={() => {
-                                      const key = `${loc.state}__${loc.division}`;
-                                      handleOpenEditDialog(grouped[key]);
+                                    sx={{
+                                      backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                                      color: '#2563EB',
+                                      fontWeight: 700,
+                                      borderRadius: '8px',
+                                      fontSize: { xs: '10px', md: '12px' },
+                                      height: { xs: '22px', md: '24px' },
+                                    }}
+                                  />
+                                )}
+                              </TableCell>
+
+                              {/* Division - text shown only on first row of this group; cell always present to keep column alignment stable */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 500, color: '#374151', verticalAlign: 'middle' }}>
+                                {index === 0 ? loc.division : ''}
+                              </TableCell>
+
+                              {/* Station Name - one row per station */}
+                              <TableCell sx={{ px: { xs: 0.75, md: 2 }, py: 1.2, fontSize: { xs: '12px', md: '14px' }, fontWeight: 600, color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {loc.stationName}
+                              </TableCell>
+
+                              {/* Expand Icon - last column */}
+                              <TableCell sx={{ px: 0.5, py: 1, width: '40px', textAlign: 'center' }}>
+                                <IconButton
+                                  size="small"
+                                  sx={{
+                                    p: 0.3,
+                                    color: isExpanded ? '#0085db' : '#94A3B8',
+                                    transition: 'transform 0.25s, color 0.2s',
+                                    transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                  }}
+                                  onClick={(e) => { e.stopPropagation(); toggleViewRowExpansion(rowKey); }}
+                                >
+                                  <KeyboardArrowDownIcon fontSize="small" />
+                                </IconButton>
+                              </TableCell>
+                            </TableRow>
+
+                            {/* Expanded Detail Row */}
+                            {isExpanded && (
+                              <TableRow>
+                                <TableCell colSpan={4} sx={{ p: 0, borderBottom: '2px solid #0085db22' }}>
+                                  <Box
+                                    sx={{
+                                      backgroundColor: '#F0F9FF',
+                                      px: { xs: 1.5, md: 3 },
+                                      py: 1.5,
+                                      display: 'flex',
+                                      flexWrap: 'wrap',
+                                      gap: 2,
+                                      alignItems: 'center',
+                                      borderLeft: '3px solid #0085db',
+                                      animation: 'fadeIn 0.2s ease',
+                                      '@keyframes fadeIn': {
+                                        from: { opacity: 0, transform: 'translateY(-4px)' },
+                                        to: { opacity: 1, transform: 'translateY(0)' },
+                                      },
                                     }}
                                   >
-                                    <CustomEditIcon size={18} color="blue" />
-                                  </IconButton>
-                                  <IconButton size="small" sx={{ p: 0.5 }} onClick={() => handleDeleteClick(group[0])}>
-                                    <CustomDeleteIcon size={18} color="red" />
-                                  </IconButton>
-                                </Box>
-                              )}
-                            </Box>
-                          </Box>
-                        </TableCell>
-                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{loc.stationCode}</TableCell>
+                                    {/* Station Code */}
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                                      <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: '10px' }}>
+                                        Code:
+                                      </Typography>
+                                      <Chip
+                                        label={loc.stationCode || '—'}
+                                        size="small"
+                                        sx={{
+                                          backgroundColor: '#DBEAFE',
+                                          color: '#1D4ED8',
+                                          fontWeight: 700,
+                                          fontSize: '11px',
+                                          borderRadius: '6px',
+                                          height: '22px',
+                                        }}
+                                      />
+                                    </Box>
 
-                        {index === 0 && (
-                          <TableCell rowSpan={group.length}>
-                            {loc.creator
-                              ? `${loc.creator.firstName} ${loc.creator.lastName}`
-                              : '-'}
-                          </TableCell>
-                        )}
+                                    {/* Created By */}
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                                      <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: '10px' }}>
+                                        Created By:
+                                      </Typography>
+                                      <Typography variant="caption" sx={{ fontWeight: 600, color: '#374151', fontSize: '12px' }}>
+                                        {loc.creator ? `${loc.creator.firstName} ${loc.creator.lastName}` : '—'}
+                                      </Typography>
+                                    </Box>
 
-                        {index === 0 && (
-                          <TableCell rowSpan={group.length} align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                            <IconButton
-                              onClick={() => {
-                                const key = `${loc.state}__${loc.division}`;
-                                handleOpenEditDialog(grouped[key]);
-                              }}
-                            >
-                              <CustomEditIcon size={20} color="blue" />
-                            </IconButton>
-
-                            <IconButton onClick={() => handleDeleteClick(loc)}>
-                              <CustomDeleteIcon size={20} color="red" />
-                            </IconButton>
-                          </TableCell>
-                        )}
-                      </TableRow>
-                    ))
-                  ))}
+                                    {/* Actions */}
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: 'auto' }}>
+                                      <Tooltip title="Edit location">
+                                        <IconButton
+                                          size="small"
+                                          sx={{
+                                            p: 0.75,
+                                            backgroundColor: 'rgba(59,130,246,0.1)',
+                                            borderRadius: '8px',
+                                            '&:hover': { backgroundColor: 'rgba(59,130,246,0.2)' },
+                                          }}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            const key = `${loc.state}__${loc.division}`;
+                                            handleOpenEditDialog(grouped[key]);
+                                          }}
+                                        >
+                                          <CustomEditIcon size={16} color="#2563EB" />
+                                        </IconButton>
+                                      </Tooltip>
+                                      <Tooltip title="Delete location">
+                                        <IconButton
+                                          size="small"
+                                          sx={{
+                                            p: 0.75,
+                                            backgroundColor: 'rgba(239,68,68,0.1)',
+                                            borderRadius: '8px',
+                                            '&:hover': { backgroundColor: 'rgba(239,68,68,0.2)' },
+                                          }}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDeleteClick(loc);
+                                          }}
+                                        >
+                                          <CustomDeleteIcon size={16} color="#DC2626" />
+                                        </IconButton>
+                                      </Tooltip>
+                                    </Box>
+                                  </Box>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </React.Fragment>
+                        );
+                      });
+                    });
+                  })()}
                 </TableBody>
-
               </Table>
             </TableContainer>
           )}
 
           {filteredLocations.length > 0 && (
-            <Box sx={{
-              mt: 3,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              p: 2,
-              backgroundColor: '#F8FAFC',
-              borderRadius: '16px',
-              border: '1px solid #EAEFF4'
-            }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                <Typography variant="body2" sx={{ color: '#64748B', fontWeight: 600 }}>
+            <Box
+              sx={{
+                mt: 3,
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: { xs: 'center', sm: 'space-between' },
+                alignItems: 'center',
+                gap: 1.5,
+                p: { xs: 1.5, sm: 2 },
+                backgroundColor: '#F8FAFC',
+                borderRadius: '16px',
+                border: '1px solid #EAEFF4',
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexShrink: 0 }}>
+                <Typography variant="body2" sx={{ color: '#64748B', fontWeight: 600, whiteSpace: 'nowrap' }}>
                   Rows per page:
                 </Typography>
                 <Select
@@ -1498,6 +1880,11 @@ const LocationManagement = () => {
                     fontSize: '13px',
                     fontWeight: 600,
                     minWidth: '70px',
+                    '& .MuiSelect-select': {
+                      color: '#1E293B',
+                      WebkitTextFillColor: '#1E293B',
+                    },
+                    '& .MuiSvgIcon-root': { color: '#475569' },
                     '& .MuiOutlinedInput-notchedOutline': { borderColor: '#E2E8F0' },
                     '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#0085db' },
                   }}
@@ -1511,16 +1898,20 @@ const LocationManagement = () => {
               </Box>
 
               <Pagination
-                count={Math.ceil(Object.values(grouped).length / viewItemsPerPage)}
+                count={Math.ceil(sortedViewGroups.length / viewItemsPerPage)}
                 page={viewPage}
                 onChange={(e, v) => setViewPage(v)}
                 color="primary"
                 shape="rounded"
+                siblingCount={0}
                 sx={{
                   '& .MuiPaginationItem-root': {
                     borderRadius: '8px',
-                    fontWeight: 600
-                  }
+                    fontWeight: 600,
+                    minWidth: { xs: '28px', sm: '32px' },
+                    height: { xs: '28px', sm: '32px' },
+                    fontSize: { xs: '12px', sm: '13px' },
+                  },
                 }}
               />
             </Box>
@@ -1562,7 +1953,12 @@ const LocationManagement = () => {
               onClick={handleRefresh}
               disabled={loading}
               size="small"
-              sx={{ ml: 2, border: '1px solid #E5E7EB', borderRadius: '10px' }}
+              sx={{
+                ml: 2,
+                border: '1px solid #E5E7EB',
+                borderRadius: '10px',
+                display: { xs: 'none', sm: 'inline-flex' }  // ✅ hidden below 400px
+              }}
             >
               <RefreshIcon fontSize="small" />
             </IconButton>
@@ -1589,22 +1985,113 @@ const LocationManagement = () => {
           </IconButton>
         </DialogTitle>
         <DialogContent>
-          <Box sx={{ mb: 3, display: 'flex', gap: 2 }}>
-            <Autocomplete
-              sx={{ width: 250 }}
-              options={dialogDivisions}
-              value={dialogFilters.division || null}
-              onChange={(e, newValue) => setDialogFilters(prev => ({ ...prev, division: newValue || '', station: '' }))}
-              renderInput={(params) => <TextField {...params} label="Filter by Division" size="small" />}
-            />
-            <Autocomplete
-              sx={{ width: 250 }}
-              options={dialogStations}
-              value={dialogFilters.station || null}
-              onChange={(e, newValue) => setDialogFilters(prev => ({ ...prev, station: newValue || '' }))}
-              renderInput={(params) => <TextField {...params} label="Filter by Station" size="small" />}
-            />
-          </Box>
+          <Grid container spacing={2} sx={{ mb: 3 }}>
+            {/* Filter by Division */}
+            <Grid item xs={12} sm={6} md={6}>
+              <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700, color: '#2A3547', ml: 0.5 }}>
+                Filter by Division
+              </Typography>
+              <Autocomplete
+                options={dialogDivisions}
+                value={dialogFilters.division || null}
+                onChange={(e, newValue) => setDialogFilters(prev => ({ ...prev, division: newValue || '', station: '' }))}
+                disablePortal
+                openOnFocus
+                ListboxProps={{
+                  style: {
+                    maxHeight: 240,
+                    color: '#1A335E',
+                    fontWeight: 600,
+                  },
+                }}
+                slotProps={{
+                  popper: {
+                    placement: 'bottom-start',
+                    disablePortal: true,
+                    sx: { zIndex: 2000 }
+                  },
+                  paper: {
+                    sx: {
+                      mt: 0.5,
+                      borderRadius: '4px',
+                      border: '1px solid #EAEFF4',
+                      boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                      '& .MuiAutocomplete-option': {
+                        color: '#1A335E',
+                        fontWeight: 600,
+                      }
+                    }
+                  }
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Select Division"
+                    sx={{
+                      '& .MuiOutlinedInput-root': {
+                        borderRadius: '4px',
+                        backgroundColor: '#ffffff',
+                        height: '48px'
+                      }
+                    }}
+                  />
+                )}
+              />
+            </Grid>
+
+            {/* Filter by Station */}
+            <Grid item xs={12} sm={6} md={6}>
+              <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700, color: '#2A3547', ml: 0.5 }}>
+                Filter by Station
+              </Typography>
+              <Autocomplete
+                options={dialogStations}
+                value={dialogFilters.station || null}
+                onChange={(e, newValue) => setDialogFilters(prev => ({ ...prev, station: newValue || '' }))}
+                disablePortal
+                openOnFocus
+                ListboxProps={{
+                  style: {
+                    maxHeight: 240,
+                    color: '#1A335E',
+                    fontWeight: 600,
+                  },
+                }}
+                slotProps={{
+                  popper: {
+                    placement: 'bottom-start',
+                    disablePortal: true,
+                    sx: { zIndex: 2000 }
+                  },
+                  paper: {
+                    sx: {
+                      mt: 0.5,
+                      borderRadius: '4px',
+                      border: '1px solid #EAEFF4',
+                      boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)',
+                      '& .MuiAutocomplete-option': {
+                        color: '#1A335E',
+                        fontWeight: 600,
+                      }
+                    }
+                  }
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    placeholder="Select Station"
+                    sx={{
+                      '& .MuiOutlinedInput-root': {
+                        borderRadius: '4px',
+                        backgroundColor: '#ffffff',
+                        height: '48px'
+                      }
+                    }}
+                  />
+                )}
+              />
+            </Grid>
+          </Grid>
           <TableContainer>
             <Table>
               <TableHead>
@@ -1617,64 +2104,129 @@ const LocationManagement = () => {
                     borderBottom: 'none'
                   }
                 }}>
-                  <TableCell align="center">State</TableCell>
-                  <TableCell align="center">Division</TableCell>
-                  <TableCell align="center">Station Name</TableCell>
-                  <TableCell align="center">Station Code</TableCell>
-                  <TableCell align="center">Created By</TableCell>
-                  <TableCell align="center">Actions</TableCell>
+                  <TableCell align={isDialogMobile ? 'left' : 'center'}>State</TableCell>
+                  {!(isDialogMobile && isUltraCompactMobile) && (
+                    <TableCell align={isDialogMobile ? 'left' : 'center'}>Division</TableCell>
+                  )}
+                  <TableCell align={isDialogMobile ? 'left' : 'center'}>Station Name</TableCell>
+                  {!isDialogMobile && <TableCell align="center">Station Code</TableCell>}
+                  {!isDialogMobile && <TableCell align="center">Created By</TableCell>}
+                  {!isDialogMobile && <TableCell align="center">Actions</TableCell>}
+                  {isDialogMobile && <TableCell align="center" sx={{ width: 60 }}>More</TableCell>}
                 </TableRow>
               </TableHead>
 
               <TableBody>
-                {dialogFilteredLocations.length > 0 ? Object.values(
-                  dialogFilteredLocations.reduce((acc, loc) => {
-                    const key = `${loc.state}_${loc.division}`;
-                    acc[key] = acc[key] || [];
-                    acc[key].push(loc);
-                    return acc;
-                  }, {})
-                ).map((group, gIndex) =>
-                  group.map((loc, index) => (
-                    <TableRow key={`${gIndex}-${index}`}>
-                      {index === 0 && (
-                        <>
-                          <TableCell rowSpan={group.length}>{loc.state}</TableCell>
-                          <TableCell rowSpan={group.length}>{loc.division}</TableCell>
-                        </>
-                      )}
+                {dialogFilteredLocations.length > 0 ? (
+                  isDialogMobile ? (
+                    dialogMobileRows.map(({ loc, group, rowKey }) => {
+                      const isExpanded = !!expandedDialogRows[rowKey];
+                      return (
+                        <React.Fragment key={rowKey}>
+                          <TableRow>
+                            <TableCell>{loc.state}</TableCell>
+                            {!isUltraCompactMobile && <TableCell>{loc.division}</TableCell>}
+                            <TableCell>
+                              <Typography variant="body2" sx={{ fontWeight: 600, color: '#111827' }}>
+                                {loc.stationName}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 600 }}>
+                                {loc.stationCode}
+                              </Typography>
+                            </TableCell>
+                            <TableCell align="center">
+                              <IconButton
+                                size="small"
+                                onClick={() => toggleDialogRowExpansion(rowKey)}
+                                aria-label={isExpanded ? 'collapse row' : 'expand row'}
+                              >
+                                {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
+                              </IconButton>
+                            </TableCell>
+                          </TableRow>
+                          {isExpanded && (
+                            <TableRow>
+                              <TableCell colSpan={isUltraCompactMobile ? 3 : 4} sx={{ backgroundColor: '#F8FAFC' }}>
+                                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                                  <Grid container spacing={1.5}>
+                                    <Grid item xs={6}>
+                                      <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 700, display: 'block', mb: 0.3 }}>
+                                        Division
+                                      </Typography>
+                                      <Typography variant="body2" sx={{ color: '#111827', fontWeight: 600 }}>
+                                        {loc.division || '-'}
+                                      </Typography>
+                                    </Grid>
+                                    <Grid item xs={6}>
+                                      <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 700, display: 'block', mb: 0.3 }}>
+                                        Created By
+                                      </Typography>
+                                      <Typography variant="body2" sx={{ color: '#111827', fontWeight: 600 }}>
+                                        {loc.creator
+                                          ? `${loc.creator.firstName} ${loc.creator.lastName}`
+                                          : '-'}
+                                      </Typography>
+                                    </Grid>
+                                  </Grid>
+                                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, borderTop: '1px solid #E2E8F0', pt: 1 }}>
+                                    <IconButton onClick={() => handleOpenEditDialog(group)}>
+                                      <CustomEditIcon size={20} color="#5D87FF" />
+                                    </IconButton>
+                                    <IconButton onClick={() => handleDeleteClick(loc)}>
+                                      <CustomDeleteIcon size={20} color="#FA896B" />
+                                    </IconButton>
+                                  </Box>
+                                </Box>
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </React.Fragment>
+                      );
+                    })
+                  ) : (
+                    dialogGroupedLocations.map((group, gIndex) =>
+                      group.map((loc, index) => (
+                        <TableRow key={`${gIndex}-${index}`}>
+                          {index === 0 && (
+                            <>
+                              <TableCell rowSpan={group.length}>{loc.state}</TableCell>
+                              <TableCell rowSpan={group.length}>{loc.division}</TableCell>
+                            </>
+                          )}
 
-                      <TableCell>{loc.stationName}</TableCell>
-                      <TableCell>{loc.stationCode}</TableCell>
+                          <TableCell>{loc.stationName}</TableCell>
+                          <TableCell>{loc.stationCode}</TableCell>
 
-                      {index === 0 && (
-                        <TableCell rowSpan={group.length}>
-                          {loc.creator
-                            ? `${loc.creator.firstName} ${loc.creator.lastName}`
-                            : '-'}
-                        </TableCell>
-                      )}
+                          {index === 0 && (
+                            <TableCell rowSpan={group.length}>
+                              {loc.creator
+                                ? `${loc.creator.firstName} ${loc.creator.lastName}`
+                                : '-'}
+                            </TableCell>
+                          )}
 
-                      {index === 0 && (
-                        <TableCell rowSpan={group.length} align="right">
-                          <IconButton
-                            onClick={() => handleOpenEditDialog(group)}
-                          >
-                            <CustomEditIcon size={20} color="#5D87FF" />
-                          </IconButton>
-                          <IconButton
-                            onClick={() => handleDeleteClick(loc)}
-                          >
-                            <CustomDeleteIcon size={20} color="#FA896B" />
-                          </IconButton>
+                          {index === 0 && (
+                            <TableCell rowSpan={group.length} align="right">
+                              <IconButton
+                                onClick={() => handleOpenEditDialog(group)}
+                              >
+                                <CustomEditIcon size={20} color="#5D87FF" />
+                              </IconButton>
+                              <IconButton
+                                onClick={() => handleDeleteClick(loc)}
+                              >
+                                <CustomDeleteIcon size={20} color="#FA896B" />
+                              </IconButton>
 
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))
+                    )
+                  )
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={6} align="center">
+                    <TableCell colSpan={isDialogMobile ? (isUltraCompactMobile ? 3 : 4) : 6} align="center">
                       No locations found.
                     </TableCell>
                   </TableRow>
@@ -1721,10 +2273,10 @@ const LocationManagement = () => {
           borderBottom: 'none' // Removed border as requested
         }}>
           <Box sx={{ position: 'relative', zIndex: 1 }}>
-            <Typography variant="h5" sx={{ fontWeight: 800, color: '#2A3547', mb: 0.5 }}>
+            <Typography variant="h5" sx={{ fontWeight: 800, color: '#2A3547', mb: 0.5, fontSize: { xs: '21px' } }}>
               {editingLocation ? 'Edit Location' : 'Add New Location'}
             </Typography>
-            <Typography variant="body2" sx={{ color: '#5A6A85', fontWeight: 500 }}>
+            <Typography variant="body2" sx={{ color: '#5A6A85', fontWeight: 500, fontSize: { xs: '13px' } }}>
               {editingLocation ? 'Modify existing region records' : 'Register new distribution points in the system'}
             </Typography>
           </Box>
@@ -1746,10 +2298,12 @@ const LocationManagement = () => {
                 backgroundColor: '#ECF2FF',
                 color: '#5D87FF',
                 borderColor: '#D1E1FF'
-              }
+              }, fontSize: {
+                xs: '13px'
+              }, padding: { xs: "5px" }
             }}
           >
-            <CloseIcon />
+            <CloseIcon sx={{ fontSize: { xs: '16px', padding: { xs: "15px" } } }} />
           </IconButton>
         </DialogTitle>
 
@@ -1760,7 +2314,7 @@ const LocationManagement = () => {
               mt: 1,
               mb: 2,
               display: 'flex',
-              width: { xs: '100%', sm: 'fit-content' },
+              width: '100%',
               p: '4px',
               bgcolor: '#F3F4F6',
               borderRadius: '6px',
@@ -1770,6 +2324,7 @@ const LocationManagement = () => {
                 onChange={(e, v) => setAddMode(v)}
                 variant="fullWidth"
                 sx={{
+                  width: '100%',
                   minHeight: '40px',
                   '& .MuiTabs-indicator': {
                     display: 'none'
@@ -1841,63 +2396,100 @@ const LocationManagement = () => {
                   >
                     State & UT
                   </Typography>
-                  <Autocomplete
-                    fullWidth
-                    options={states}
-                    value={formData.state}
-                    onChange={(e, newValue) => setFormData({ ...formData, state: newValue || '' })}
-                    // disablePortal removed to allow popover to render outside constrained containers
-                    slotProps={{
-                      popper: {
-                        placement: 'bottom-start',
-                        sx: { width: '100%' }
-                      },
-                      paper: {
-                        sx: {
-                          borderRadius: '12px',
-                          mt: 1,
-                          boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
-                          border: '1px solid #E2E8F0',
-                          '& .MuiAutocomplete-option': {
-                            py: 1,
-                            mx: 1,
-                            borderRadius: '8px',
-                            fontWeight: 500,
-                            fontSize: '14px',
-                            '&[aria-selected="true"]': { backgroundColor: '#5D87FF', color: 'white' },
-                            '&:hover': { backgroundColor: '#ECF2FF', color: '#5D87FF' }
+                  <Box sx={{ position: 'relative' }}>
+                    <Autocomplete
+                      fullWidth
+                      options={states}
+                      value={formData.state}
+                      onChange={(e, newValue) => setFormData({ ...formData, state: newValue || '' })}
+                      disablePortal
+                      openOnFocus
+                      ListboxProps={{
+                        style: {
+                          maxHeight: 240,
+                          color: '#1A335E',
+                          fontWeight: 600,
+                        },
+                      }}
+                      slotProps={{
+                        popper: {
+                          placement: 'bottom-start',
+                          disablePortal: true,
+                          sx: {
+                            zIndex: 2000
+                          }
+                        },
+                        paper: {
+                          sx: {
+                            minWidth: '240px',
+                            maxWidth: '420px',
+                            borderRadius: '4px',
+                            mt: 0.5,
+                            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
+                            border: '1px solid #EAEFF4',
+                            '& .MuiAutocomplete-option': {
+                              py: 1,
+                              mx: 1,
+                              my: 0.2,
+                              borderRadius: '8px',
+                              fontWeight: 500,
+                              fontSize: '14px',
+                              '&[aria-selected="true"]': {
+                                backgroundColor: '#5D87FF !important',
+                                color: 'white !important'
+                              },
+                              '&:hover': {
+                                backgroundColor: '#ECF2FF !important',
+                                color: '#5D87FF !important'
+                              }
+                            }
                           }
                         }
-                      }
-                    }}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        placeholder="Select State *"
-                        error={!!formErrors.state}
-                        helperText={formErrors.state}
-                        InputProps={{
-                          ...params.InputProps,
-                          startAdornment: (
-                            <InputAdornment position="start" sx={{ pl: 1 }}>
-                              <MapPin size={18} color="#5D87FF" />
-                            </InputAdornment>
-                          ),
-                        }}
-                        sx={{
-                          '& .MuiOutlinedInput-root': {
-                            borderRadius: '12px',
-                            backgroundColor: '#F8FAFC',
-                            minHeight: '48px',
-                            paddingTop: '0px',
-                            paddingBottom: '0px',
-                            '& fieldset': { borderColor: '#E2E8F0' },
-                            '&:hover fieldset': { borderColor: '#5D87FF' },
-                          }
-                        }}
-                      />
-                    )}
-                  />
+                      }}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          placeholder="Select State *"
+                          error={!!formErrors.state}
+                          helperText={formErrors.state}
+                          InputProps={{
+                            ...params.InputProps,
+                            startAdornment: (
+                              <InputAdornment position="start" sx={{ pl: 1 }}>
+                                <MapPin size={18} color="#5D87FF" />
+                              </InputAdornment>
+                            ),
+                          }}
+                          sx={{
+                            '& .MuiOutlinedInput-root': {
+                              borderRadius: '12px',
+                              backgroundColor: '#F8FAFC',
+                              '& fieldset': {
+                                borderWidth: '1px !important',
+                                borderColor: '#E2E8F0 !important'
+                              },
+                              '&:hover fieldset': { borderColor: '#5D87FF !important' },
+                              '&.Mui-focused fieldset': {
+                                borderColor: '#5D87FF !important',
+                                borderWidth: '1px !important'
+                              },
+                              height: '48px',
+                              paddingTop: '0px',
+                              paddingBottom: '0px',
+                              '& .MuiAutocomplete-input': {
+                                padding: '0 14px'
+                              }
+                            },
+                            '& .MuiInputBase-input': {
+                              color: '#1E293B',
+                              WebkitTextFillColor: '#1E293B',
+                            },
+                            '& .MuiSvgIcon-root': { color: '#475569' },
+                          }}
+                        />
+                      )}
+                    />
+                  </Box>
                 </Box>
               </Grid>
               <Grid item xs={12} md={6}>
@@ -1914,65 +2506,102 @@ const LocationManagement = () => {
                   >
                     Division
                   </Typography>
-                  <Autocomplete
-                    fullWidth
-                    freeSolo
-                    options={existingDivisions}
-                    value={formData.division}
-                    onChange={(e, newValue) => setFormData({ ...formData, division: newValue || '' })}
-                    onInputChange={(e, newValue) => setFormData({ ...formData, division: newValue || '' })}
-                    // disablePortal removed to allow popover to render outside constrained containers
-                    slotProps={{
-                      popper: {
-                        placement: 'bottom-start',
-                        sx: { width: '100%' }
-                      },
-                      paper: {
-                        sx: {
-                          borderRadius: '12px',
-                          mt: 1,
-                          boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
-                          border: '1px solid #E2E8F0',
-                          '& .MuiAutocomplete-option': {
-                            py: 1,
-                            mx: 1,
-                            borderRadius: '8px',
-                            fontWeight: 500,
-                            fontSize: '14px',
-                            '&[aria-selected="true"]': { backgroundColor: '#5D87FF', color: 'white' },
-                            '&:hover': { backgroundColor: '#ECF2FF', color: '#5D87FF' }
+                  <Box sx={{ position: 'relative' }}>
+                    <Autocomplete
+                      fullWidth
+                      freeSolo
+                      options={existingDivisions}
+                      value={formData.division}
+                      onChange={(e, newValue) => setFormData({ ...formData, division: newValue || '' })}
+                      onInputChange={(e, newValue) => setFormData({ ...formData, division: newValue || '' })}
+                      disablePortal
+                      openOnFocus
+                      ListboxProps={{
+                        style: {
+                          maxHeight: 240,
+                          color: '#1A335E',
+                          fontWeight: 600,
+                        },
+                      }}
+                      slotProps={{
+                        popper: {
+                          placement: 'bottom-start',
+                          disablePortal: true,
+                          sx: {
+                            zIndex: 2000
+                          }
+                        },
+                        paper: {
+                          sx: {
+                            minWidth: '240px',
+                            maxWidth: '420px',
+                            borderRadius: '4px',
+                            mt: 0.5,
+                            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
+                            border: '1px solid #EAEFF4',
+                            '& .MuiAutocomplete-option': {
+                              py: 1,
+                              mx: 1,
+                              my: 0.2,
+                              borderRadius: '8px',
+                              fontWeight: 500,
+                              fontSize: '14px',
+                              '&[aria-selected="true"]': {
+                                backgroundColor: '#5D87FF !important',
+                                color: 'white !important'
+                              },
+                              '&:hover': {
+                                backgroundColor: '#ECF2FF !important',
+                                color: '#5D87FF !important'
+                              }
+                            }
                           }
                         }
-                      }
-                    }}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        placeholder="Select or type division *"
-                        error={!!formErrors.division}
-                        helperText={formErrors.division}
-                        InputProps={{
-                          ...params.InputProps,
-                          startAdornment: (
-                            <InputAdornment position="start" sx={{ pl: 1 }}>
-                              <Building2 size={18} color="#5D87FF" />
-                            </InputAdornment>
-                          ),
-                        }}
-                        sx={{
-                          '& .MuiOutlinedInput-root': {
-                            borderRadius: '12px',
-                            backgroundColor: '#F8FAFC',
-                            minHeight: '48px',
-                            paddingTop: '0px',
-                            paddingBottom: '0px',
-                            '& fieldset': { borderColor: '#E2E8F0' },
-                            '&:hover fieldset': { borderColor: '#5D87FF' },
-                          }
-                        }}
-                      />
-                    )}
-                  />
+                      }}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          placeholder="Select or type division *"
+                          error={!!formErrors.division}
+                          helperText={formErrors.division}
+                          InputProps={{
+                            ...params.InputProps,
+                            startAdornment: (
+                              <InputAdornment position="start" sx={{ pl: 1 }}>
+                                <Building2 size={18} color="#5D87FF" />
+                              </InputAdornment>
+                            ),
+                          }}
+                          sx={{
+                            '& .MuiOutlinedInput-root': {
+                              borderRadius: '12px',
+                              backgroundColor: '#F8FAFC',
+                              '& fieldset': {
+                                borderWidth: '1px !important',
+                                borderColor: '#E2E8F0 !important'
+                              },
+                              '&:hover fieldset': { borderColor: '#5D87FF !important' },
+                              '&.Mui-focused fieldset': {
+                                borderColor: '#5D87FF !important',
+                                borderWidth: '1px !important'
+                              },
+                              height: '48px',
+                              paddingTop: '0px',
+                              paddingBottom: '0px',
+                              '& .MuiAutocomplete-input': {
+                                padding: '0 14px'
+                              }
+                            },
+                            '& .MuiInputBase-input': {
+                              color: '#1E293B',
+                              WebkitTextFillColor: '#1E293B',
+                            },
+                            '& .MuiSvgIcon-root': { color: '#475569' },
+                          }}
+                        />
+                      )}
+                    />
+                  </Box>
                 </Box>
               </Grid>
 
@@ -2019,9 +2648,13 @@ const LocationManagement = () => {
                         error={!!formErrors[`stationName_${index}`]}
                         helperText={formErrors[`stationName_${index}`]}
                         onChange={(e) => {
-                          const stations = [...formData.stations];
-                          stations[index].stationName = e.target.value;
-                          setFormData({ ...formData, stations });
+                          const value = e.target.value;
+                          // Allow only letters and spaces
+                          if (/^[a-zA-Z\s]*$/.test(value)) {
+                            const stations = [...formData.stations];
+                            stations[index].stationName = value;
+                            setFormData({ ...formData, stations });
+                          }
                         }}
                         InputProps={{
                           startAdornment: (
@@ -2035,13 +2668,24 @@ const LocationManagement = () => {
                             borderRadius: '12px',
                             backgroundColor: '#FFFFFF',
                             boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                            '& fieldset': {
+                              borderWidth: '1px !important',
+                              borderColor: '#E2E8F0 !important'
+                            },
+                            '&:hover fieldset': { borderColor: 'rgba(0, 0, 0, 0.6) !important' },
+                            '&.Mui-focused fieldset': {
+                              borderColor: '#5D87FF !important',
+                              borderWidth: '1px !important'
+                            },
                             height: '45px',
-                            '& fieldset': { borderColor: '#E2E8F0' },
+                            paddingTop: '0px',
+                            paddingBottom: '0px',
                           }
                         }}
                       />
                     </Box>
                   </Grid>
+
                   <Grid item xs={12} sm={5}>
                     <Box sx={{ width: '100%' }}>
                       <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 700, color: '#2A3547', ml: 0.5 }}>
@@ -2054,9 +2698,13 @@ const LocationManagement = () => {
                         error={!!formErrors[`stationCode_${index}`]}
                         helperText={formErrors[`stationCode_${index}`]}
                         onChange={(e) => {
-                          const stations = [...formData.stations];
-                          stations[index].stationCode = e.target.value;
-                          setFormData({ ...formData, stations });
+                          const value = e.target.value;
+                          // Allow only letters (auto-converted to uppercase)
+                          if (/^[a-zA-Z]*$/.test(value)) {
+                            const stations = [...formData.stations];
+                            stations[index].stationCode = value.toUpperCase();
+                            setFormData({ ...formData, stations });
+                          }
                         }}
                         InputProps={{
                           startAdornment: (
@@ -2228,11 +2876,17 @@ const LocationManagement = () => {
 
                     <Stack spacing={1.5}>
                       {division.stations.map((station, sIdx) => (
-                        <Box key={sIdx} sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>
+                        <Box key={sIdx} sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1.5, alignItems: 'flex-start' }}>
                           <TextField
                             placeholder="Station Name"
                             value={station.stationName}
-                            onChange={(e) => updateBulkStation(dIdx, sIdx, 'stationName', e.target.value)}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              // Allow only letters and spaces
+                              if (/^[a-zA-Z\s]*$/.test(value)) {
+                                updateBulkStation(dIdx, sIdx, 'stationName', value);
+                              }
+                            }}
                             error={!!formErrors[`stationName_${dIdx}_${sIdx}`]}
                             helperText={formErrors[`stationName_${dIdx}_${sIdx}`]}
                             InputProps={{
@@ -2244,6 +2898,7 @@ const LocationManagement = () => {
                             }}
                             sx={{
                               flex: 1,
+                              width: { xs: '100%', sm: 'auto' },
                               '& .MuiOutlinedInput-root': {
                                 borderRadius: '10px',
                                 backgroundColor: '#FFFFFF',
@@ -2252,47 +2907,65 @@ const LocationManagement = () => {
                               }
                             }}
                           />
-                          <TextField
-                            placeholder="Station Code"
-                            value={station.stationCode}
-                            onChange={(e) => updateBulkStation(dIdx, sIdx, 'stationCode', e.target.value)}
-                            error={!!formErrors[`stationCode_${dIdx}_${sIdx}`]}
-                            helperText={formErrors[`stationCode_${dIdx}_${sIdx}`]}
-                            InputProps={{
-                              startAdornment: (
-                                <InputAdornment position="start">
-                                  <CheckCircle size={16} color="#94A3B8" />
-                                </InputAdornment>
-                              ),
-                            }}
+                          <Box
                             sx={{
-                              flex: 1,
-                              '& .MuiOutlinedInput-root': {
-                                borderRadius: '10px',
-                                backgroundColor: '#FFFFFF',
-                                height: '44px',
-                                '& fieldset': { borderColor: '#E2E8F0' },
-                              }
-                            }}
-                          />
-                          <IconButton
-                            size="small"
-                            onClick={() => removeStation(dIdx, sIdx)}
-                            disabled={division.stations.length === 1}
-                            sx={{
-                              mt: 0.5,
-                              color: '#FA896B',
-                              backgroundColor: '#FFFBFA',
-                              borderRadius: '8px',
-                              border: '1px solid #FFEBE6',
-                              width: 40,
-                              height: 40,
-                              '&:hover': { backgroundColor: '#FFF1F1' },
-                              '&.Mui-disabled': { opacity: 0.35 }
+                              display: 'flex',
+                              flexDirection: 'row',   // ✅ always row
+                              gap: 1.5,
+                              width: { xs: '100%', sm: 'auto' },
+                              flex: { xs: 'unset', sm: 1 },
+                              alignItems: 'flex-start',
                             }}
                           >
-                            <DeleteIcon fontSize="small" />
-                          </IconButton>
+                            <TextField
+                              placeholder="Station Code"
+                              value={station.stationCode}
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                if (/^[a-zA-Z]*$/.test(value)) {
+                                  updateBulkStation(dIdx, sIdx, 'stationCode', value.toUpperCase());
+                                }
+                              }}
+                              error={!!formErrors[`stationCode_${dIdx}_${sIdx}`]}
+                              helperText={formErrors[`stationCode_${dIdx}_${sIdx}`]}
+                              InputProps={{
+                                startAdornment: (
+                                  <InputAdornment position="start">
+                                    <CheckCircle size={16} color="#94A3B8" />
+                                  </InputAdornment>
+                                ),
+                              }}
+                              sx={{
+                                flex: 1,   // ✅ takes remaining width
+                                '& .MuiOutlinedInput-root': {
+                                  borderRadius: '10px',
+                                  backgroundColor: '#FFFFFF',
+                                  height: '44px',
+                                  '& fieldset': { borderColor: '#E2E8F0' },
+                                }
+                              }}
+                            />
+
+                            <IconButton
+                              size="small"
+                              onClick={() => removeStation(dIdx, sIdx)}
+                              disabled={division.stations.length === 1}
+                              sx={{
+                                mt: 0.5,
+                                color: '#FA896B',
+                                backgroundColor: '#FFFBFA',
+                                borderRadius: '8px',
+                                border: '1px solid #FFEBE6',
+                                width: 40,
+                                height: 40,
+                                flexShrink: 0,   // ✅ prevent shrinking
+                                '&:hover': { backgroundColor: '#FFF1F1' },
+                                '&.Mui-disabled': { opacity: 0.35 }
+                              }}
+                            >
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Box>
                         </Box>
                       ))}
                     </Stack>

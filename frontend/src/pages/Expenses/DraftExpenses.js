@@ -3,11 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { FiEdit, FiDollarSign, FiClock, FiTrash2, FiEye, FiSearch, FiPlus, FiChevronRight, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { format, parseISO } from 'date-fns';
 import { expensesAPI } from "../../services/api";
-import { Snackbar, Alert } from '@mui/material';
+import { Snackbar, Alert, useMediaQuery } from '@mui/material';
 import {
     BarChart, Bar, XAxis, YAxis, Tooltip as ReTooltip, ResponsiveContainer,
     PieChart, Pie, Cell, Legend, CartesianGrid
 } from 'recharts';
+import { FiCheck, FiRepeat } from "react-icons/fi";
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -22,6 +23,14 @@ const CATEGORY_COLORS = {
 
 const CATEGORY_ORDER = ['Transportation', 'Food', 'Accommodation', 'Local Travel', 'Miscellaneous', 'Other'];
 
+const getBatchTotalAmount = (batch) => {
+    const items = Array.isArray(batch?.items) ? batch.items : [];
+    if (items.length > 0) {
+        return items.reduce((sum, item) => sum + (parseFloat(item?.totalAmount) || 0), 0);
+    }
+    return parseFloat(batch?.totalClaim) || 0;
+};
+
 const DraftExpenses = () => {
     const [draftBatches, setDraftBatches] = useState([]);
     const [filteredBatches, setFilteredBatches] = useState([]);
@@ -33,6 +42,27 @@ const DraftExpenses = () => {
     const [expandedRow, setExpandedRow] = useState(null);
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isMobileOrTablet = useMediaQuery('(max-width: 1071px)');
+    const isMobile = useMediaQuery('(max-width: 767px)');
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
@@ -69,9 +99,25 @@ const DraftExpenses = () => {
         setPage(1);
     }, [searchTerm, draftBatches]);
 
+    const sortedBatches = React.useMemo(() => {
+        const arr = [...filteredBatches];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                cmp = String(a.tripPurpose || '').localeCompare(String(b.tripPurpose || ''));
+            } else if (sortBy === 'amount') {
+                cmp = getBatchTotalAmount(a) - getBatchTotalAmount(b);
+            } else { // 'date' — sorts by Last Saved (updatedAt)
+                cmp = new Date(a.updatedAt || 0) - new Date(b.updatedAt || 0);
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredBatches, sortBy, sortOrder]);
+
     const paginatedBatches = React.useMemo(() => {
-        return filteredBatches.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-    }, [filteredBatches, page, itemsPerPage]);
+        return sortedBatches.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+    }, [sortedBatches, page, itemsPerPage]); // ✅ now reads from sortedBatches
 
     const totalPages = Math.ceil(filteredBatches.length / itemsPerPage);
 
@@ -93,7 +139,7 @@ const DraftExpenses = () => {
                     const d = new Date(batch.startDate);
                     return !isNaN(d) && d.getFullYear() === selectedYear && MONTH_NAMES[d.getMonth()] === month;
                 })
-                .reduce((s, b) => s + (b.totalClaim || 0), 0);
+                .reduce((s, b) => s + getBatchTotalAmount(b), 0);
             return { month, amount };
         });
     }, [draftBatches, selectedYear]);
@@ -101,7 +147,7 @@ const DraftExpenses = () => {
     const totalForYear = React.useMemo(() => {
         return draftBatches
             .filter(e => new Date(e.startDate).getFullYear() === selectedYear)
-            .reduce((s, e) => s + (e.totalClaim || 0), 0);
+            .reduce((s, e) => s + getBatchTotalAmount(e), 0);
     }, [draftBatches, selectedYear]);
 
     const categoryTotals = React.useMemo(() => {
@@ -201,17 +247,32 @@ const DraftExpenses = () => {
         );
     }
 
-    const handleDelete = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this draft?')) return;
+    const handleDelete = (id) => {
+        setPendingDeleteId(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteId) return;
+        setIsDeleting(true);
         try {
-            await expensesAPI.deleteExpense(id);
-            const updatedDrafts = draftBatches.filter(exp => exp.id !== id);
+            await expensesAPI.deleteExpense(pendingDeleteId);
+            const updatedDrafts = draftBatches.filter(exp => exp.id !== pendingDeleteId);
             setDraftBatches(updatedDrafts);
             setFilteredBatches(updatedDrafts);
             setSnackbar({ open: true, message: 'Draft deleted and moved to recycle bin.', severity: 'success' });
         } catch (err) {
             setSnackbar({ open: true, message: err.response?.data?.message || 'Failed to delete expense', severity: 'error' });
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteId(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteId(null);
     };
 
     return (
@@ -228,7 +289,7 @@ const DraftExpenses = () => {
                             />
                         </div>
                         <div>
-                            <h1 className="text-[32px] md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none">Draft Extraction Reports</h1>
+                            <h1 className={`${isUltraCompact ? 'text-[22px]' : 'text-[32px]'} md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none`}>Draft Extraction Reports</h1>
                             <p className="text-[#64748B] text-base md:text-lg font-medium mt-2">
                                 Manage and submit your grouped AI extraction batches.
                             </p>
@@ -241,6 +302,7 @@ const DraftExpenses = () => {
                 {/* Main Content Area */}
                 <div className="bg-white rounded-card shadow-card overflow-hidden border border-slate-100 shadow-xl">
                     {/* Toolbar */}
+                    {/* Toolbar */}
                     <div className="p-8 border-b border-[#E2E8F0] flex flex-col lg:flex-row justify-between gap-6 bg-[#F8FAFC]/50 backdrop-blur-sm">
                         <div className="relative flex-1 max-w-md group">
                             <FiSearch className="absolute left-5 top-1/2 -translate-y-1/2 text-[#64748B] group-focus-within:text-[#0085db] transition-colors" />
@@ -251,6 +313,58 @@ const DraftExpenses = () => {
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 className="w-full h-[60px] pl-14 pr-6 bg-white border border-[#E2E8F0] rounded-[16px] text-[15px] font-bold text-card-text placeholder:text-[#94A3B8]/60 focus:ring-4 focus:ring-[#0085db]/5 focus:border-[#0085db] transition-all outline-none"
                             />
+                        </div>
+
+                        {/* ✅ NEW: Sort dropdown */}
+                        <div className="relative" ref={sortMenuRef}>
+                            <button
+                                onClick={() => setSortMenuOpen(prev => !prev)}
+                                className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                            >
+                                <FiRepeat className="rotate-90" size={16} />
+                                Sort
+                                <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                            </button>
+
+                            {sortMenuOpen && (
+                                <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                    <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                    {[
+                                        { key: 'name', label: 'Trip Purpose (Name)' },
+                                        { key: 'date', label: 'Last Saved (Date)' },
+                                        { key: 'amount', label: 'Total Amount' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => { setSortBy(opt.key); }}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+
+                                    <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                    {[
+                                        { key: 'asc', label: 'Ascending' },
+                                        { key: 'desc', label: 'Descending' },
+                                    ].map(opt => (
+                                        <button
+                                            key={opt.key}
+                                            onClick={() => { setSortOrder(opt.key); }}
+                                            className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                        >
+                                            <span className="w-4 flex justify-center">
+                                                {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                            </span>
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     </div>
 
@@ -269,11 +383,17 @@ const DraftExpenses = () => {
                                 <thead className="bg-[#0085db]">
                                     <tr>
                                         <th className="px-4 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em] w-[40%] md:w-auto">Title & City Detail</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em]">Period</th>
+                                        {!isMobile && (
+                                            <th className="px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em]">Period</th>
+                                        )}
                                         <th className="px-2 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em] w-[30%] md:w-auto">Amount</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em]">Last Saved</th>
+                                        {!isMobileOrTablet && (
+                                            <th className="px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em]">Last Saved</th>
+                                        )}
                                         <th className="px-4 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em] w-[30%] md:w-auto">Status</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em] text-right">Actions</th>
+                                        {!isMobileOrTablet && (
+                                            <th className="px-8 py-5 text-[12px] font-bold text-white uppercase tracking-[0.2em] text-right">Actions</th>
+                                        )}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -282,8 +402,8 @@ const DraftExpenses = () => {
                                         return (
                                             <React.Fragment key={batch.id}>
                                                 <tr
-                                                    className={`group hover:bg-slate-50 transition-colors border-b border-slate-100 md:cursor-default cursor-pointer ${isExpanded ? 'bg-slate-50' : 'last:border-0'}`}
-                                                    onClick={() => { if (window.innerWidth < 768) toggleRow(batch.id); }}
+                                                    className={`group hover:bg-slate-50 transition-colors border-b border-slate-100 ${isMobileOrTablet ? 'cursor-pointer' : 'cursor-default'} ${isExpanded ? 'bg-slate-50' : 'last:border-0'}`}
+                                                    onClick={() => { if (isMobileOrTablet) toggleRow(batch.id); }}
                                                 >
                                                     <td className="px-4 md:px-8 py-6">
                                                         <div className="flex flex-col min-w-0">
@@ -291,56 +411,66 @@ const DraftExpenses = () => {
                                                                 {batch.tripPurpose || "Unnamed Report"}
                                                             </p>
                                                             <span className="text-slate-400 text-[10px] md:text-[12px] font-bold mt-0.5 md:mt-1 italic truncate">
-                                                                {batch.cityLocation || "Unknown"}
+                                                                {batch.from || "Unknown"} - {batch.to || "Unknown"}
                                                             </span>
                                                         </div>
                                                     </td>
-                                                    <td className="hidden md:table-cell px-6 py-5 text-[12px] font-bold text-card-text">
-                                                        {format(new Date(batch.startDate), 'dd MMM')} - {format(new Date(batch.endDate), 'dd MMM, yyyy')}
-                                                    </td>
+                                                    {!isMobile && (
+                                                        <td className="px-6 py-5 text-[12px] font-bold text-card-text">
+                                                            {format(new Date(batch.startDate), 'dd MMM')} - {format(new Date(batch.endDate), 'dd MMM, yyyy')}
+                                                        </td>
+                                                    )}
                                                     <td className="px-2 md:px-8 py-6">
                                                         <div className="flex flex-col">
                                                             <span className="text-[14px] md:text-[18px] font-black text-slate-800 tracking-tighter whitespace-nowrap">
-                                                                ₹{batch.totalClaim.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                ₹{getBatchTotalAmount(batch).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                             </span>
                                                             <span className="hidden md:block text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Total Claim</span>
                                                         </div>
                                                     </td>
-                                                    <td className="hidden md:table-cell px-8 py-6 text-[13px] font-bold text-slate-500">
-                                                        {format(new Date(batch.updatedAt), 'dd MMM, yyyy')}
-                                                    </td>
+                                                    {!isMobileOrTablet && (
+                                                        <td className="px-8 py-6 text-[13px] font-bold text-slate-500">
+                                                            {format(new Date(batch.updatedAt), 'dd MMM, yyyy')}
+                                                        </td>
+                                                    )}
                                                     <td className="px-4 md:px-8 py-6">
                                                         <div className="flex items-center justify-between md:justify-start gap-2">
                                                             <span className="px-2 md:px-3 py-1 rounded-full text-[8px] md:text-[10px] font-black uppercase tracking-widest border-2 border-slate-100 text-slate-400 bg-slate-50 whitespace-nowrap">
                                                                 {batch.status}
                                                             </span>
-                                                            <div className="md:hidden text-[#94A3B8] shrink-0">
-                                                                {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
+                                                            {isMobileOrTablet && (
+                                                                <div className="text-[#94A3B8] shrink-0">
+                                                                    {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    {!isMobileOrTablet && (
+                                                        <td className="px-8 py-6 text-right">
+                                                            <div className="flex justify-end gap-3">
+                                                                <button className="p-3 bg-white border border-slate-200 text-slate-400 hover:text-[#0085db] hover:border-[#0085db] rounded-2xl transition-all shadow-sm" onClick={(e) => { e.stopPropagation(); navigate(`/my_expenses/${batch.id}`); }} title="View Batch"><FiEye size={18} /></button>
+                                                                <button className="p-3 bg-[#0085db]/5 text-[#0085db] hover:bg-[#0085db] hover:text-white rounded-2xl transition-all shadow-sm" title="Update Expenses" onClick={(e) => { e.stopPropagation(); navigate(`/edit_expenses/${batch.id}`); }}><FiEdit size={18} /></button>
+                                                                <button onClick={(e) => { e.stopPropagation(); handleDelete(batch.id); }} className="p-2 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-lg transition-all" title="Delete Draft"><FiTrash2 size={16} /></button>
                                                             </div>
-                                                        </div>
-                                                    </td>
-                                                    <td className="hidden md:table-cell px-8 py-6 text-right">
-                                                        <div className="flex justify-end gap-3">
-                                                            <button className="p-3 bg-white border border-slate-200 text-slate-400 hover:text-[#0085db] hover:border-[#0085db] rounded-2xl transition-all shadow-sm" onClick={(e) => { e.stopPropagation(); navigate(`/my_expenses/${batch.id}`); }} title="View Batch"><FiEye size={18} /></button>
-                                                            <button className="p-3 bg-[#0085db]/5 text-[#0085db] hover:bg-[#0085db] hover:text-white rounded-2xl transition-all shadow-sm" title="Update Expenses" onClick={(e) => { e.stopPropagation(); navigate(`/edit_expenses/${batch.id}`); }}><FiEdit size={18} /></button>
-                                                            <button onClick={(e) => { e.stopPropagation(); handleDelete(batch.id); }} className="p-2 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-lg transition-all" title="Delete Draft"><FiTrash2 size={16} /></button>
-                                                        </div>
-                                                    </td>
+                                                        </td>
+                                                    )}
                                                 </tr>
-                                                {/* Mobile Expanded Row */}
-                                                {isExpanded && (
-                                                    <tr className="md:hidden bg-slate-50 border-b border-slate-200 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
-                                                        <td colSpan={3} className="px-4 py-4">
+                                                {/* Expanded Row for Mobile & Tablet */}
+                                                {isMobileOrTablet && isExpanded && (
+                                                    <tr className="bg-slate-50 border-b border-slate-200 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
+                                                        <td colSpan={isMobile ? 3 : 4} className="px-4 py-4">
                                                             <div className="flex flex-col gap-3">
-                                                                {/* Time Table Mobile */}
+                                                                {/* Time Table Mobile/Tablet */}
                                                                 <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
-                                                                    <div className="flex flex-col">
-                                                                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Period</span>
-                                                                        <span className="text-[12px] font-bold text-slate-800">
-                                                                            {format(new Date(batch.startDate), 'dd MMM')} - {format(new Date(batch.endDate), 'dd MMM')}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div className="flex flex-col items-end">
+                                                                    {isMobile && (
+                                                                        <div className="flex flex-col">
+                                                                            <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Period</span>
+                                                                            <span className="text-[12px] font-bold text-slate-800">
+                                                                                {format(new Date(batch.startDate), 'dd MMM')} - {format(new Date(batch.endDate), 'dd MMM, yyyy')}
+                                                                            </span>
+                                                                        </div>
+                                                                    )}
+                                                                    <div className="flex flex-col items-start md:items-end">
                                                                         <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Last Saved</span>
                                                                         <span className="text-[12px] font-bold text-slate-800">
                                                                             {format(new Date(batch.updatedAt), 'dd MMM, yyyy')}
@@ -348,7 +478,7 @@ const DraftExpenses = () => {
                                                                     </div>
                                                                 </div>
 
-                                                                {/* Actions Mobile */}
+                                                                {/* Actions Mobile/Tablet */}
                                                                 <div className="flex justify-end gap-2 mt-2">
                                                                     <button
                                                                         onClick={() => navigate(`/my_expenses/${batch.id}`)}
@@ -550,6 +680,49 @@ const DraftExpenses = () => {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
+
+            {deleteConfirmOpen && (
+                <div
+                    className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+                    onClick={handleCancelDelete}
+                >
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-sm bg-white rounded-[28px] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+                    >
+                        <div className="p-7 pb-2 flex flex-col items-center text-center">
+                            <div className="w-14 h-14 rounded-full bg-red-50 flex items-center justify-center mb-4">
+                                <FiTrash2 size={24} className="text-red-500" />
+                            </div>
+                            <h3 className="text-lg font-black text-slate-800 uppercase tracking-tight">Delete Draft?</h3>
+                            <p className="text-sm text-slate-500 font-medium mt-2 leading-relaxed">
+                                This will move the draft to the recycle bin. You can restore it later if needed.
+                            </p>
+                        </div>
+                        <div className="p-6 pt-4 flex gap-3">
+                            <button
+                                onClick={handleCancelDelete}
+                                disabled={isDeleting}
+                                className="flex-1 h-12 rounded-2xl border-2 border-slate-200 text-slate-600 font-black text-xs uppercase tracking-widest hover:bg-slate-50 transition-all disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                disabled={isDeleting}
+                                className="flex-1 h-12 rounded-2xl bg-red-600 text-white font-black text-xs uppercase tracking-widest hover:bg-red-700 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+                            >
+                                {isDeleting ? (
+                                    <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                                ) : (
+                                    <FiTrash2 size={14} />
+                                )}
+                                {isDeleting ? 'Deleting...' : 'Delete'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

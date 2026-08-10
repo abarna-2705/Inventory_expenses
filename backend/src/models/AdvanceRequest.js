@@ -90,7 +90,8 @@ const AdvanceRequest = sequelize.define('AdvanceRequest', {
             'pending_ticket_send',
             'approved',
             'returned',
-            'rejected'
+            'rejected',
+            'cancelled'
         ),
         allowNull: false,
         defaultValue: 'draft',
@@ -181,11 +182,42 @@ const AdvanceRequest = sequelize.define('AdvanceRequest', {
         field: 'deleted_reason',
     },
 
+    cancelReason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'cancel_reason',
+    },
+
+    cancelledBy: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        field: 'cancelled_by',
+    },
+
+    cancelledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'cancelled_at',
+    },
+
     isExtension: {
         type: DataTypes.BOOLEAN,
         allowNull: false,
         defaultValue: false,
         field: 'is_extension',
+    },
+
+    topUpDate: {
+        type: DataTypes.DATEONLY,
+        allowNull: true,
+        field: 'top_up_date',
+    },
+
+    topUpEntries: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: [],
+        field: 'top_up_entries',
     },
 
     originalStartDate: {

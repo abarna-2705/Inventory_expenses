@@ -89,6 +89,184 @@ const formatCurrency = (value) => {
   }).format(numericValue);
 };
 
+const toNumberOrZero = (value) => {
+  const numericValue = Number(value);
+  return Number.isFinite(numericValue) ? numericValue : 0;
+};
+
+const parseDynamicFields = (dynamicFields) => {
+  if (!dynamicFields) return {};
+  if (typeof dynamicFields === 'object') return dynamicFields;
+  if (typeof dynamicFields === 'string') {
+    try {
+      const parsed = JSON.parse(dynamicFields);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+};
+
+const resolveTaxAmount = (item, parsedDynamicFields, keys = []) => {
+  for (const key of keys) {
+    if (item?.[key] !== undefined && item?.[key] !== null && item?.[key] !== '') {
+      return toNumberOrZero(item[key]);
+    }
+    if (parsedDynamicFields?.[key] !== undefined && parsedDynamicFields?.[key] !== null && parsedDynamicFields?.[key] !== '') {
+      return toNumberOrZero(parsedDynamicFields[key]);
+    }
+  }
+  return 0;
+};
+
+const buildPrItemsMetadataTable = (items = []) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  return items.map((item, index) => ({
+    'S.No': index + 1,
+    'Item Name': item?.itemDescription || item?.item_description || '-',
+    Quality: toNumberOrZero(item?.quantity),
+  }));
+};
+
+const buildQuotesMetadataTable = (quotes = []) => {
+  if (!Array.isArray(quotes) || quotes.length === 0) {
+    return [];
+  }
+
+  return quotes.map((quote, index) => ({
+    'S.No': index + 1,
+    'Quote No': quote?.quoteNumber ?? index + 1,
+    Supplier: quote?.supplierName || '-',
+    'Price (INR)': formatCurrency(toNumberOrZero(quote?.price)),
+    Remark: quote?.quote_remark || quote?.quoteRemark || '-',
+  }));
+};
+
+const formatDateTimeForMetadata = (value) => {
+  if (!value) return '-';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '-';
+
+  return parsed.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const buildPoItemsMetadataTable = (items = []) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  return items.map((item, index) => {
+    const qty = toNumberOrZero(item?.quantity);
+    const unitPrice = toNumberOrZero(item?.unitPrice ?? item?.unit_price);
+    const gstRate = toNumberOrZero(item?.gstRate ?? item?.gst_rate);
+    const totalAmount = toNumberOrZero(item?.totalAmount ?? item?.total_amount ?? item?.amount ?? (qty * unitPrice));
+
+    return {
+      'S.No': index + 1,
+      'Item Name': item?.itemDescription || item?.item_description || '-',
+      Qty: qty,
+      'Unit Price': formatCurrency(unitPrice),
+      'GST%': `${gstRate.toFixed(2)}%`,
+      'Total Amount': formatCurrency(totalAmount),
+    };
+  });
+};
+
+const buildPoSummaryMetadataTable = ({
+  poNumber,
+  prNumber,
+  orderDate,
+  orderedBy,
+  orderTo,
+  requestedBy,
+  expectedDeliveryDate,
+  totalAmount,
+}) => {
+  return [{
+    'PO Number': poNumber || '-',
+    'Purchase Request ID': prNumber || '-',
+    'Ordered Date': formatDateTimeForMetadata(orderDate),
+    'Ordered By': orderedBy || '-',
+    'Order To': orderTo || '-',
+    'Requested By': requestedBy || '-',
+    'Expected Delivery Date': formatDateTimeForMetadata(expectedDeliveryDate),
+    'Total Amount': formatCurrency(toNumberOrZero(totalAmount)),
+  }];
+};
+
+const buildPoReceiptItemsMetadataTable = (items = [], receivedTotalsByPoItemId = {}) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    return [];
+  }
+
+  return items.map((item, index) => {
+    const itemId = Number(item?.id);
+    const qty = toNumberOrZero(item?.quantity);
+    const receivedQty = toNumberOrZero(receivedTotalsByPoItemId[itemId]);
+    const pendingQty = Math.max(qty - receivedQty, 0);
+    const unitPrice = toNumberOrZero(item?.unitPrice ?? item?.unit_price);
+    const gstRate = toNumberOrZero(item?.gstRate ?? item?.gst_rate);
+    const totalAmount = toNumberOrZero(item?.totalAmount ?? item?.total_amount ?? item?.amount ?? (qty * unitPrice));
+
+    return {
+      'S.No': index + 1,
+      'Item Name': item?.itemDescription || item?.item_description || '-',
+      Qty: qty,
+      Received: receivedQty,
+      Pending: pendingQty,
+      'Unit Price': formatCurrency(unitPrice),
+      'GST%': `${gstRate.toFixed(2)}%`,
+      'Total Amount': formatCurrency(totalAmount),
+    };
+  });
+};
+
+const buildProductReceiptMetadataTable = (createdProducts = [], poItemsById = {}) => {
+  if (!Array.isArray(createdProducts) || createdProducts.length === 0) {
+    return [];
+  }
+
+  return createdProducts.map((product, index) => {
+    const raw = typeof product?.toJSON === 'function' ? product.toJSON() : product;
+    const poItemId = Number(raw?.po_item_id ?? raw?.poItemId);
+    const matchingPoItem = poItemsById[poItemId];
+
+    return {
+      'S.No': index + 1,
+      'Product No': raw?.prdNumber || '-',
+      'Item Name': matchingPoItem?.itemDescription || matchingPoItem?.item_description || '-',
+      'Received Qty': toNumberOrZero(raw?.received_qty ?? raw?.receivedQty),
+      Status: raw?.status || 'DELIVERED',
+      'Delivered At': formatDateTimeForMetadata(raw?.delivered_at ?? raw?.deliveredAt),
+    };
+  });
+};
+
+const resolvePrCreatorUser = async (prId) => {
+  if (!prId) return null;
+
+  const purchaseRequest = await PurchaseRequest.findByPk(prId, {
+    attributes: ['requestedBy'],
+  });
+
+  if (!purchaseRequest?.requestedBy) return null;
+
+  return NewUser.findByPk(purchaseRequest.requestedBy, {
+    attributes: ['id', 'firstName', 'lastName', 'email', 'phone'],
+  });
+};
+
 const isCeoUser = (user) => {
   if (!user) return false;
 
@@ -2041,7 +2219,14 @@ router.post(
 
       quotes = quotes.map(q => {
         if (!quoteNumber || q.quoteNumber == quoteNumber) {
-          const baselinePrice = q.accountsApprovedPrice || q.managerApprovedPrice || q.approverApprovedPrice || q.price;
+          const baselinePrice = incomingPrice
+              || q.accountsApprovedPrice
+              || pr.accountsNegotiatedAmount
+              || q.managerApprovedPrice
+              || pr.managerNegotiatedAmount
+              || q.approverApprovedPrice
+              || pr.approverNegotiatedAmount
+              || q.price;
           return {
             ...q,
             status: 'CEO_APPROVED',
@@ -2058,14 +2243,21 @@ router.post(
         };
       });
 
-      let finalPriceToSave = incomingPrice || pr.accountsNegotiatedAmount || pr.approverNegotiatedAmount || pr.quotePrice;
+      // Build final price: prefer the most downstream negotiated amount in the chain.
+      // Chain: accounts > manager > approver (admin-level negotiation) > original quote price.
+      // CEO's own incoming price overrides all.
+      let finalPriceToSave = incomingPrice
+        || pr.accountsNegotiatedAmount
+        || pr.managerNegotiatedAmount
+        || pr.approverNegotiatedAmount
+        || pr.quotePrice;
 
       if (finalPriceToSave) {
         pr.ceoNegotiatedAmount = parseFloat(finalPriceToSave);
         pr.finalApprovedAmount = parseFloat(finalPriceToSave);
 
         await PurchaseRequestItem.update(
-          { finalQuotePrice: parseFloat(finalPriceToSave) },
+          { finalQuotePrice: parseFloat(finalPriceToSave), totalPrice: parseFloat(finalPriceToSave) },
           { where: { prId: pr.id } }
         );
       }
@@ -2110,6 +2302,12 @@ router.post(
     // ==========================================
     if (pr.status === 'QUOTE_APPROVED') {
       try {
+        const prItems = await PurchaseRequestItem.findAll({
+          where: { prId: pr.id },
+          attributes: ['itemDescription', 'quantity'],
+          order: [['id', 'ASC']],
+        });
+
         // Collect unique users from all approvals
         const loopUserMap = new Map();
         (pr.approvals || []).forEach(a => {
@@ -2136,7 +2334,9 @@ router.post(
             metadata: {
               prNumber: pr.prNumber,
               approvedBy: resolveActorLabel(req.user),
-              finalAmount: pr.finalApprovedAmount || pr.ceoNegotiatedAmount || pr.approverNegotiatedAmount || pr.quotePrice
+              finalAmount: pr.finalApprovedAmount || pr.ceoNegotiatedAmount || pr.approverNegotiatedAmount || pr.quotePrice,
+              prItems: buildPrItemsMetadataTable(prItems),
+              quoteDetails: buildQuotesMetadataTable(quotes)
             },
             actorId: req.user.id
           });
@@ -2207,7 +2407,7 @@ router.post('/purchase-requests/:id/approve',
       include: [
         { model: PurchaseRequestApproval, as: 'approvals' },
         { model: PurchaseRequestItem, as: 'items' },
-        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role'] }
+        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }
       ]
     });
 
@@ -2256,14 +2456,18 @@ router.post('/purchase-requests/:id/approve',
           title: 'Purchase request approved by CEO',
           message: `Your purchase request ${purchaseRequest.prNumber} has been approved by CEO. Admin will collect quotes.`,
           entityType: 'purchaseRequest', entityId: purchaseRequest.id,
-          metadata: { prNumber: purchaseRequest.prNumber }, actorId: req.user.id
+          metadata: {
+            prNumber: purchaseRequest.prNumber,
+            prItems: buildPrItemsMetadataTable(purchaseRequest.items)
+          },
+          actorId: req.user.id
         });
 
         await purchaseRequest.reload({
           include: [
             { model: PurchaseRequestApproval, as: 'approvals' },
             { model: PurchaseRequestItem, as: 'items' },
-            { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role'] }
+            { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }
           ]
         });
         return res.json({ success: true, message: 'CEO approved — moved to Quote Pending', data: { purchaseRequest: purchaseRequest.toJSON() } });
@@ -2428,7 +2632,7 @@ router.post('/purchase-requests/:id/reject',
         {
           model: NewUser,
           as: 'requester',
-          attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role']
+          attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role']
         }
       ]
     });
@@ -2583,10 +2787,23 @@ router.get('/purchase-orders',
   })
 );
 
-router.put('/purchase-orders/:id/status', async (req, res) => {
+router.put('/purchase-orders/:id/status', auth, async (req, res) => {
   const { status } = req.body;
 
-  const po = await PurchaseOrder.findByPk(req.params.id);
+  const po = await PurchaseOrder.findByPk(req.params.id, {
+    include: [
+      {
+        model: PurchaseOrderApproval,
+        as: "approvals",
+        include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+      },
+      {
+        model: NewUser,
+        as: "requester",
+        attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role']
+      }
+    ]
+  });
 
   if (!po) {
     return res.status(404).json({ message: 'Purchase Order not found' });
@@ -2595,7 +2812,126 @@ router.put('/purchase-orders/:id/status', async (req, res) => {
   po.status = status;
   await po.save();
 
+  // Send status change notifications
+  try {
+    const actorLabel = resolveActorLabel(req.user);
+    let notifType;
+    let notifTitle = `Purchase Order status updated to ${status}`;
+    let notifBody = `Purchase Order ${po.poNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+    if (status === 'CANCELLED') {
+      notifType = NotificationTypes.PURCHASE_ORDER_CANCELLED;
+      notifTitle = '🚫 Purchase Order Cancelled';
+    } else if (status === 'ON_HOLD') {
+      notifType = NotificationTypes.PURCHASE_ORDER_ON_HOLD;
+      notifTitle = '⏳ Purchase Order On Hold';
+    } else if (status === 'RETURNED') {
+      notifType = NotificationTypes.PURCHASE_ORDER_RETURNED;
+      notifTitle = '↩️ Purchase Order Returned';
+    } else if (status === 'APPROVED') {
+       notifType = NotificationTypes.PURCHASE_ORDER_FULLY_APPROVED;
+       notifTitle = '✅ Purchase Order Approved';
+    } else if (status === 'REJECTED') {
+       notifType = NotificationTypes.PURCHASE_ORDER_REJECTED;
+       notifTitle = '❌ Purchase Order Rejected';
+    }
+
+    if (notifType) {
+      await notifyPOStakeholders({
+        purchaseOrder: po,
+        approvers: po.approvals?.map(a => a.approver) || [],
+        creator: po.requester,
+        type: notifType,
+        title: notifTitle,
+        message: notifBody,
+        metadata: { poNumber: po.poNumber, status, changedBy: actorLabel },
+        actorId: req.user.id
+      });
+    }
+  } catch (err) {
+    logger.error('Failed to notify PO status change', { error: err.message });
+  }
+
   res.json({ success: true, data: po });
+});
+
+router.put('/purchase-requests/:id/status', auth, async (req, res) => {
+  const { status } = req.body;
+
+  const pr = await PurchaseRequest.findByPk(req.params.id, {
+    include: [
+      {
+        model: PurchaseRequestApproval,
+        as: "approvals",
+        include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+      },
+      {
+        model: NewUser,
+        as: "requester",
+        attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role']
+      }
+    ]
+  });
+
+  if (!pr) {
+    return res.status(404).json({ message: 'Purchase Request not found' });
+  }
+
+  pr.status = status;
+  await pr.save();
+
+  // Send status change notifications
+  try {
+    const actorLabel = resolveActorLabel(req.user);
+    let notifType;
+    let notifTitle = `Purchase Request status updated to ${status}`;
+    let notifBody = `Purchase Request ${pr.prNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+    if (status === 'CANCELLED') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_CANCELLED;
+      notifTitle = '🚫 Purchase Request Cancelled';
+    } else if (status === 'ON_HOLD') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_ON_HOLD;
+      notifTitle = '⏳ Purchase Request On Hold';
+    } else if (status === 'RETURNED') {
+      notifType = NotificationTypes.PURCHASE_REQUEST_RETURNED;
+      notifTitle = '↩️ Purchase Request Returned';
+    } else if (status === 'APPROVED') {
+       notifType = NotificationTypes.PURCHASE_REQUEST_APPROVED;
+       notifTitle = '✅ Purchase Request Approved';
+    } else if (status === 'REJECTED') {
+       notifType = NotificationTypes.PURCHASE_REQUEST_REJECTED;
+       notifTitle = '❌ Purchase Request Rejected';
+    }
+
+    if (notifType) {
+      await Promise.all([
+        notifyRequestOwner({
+          requester: pr.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'purchaseRequest',
+          entityId: pr.id,
+          metadata: { prNumber: pr.prNumber, status, changedBy: actorLabel },
+          actorId: req.user.id
+        }),
+        notifyManagersAndCeo({
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'purchaseRequest',
+          entityId: pr.id,
+          metadata: { prNumber: pr.prNumber, status, changedBy: actorLabel },
+          actorId: req.user.id
+        })
+      ]);
+    }
+  } catch (err) {
+    logger.error('Failed to notify PR status change', { error: err.message });
+  }
+
+  res.json({ success: true, data: pr });
 });
 
 /**
@@ -2715,7 +3051,7 @@ router.post('/purchase-requests/:id/upload-quote',
           as: 'approvals',
           include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'role', 'department'] }]
         },
-        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'department'] }
+        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department'] }
       ]
     });
 
@@ -2950,7 +3286,7 @@ router.post('/purchase-requests/:id/upload-quote',
           as: 'approvals',
           include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'role', 'department'] }]
         },
-        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email'] }
+        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone'] }
       ]
     });
 
@@ -2971,7 +3307,8 @@ router.post('/purchase-requests/:id/upload-quote',
           supplierName: supplierName,
           quote_remark: quote_remark,
           numberOfQuotes: parsedQuotes.length,
-          uploadedBy: resolveActorLabel(req.user)
+          uploadedBy: resolveActorLabel(req.user),
+          quoteDetails: buildQuotesMetadataTable(parsedQuotes)
         },
         actorId: req.user.id
       });
@@ -3126,11 +3463,11 @@ router.put(
         return {
           quoteNumber: quote.quoteNumber || index + 1,
           price: parseFloat(quote.price),
-          remark: quote.remark,
-          supplierName: supplierName,
+          quote_remark: quote.quote_remark || quote.remark || existingQuote?.quote_remark || existingQuote?.remark || '',
+          supplierName: quote.supplierName || quote.supplier_name || existingQuote?.supplierName || purchaseRequest.supplierName || '',
           document: uploadedFile
             ? `uploads/Quotes_Document/${uploadedFile.filename}`
-            : null,
+            : (existingQuote?.document || existingQuote?.file || null),
           // if new file uploaded ΓåÆ use it
           // else ΓåÆ keep old file
           file: uploadedFile
@@ -3232,7 +3569,7 @@ router.get(
     const usedPrIds = existingPOs.map(po => po.prId).filter(id => id !== null);
 
     // ≡ƒöÑ Step 2: Fetch only QUOTE_APPROVED PRs not used in PO
-    const purchaseReq = await PurchaseRequest.findAll({
+    const purchaseReqs = await PurchaseRequest.findAll({
       attributes: ['id', 'pr_number', 'status', 'created_at', 'quoteDocument', 'adminSelectedQuoteIndex'],
       where: {
         status: 'QUOTE_APPROVED',
@@ -3260,7 +3597,62 @@ router.get(
       order: [['created_at', 'DESC']],
     });
 
-    res.status(200).json(purchaseReq);
+    // 🔍 Step 3: Enrich each PR item with matching SupplierCatalog product data
+    const { SupplierCatalog } = require('../models');
+
+    const enrichedPRs = await Promise.all(
+      purchaseReqs.map(async (pr) => {
+        const prJson = pr.toJSON();
+
+        const enrichedItems = await Promise.all(
+          (prJson.items || []).map(async (item) => {
+            const desc = (item.item_description || '').trim().toLowerCase();
+            if (!desc) return { ...item, catalogProduct: null };
+
+            // Build keyword search terms from item description
+            const keywords = desc.split(/[^a-zA-Z0-9]+/).filter(w => w.length >= 3);
+            const searchTerms = Array.from(new Set([desc, ...keywords]));
+
+            try {
+              const matchedProduct = await SupplierCatalog.findOne({
+                where: {
+                  [Op.or]: searchTerms.flatMap(term => [
+                    sequelize.where(
+                      sequelize.fn('LOWER', sequelize.col('SupplierCatalog.product_name')),
+                      { [Op.like]: `%${term}%` }
+                    ),
+                  ])
+                },
+                include: [{
+                  model: Supplier,
+                  as: 'supplier',
+                  attributes: ['id', 'name', 'payment_terms']
+                }],
+                attributes: [
+                  'id', 'productName', 'supplierId',
+                  'warranty', 'warrantyValue', 'warrantyUnit',
+                  'returnPolicy', 'returnPolicyDays',
+                  'cashOnDelivery', 'expectedDeliveryDays',
+                  'termsAndConditions', 'paymentTerms'
+                ],
+                order: [['created_at', 'DESC']]
+              });
+
+              return {
+                ...item,
+                catalogProduct: matchedProduct ? matchedProduct.toJSON() : null
+              };
+            } catch (e) {
+              return { ...item, catalogProduct: null };
+            }
+          })
+        );
+
+        return { ...prJson, items: enrichedItems };
+      })
+    );
+
+    res.status(200).json(enrichedPRs);
   })
 );
 
@@ -3360,6 +3752,9 @@ router.post(
     const paymentTermsData = req.body.paymentTermsData ? JSON.parse(req.body.paymentTermsData) : null;
     const advancedOptions = req.body.advancedOptions ? JSON.parse(req.body.advancedOptions) : null;
     const currency = req.body.currency ? JSON.parse(req.body.currency) : null;
+    const catalogProductInfo = req.body.catalogProductInfo
+      ? JSON.parse(req.body.catalogProductInfo)
+      : null;
     const totalInWords = req.body.totalInWords ? JSON.parse(req.body.totalInWords) : null;
 
     const {
@@ -3456,6 +3851,11 @@ router.post(
           finalImagePath = itemImageMap[index] || null;
         }
 
+        const normalizedDynamicFields = parseDynamicFields(item.dynamicFields);
+        const cgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['cgst', 'cgstAmount', 'CGST']);
+        const sgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['sgst', 'sgstAmount', 'SGST']);
+        const igstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['igst', 'igstAmount', 'IGST']);
+
         return PurchaseOrderItem.create({
           poId: purchaseOrder.id,
           itemId: item.itemId,
@@ -3467,10 +3867,10 @@ router.post(
           remarks: item.remarks,
           imgUrl: item.imgUrl,
           gstRate: item.gstRate,
-          cgstAmount: item.cgst ?? 0,
-          sgstAmount: item.sgst ?? 0,
-          igstAmount: item.igst ?? 0,
-          dynamicFields: item.dynamicFields,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          dynamicFields: normalizedDynamicFields,
           taxDiscountAmount: item.discountAmount ?? 0,
           // taxExtraChargeAmount: 0,
           discountAmount: totalDiscountAmount ?? 0,
@@ -3490,7 +3890,8 @@ router.post(
       additionalInfo: additionalInfo.length ? additionalInfo : null,
       termsAndConditions,
       paymentTerms: paymentTermsData,
-      advancedOptions
+      advancedOptions,
+      catalogProductInfo,
     });
 
     await purchaseOrder.update({ extraTableId: purchaseOrderExtra.id });
@@ -3501,23 +3902,24 @@ router.post(
     const approvalRecords = approvedBy
       .map(uid => ({ poId: purchaseOrder.id, approverId: uid, approvalLevel: 1, status: 'PENDING' }));
 
-    if (!approvalRecords.length && req.user.department?.toLowerCase().includes('accounts')) {
-      // Accounts Manager created PO without assigning → ORDERED
-      await purchaseOrder.update({
-        status: 'ORDERED',
-        approvedBy: req.user.id,
-        approvedAt: new Date()
-      });
-      await sendFinalApprovalEmail(purchaseOrder);
-    } else if (approvalRecords.length) {
-      let approverUsers = [];
+    // Resolve CEO (prefer configured CEO; fallback to creator if CEO)
+    let finalCeoId = null;
+    try {
+      const ceoSearch = await resolveManagerAndCeoApprovers({ exclude: [req.user.id] });
+      finalCeoId = ceoSearch?.ceoId || null;
+    } catch (err) {
+      finalCeoId = null;
+    }
+    if (!finalCeoId && isCeoUser(req.user)) finalCeoId = req.user.id;
 
-      // Bulk create all approvers at level 1 first
+    // Create level-1 approvers if any
+    if (approvalRecords.length > 0) {
       await PurchaseOrderApproval.bulkCreate(approvalRecords);
 
-      // Promote CEO to level 2 so they approve last
-      approverUsers = await NewUser.findAll({
-        where: { id: approvalRecords.map(r => r.approverId) },
+      // If any selected approver is CEO, promote them to level 2
+      const approverIds = approvalRecords.map(r => r.approverId);
+      const approverUsers = await NewUser.findAll({
+        where: { id: approverIds },
         attributes: ['id', 'role', 'username', 'email', 'department']
       });
       for (const approverUser of approverUsers) {
@@ -3528,7 +3930,24 @@ router.post(
           );
         }
       }
+    }
 
+    // Ensure CEO final approver exists (even if CEO created the PO)
+    if (finalCeoId) {
+      const existing = await PurchaseOrderApproval.findOne({ where: { poId: purchaseOrder.id, approverId: finalCeoId } });
+      if (!existing) {
+        await PurchaseOrderApproval.create({ poId: purchaseOrder.id, approverId: finalCeoId, approvalLevel: 2, status: 'PENDING' });
+      } else if (existing.approvalLevel !== 2) {
+        await existing.update({ approvalLevel: 2 });
+      }
+    }
+
+    // If there are no approvals at all and creator is Accounts and no CEO available -> ORDERED
+    const approvalsCount = await PurchaseOrderApproval.count({ where: { poId: purchaseOrder.id } });
+    if (approvalsCount === 0 && req.user.department?.toLowerCase().includes('accounts')) {
+      await purchaseOrder.update({ status: 'ORDERED', approvedBy: req.user.id, approvedAt: new Date() });
+      await sendFinalApprovalEmail(purchaseOrder);
+    } else {
       await purchaseOrder.update({ status: 'PENDING' });
     }
 
@@ -3541,16 +3960,52 @@ router.post(
     }
 
     const prdApproverUsers = typeof approverUsers !== 'undefined' ? approverUsers : [];
+    const prCreatorUser = await resolvePrCreatorUser(prId);
+    const poCreatedRecipients = [
+      ...prdApproverUsers,
+      ...(prCreatorUser ? [prCreatorUser] : []),
+    ];
+
+    const poCreationMetadata = {
+      poSummary: buildPoSummaryMetadataTable({
+        poNumber: fullPO.poNumber,
+        prNumber: prExists?.prNumber || `PR-${prId}`,
+        orderDate: fullPO.orderDate || new Date(),
+        orderedBy: orderByExists?.businessName,
+        orderTo: orderToExists?.name,
+        requestedBy: `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.username || req.user.email || '-',
+        expectedDeliveryDate: fullPO.expectedDeliveryDate || expectedDeliveryDate,
+        totalAmount: fullPO.totalAmount,
+      }),
+      poItems: buildPoItemsMetadataTable(fullPO.items || []),
+    };
 
     await notifyPOStakeholders({
       purchaseOrder: fullPO,
-      approvers: prdApproverUsers,
+      approvers: poCreatedRecipients,
       creator: req.user,
       type: NotificationTypes.PURCHASE_ORDER_CREATED,
       title: 'New Purchase Order Created',
       message: `A new Purchase Order (${fullPO.poNumber || 'pending'}) has been created by ${req.user.firstName || 'a user'}.`,
+      metadata: poCreationMetadata,
       actorId: req.user.id
     });
+
+    if (fullPO.status === 'ORDERED') {
+      await notifyPOStakeholders({
+        purchaseOrder: fullPO,
+        approvers: poCreatedRecipients,
+        creator: req.user,
+        type: NotificationTypes.PURCHASE_ORDER_FULLY_APPROVED,
+        title: 'Purchase Order Fully Approved',
+        message: `Purchase Order ${fullPO.poNumber} is approved and marked as ORDERED.`,
+        metadata: {
+          ...poCreationMetadata,
+          approvedBy: resolveActorLabel(req.user),
+        },
+        actorId: req.user.id
+      });
+    }
 
     res.status(201).json({
       success: true,
@@ -3616,6 +4071,9 @@ router.put(
     const paymentTermsData = req.body.paymentTermsData ? JSON.parse(req.body.paymentTermsData) : null;
     const advancedOptions = req.body.advancedOptions ? JSON.parse(req.body.advancedOptions) : null;
     const currency = req.body.currency ? JSON.parse(req.body.currency) : null;
+    const catalogProductInfo = req.body.catalogProductInfo
+      ? JSON.parse(req.body.catalogProductInfo)
+      : null;
     const totalInWords = req.body.totalInWords ? JSON.parse(req.body.totalInWords) : null;
 
     const {
@@ -3673,6 +4131,11 @@ router.put(
           finalImagePath = itemImageMap[index] || null;
         }
 
+        const normalizedDynamicFields = parseDynamicFields(item.dynamicFields);
+        const cgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['cgst', 'cgstAmount', 'CGST']);
+        const sgstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['sgst', 'sgstAmount', 'SGST']);
+        const igstAmount = resolveTaxAmount(item, normalizedDynamicFields, ['igst', 'igstAmount', 'IGST']);
+
         return PurchaseOrderItem.create({
           poId: purchaseOrder.id,
           itemId: item.itemId,
@@ -3684,10 +4147,10 @@ router.put(
           remarks: item.remarks,
           imgUrl: item.imgUrl,
           gstRate: item.gstRate,
-          cgstAmount: item.cgst ?? 0,
-          sgstAmount: item.sgst ?? 0,
-          igstAmount: item.igst ?? 0,
-          dynamicFields: item.dynamicFields,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          dynamicFields: normalizedDynamicFields,
           taxDiscountAmount: item.discountAmount ?? 0,
           discountAmount: item.discountAmount ?? 0,
           totalAmount: item.netAmount
@@ -3704,6 +4167,7 @@ router.put(
         termsAndConditions,
         paymentTerms: paymentTermsData,
         advancedOptions,
+        catalogProductInfo,
         notes: notesContent ? { title: notesTitle, content: notesContent } : extra.notes,
       };
 
@@ -3753,6 +4217,44 @@ router.put(
       success: true,
       message: 'Purchase order updated successfully',
       data: purchaseOrder
+    });
+  })
+);
+
+router.delete(
+  "/purchase-orders/:id",
+  auth,
+  requireMinRole('CEO'),
+  asyncHandler(async (req, res) => {
+    const { id } = req.params;
+
+    const purchaseOrder = await PurchaseOrder.findByPk(id);
+
+    if (!purchaseOrder) {
+      return res.status(404).json({
+        success: false,
+        message: 'Purchase order not found'
+      });
+    }
+
+    const poNumber = purchaseOrder.poNumber || `PO-${id}`;
+
+    await PurchaseOrderApproval.destroy({ where: { poId: id } });
+    await PurchaseOrderItem.destroy({ where: { poId: id } });
+    await PurchaseOrderExtra.destroy({ where: { purchaseOrderId: id } });
+    await Products.destroy({ where: { po_id: id } });
+    await PurchaseOrder.destroy({ where: { id } });
+
+    logger.info('Purchase order deleted', {
+      poId: id,
+      poNumber,
+      deletedBy: req.user.id,
+      deletedByUsername: req.user.username
+    });
+
+    return res.json({
+      success: true,
+      message: `Purchase order ${poNumber} has been deleted successfully`
     });
   })
 );
@@ -3889,6 +4391,23 @@ router.post(
 
         createdProducts.push(product);
 
+        // Update SupplierCatalog status to out of stock
+        const { SupplierCatalog } = require('../models');
+        const po = await PurchaseOrder.findByPk(po_id);
+        if (po && po.orderToId && poItem && poItem.itemDescription) {
+          const supplierCatalogItem = await SupplierCatalog.findOne({
+            where: {
+              supplierId: po.orderToId,
+              productName: poItem.itemDescription
+            }
+          });
+          if (supplierCatalogItem) {
+            supplierCatalogItem.isAvailable = false;
+            supplierCatalogItem.isRefilled = false;
+            await supplierCatalogItem.save();
+          }
+        }
+
       }
 
       // ≡ƒöä Update PO status based on new receipts
@@ -3902,10 +4421,50 @@ router.post(
 
       if (po) {
         await po.updateStatus();
-        await po.reload();
+        await po.reload({ include: [{ model: NewUser, as: 'requester' }, { model: Supplier, as: 'supplier' }] });
 
         const isFullyDelivered = po.status === 'RECEIVED';
         const numItems = createdProducts.length;
+        const effectivePrId = pr_id || po.prId;
+
+        const [prCreator, prRecord, prItems, poItems] = await Promise.all([
+          resolvePrCreatorUser(effectivePrId),
+          effectivePrId
+            ? PurchaseRequest.findByPk(effectivePrId, { attributes: ['id', 'prNumber'] })
+            : null,
+          effectivePrId
+            ? PurchaseRequestItem.findAll({
+              where: { prId: effectivePrId },
+              attributes: ['id', 'itemDescription', 'quantity'],
+              order: [['id', 'ASC']]
+            })
+            : [],
+          PurchaseOrderItem.findAll({
+            where: { poId: po_id },
+            attributes: ['id', 'itemDescription', 'quantity', 'unitPrice', 'gstRate', 'totalAmount'],
+            order: [['id', 'ASC']]
+          })
+        ]);
+
+        const receivedTotalsByPoItemId = {};
+        await Promise.all(
+          poItems.map(async (poItem) => {
+            const receivedQty = await Products.sum('received_qty', {
+              where: { po_item_id: poItem.id }
+            });
+            receivedTotalsByPoItemId[poItem.id] = toNumberOrZero(receivedQty);
+          })
+        );
+
+        const poItemsById = poItems.reduce((acc, item) => {
+          acc[item.id] = item;
+          return acc;
+        }, {});
+
+        const receivedQtyThisUpdate = createdProducts.reduce((sum, entry) => {
+          const raw = typeof entry?.toJSON === 'function' ? entry.toJSON() : entry;
+          return sum + toNumberOrZero(raw?.received_qty ?? raw?.receivedQty);
+        }, 0);
 
         // Notify internal stakeholders
         await notifyPOStakeholders({
@@ -3917,6 +4476,32 @@ router.post(
           message: `${numItems} items were received. ${isFullyDelivered ? 'The PO is now completely fulfilled.' : 'Awaiting remaining items.'}`,
           actorId: req.user.id
         });
+
+        if (prCreator?.id && numItems > 0) {
+          const receiptMetadata = {
+            poNumber: po.poNumber || `PO-${po_id}`,
+            prNumber: prRecord?.prNumber || (effectivePrId ? `PR-${effectivePrId}` : '-'),
+            poStatus: po.status,
+            receivedLineItems: numItems,
+            receivedQtyThisUpdate,
+            prItems: buildPrItemsMetadataTable(prItems),
+            poItems: buildPoReceiptItemsMetadataTable(poItems, receivedTotalsByPoItemId),
+            receivedProducts: buildProductReceiptMetadataTable(createdProducts, poItemsById),
+          };
+
+          await notifyRequestOwner({
+            requester: prCreator,
+            type: NotificationTypes.INVENTORY_STOCK_UPDATED,
+            title: isFullyDelivered ? 'Your purchase order products fully received' : 'Your purchase order received products',
+            message: isFullyDelivered
+              ? `All products for PO ${po.poNumber || po_id} are fully received.`
+              : `Products were received for PO ${po.poNumber || po_id}. Remaining items are pending delivery.`,
+            entityType: 'purchaseOrder',
+            entityId: po.id,
+            metadata: receiptMetadata,
+            actorId: req.user.id,
+          });
+        }
 
         // Notify supplier
         if (po.supplier) {
@@ -4075,7 +4660,7 @@ router.post('/purchase-orders/:id/approve',
           as: 'approvals',
           include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role'] }]
         },
-        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role'] },
+        { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] },
         { model: Supplier, as: 'supplier', attributes: ['id', 'name', 'email'] }
       ]
     });
@@ -4086,17 +4671,37 @@ router.post('/purchase-orders/:id/approve',
       : 'Approval captured. Awaiting additional approvals.';
 
     const actorLabel = resolveActorLabel(req.user);
+    const prCreatorUser = isFullyApproved ? await resolvePrCreatorUser(purchaseOrder.prId) : null;
+    const poOrderedRecipients = [
+      ...(purchaseOrder.approvals?.map(a => a.approver) || []),
+      ...(prCreatorUser ? [prCreatorUser] : []),
+    ];
+    const poApprovalMetadata = {
+      poSummary: buildPoSummaryMetadataTable({
+        poNumber: purchaseOrder.poNumber,
+        prNumber: purchaseOrder.prNumber || (purchaseOrder.prId ? `PR-${purchaseOrder.prId}` : '-'),
+        orderDate: purchaseOrder.orderDate,
+        orderedBy: purchaseOrder.orderName || '-',
+        orderTo: purchaseOrder.supplier?.name,
+        requestedBy: `${purchaseOrder.requester?.firstName || ''} ${purchaseOrder.requester?.lastName || ''}`.trim() || purchaseOrder.requester?.email || '-',
+        expectedDeliveryDate: purchaseOrder.expectedDeliveryDate,
+        totalAmount: purchaseOrder.totalAmount,
+      }),
+      poItems: buildPoItemsMetadataTable(purchaseOrder.items || []),
+      approvedBy: actorLabel,
+    };
 
     // Notify ALL internal stakeholders of the approval step or final authorization
     await notifyPOStakeholders({
       purchaseOrder: purchaseOrder,
-      approvers: purchaseOrder.approvals?.map(a => a.approver) || [],
+      approvers: poOrderedRecipients,
       creator: purchaseOrder.requester,
       type: isFullyApproved ? NotificationTypes.PURCHASE_ORDER_FULLY_APPROVED : NotificationTypes.PURCHASE_ORDER_PENDING_APPROVAL,
       title: isFullyApproved ? 'Purchase Order Fully Approved' : 'Purchase Order Approval Updated',
       message: isFullyApproved
         ? `Purchase Order ${purchaseOrder.poNumber} has been fully approved by ${actorLabel}.`
         : `Purchase Order ${purchaseOrder.poNumber} was approved by ${actorLabel} and is pending further approvals.`,
+      metadata: poApprovalMetadata,
       actorId: req.user.id
     });
 
@@ -4258,6 +4863,182 @@ router.get("/products", auth, async (req, res) => {
       success: false,
       message: error.message,  // Temporarily return real error
     });
+  }
+});
+
+router.put("/products/:id/status", auth, async (req, res) => {
+  const { status, rejected_reason } = req.body;
+  try {
+    const product = await Products.findByPk(req.params.id, {
+      include: [
+        {
+          model: PurchaseRequest,
+          as: "purchaseRequest",
+          include: [{ model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+        },
+        {
+          model: PurchaseOrder,
+          as: "purchaseOrder",
+          include: [
+            { model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] },
+            { model: PurchaseOrderApproval, as: "approvals", include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }] }
+          ]
+        }
+      ]
+    });
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+    product.status = status;
+    if (status === 'REJECTED') {
+      product.rejected_by = req.user.id;
+      product.rejected_at = new Date();
+      product.rejected_reason = rejected_reason || "No reason provided";
+    }
+    await product.save();
+
+    // Trigger push notification standardizing
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      let notifType;
+      let notifTitle = `Product status updated to ${status}`;
+      let notifBody = `Product ${product.prdNumber} has been updated to "${status}" by ${actorLabel}.`;
+
+      if (status === 'RECEIVED') {
+        notifType = NotificationTypes.PRODUCT_APPROVED;
+        notifTitle = '✅ Product Received & Approved';
+      } else if (status === 'REJECTED') {
+        notifType = NotificationTypes.PRODUCT_REJECTED;
+        notifTitle = '❌ Product Rejected';
+        notifBody = `Product ${product.prdNumber} was rejected by ${actorLabel}. Reason: ${rejected_reason || "None"}`;
+      } else if (status === 'CANCELLED') {
+        notifType = NotificationTypes.PRODUCT_CANCELLED;
+        notifTitle = '🚫 Product Cancelled';
+      } else if (status === 'ON_HOLD') {
+        notifType = NotificationTypes.PRODUCT_ON_HOLD;
+        notifTitle = '⏳ Product On Hold';
+      } else if (status === 'DELIVERED') {
+        notifType = NotificationTypes.PRODUCT_CREATED;
+        notifTitle = '📦 Product Delivered';
+      }
+
+      if (notifType) {
+        // Notify PR Requester
+        if (product.purchaseRequest?.requester) {
+          await notifyRequestOwner({
+            requester: product.purchaseRequest.requester,
+            type: notifType,
+            title: notifTitle,
+            message: notifBody,
+            entityType: 'product',
+            entityId: product.id,
+            metadata: { prdNumber: product.prdNumber, status, changedBy: actorLabel },
+            actorId: req.user.id
+          });
+        }
+
+        // Notify PO Stakeholders
+        if (product.purchaseOrder) {
+          await notifyPOStakeholders({
+            purchaseOrder: product.purchaseOrder,
+            approvers: product.purchaseOrder.approvals?.map(a => a.approver) || [],
+            creator: product.purchaseOrder.requester,
+            type: notifType,
+            title: notifTitle,
+            message: notifBody,
+            metadata: { prdNumber: product.prdNumber, status, changedBy: actorLabel },
+            actorId: req.user.id
+          });
+        }
+      }
+    } catch (err) {
+      logger.error('Failed to notify product status change', { error: err.message });
+    }
+
+    res.json({ success: true, data: product });
+  } catch (error) {
+    logger.error('Product status update error', { error: error.message });
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.delete("/products/:id", auth, async (req, res) => {
+  try {
+    const product = await Products.findByPk(req.params.id, {
+      include: [
+        {
+          model: PurchaseRequest,
+          as: "purchaseRequest",
+          include: [{ model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }]
+        },
+        {
+          model: PurchaseOrder,
+          as: "purchaseOrder",
+          include: [
+            { model: NewUser, as: "requester", attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] },
+            { model: PurchaseOrderApproval, as: "approvals", include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'email', 'phone', 'department', 'role'] }] }
+          ]
+        }
+      ]
+    });
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+
+    const prdNumber = product.prdNumber;
+    
+    // CEO can permanently delete or soft delete
+    const isCEO = req.user.role === 'CEO';
+    if (isCEO) {
+      await product.destroy({ force: true });
+    } else {
+      product.status = 'REJECTED'; 
+      await product.destroy(); 
+    }
+
+    // Trigger push notification
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      const notifType = NotificationTypes.PRODUCT_DELETED;
+      const notifTitle = '❌ Product Deleted';
+      const notifBody = `Product ${prdNumber} has been deleted by ${actorLabel}.`;
+
+      if (product.purchaseRequest?.requester) {
+        await notifyRequestOwner({
+          requester: product.purchaseRequest.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          entityType: 'product',
+          entityId: product.id,
+          metadata: { prdNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        });
+      }
+
+      if (product.purchaseOrder) {
+        await notifyPOStakeholders({
+          purchaseOrder: product.purchaseOrder,
+          approvers: product.purchaseOrder.approvals?.map(a => a.approver) || [],
+          creator: product.purchaseOrder.requester,
+          type: notifType,
+          title: notifTitle,
+          message: notifBody,
+          metadata: { prdNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        });
+      }
+    } catch (err) {
+      logger.error('Failed to notify product deletion', { error: err.message });
+    }
+
+    res.json({ success: true, message: "Product deleted successfully" });
+  } catch (error) {
+    logger.error('Product deletion error', { error: error.message });
+    res.status(500).json({ success: false, message: error.message });
   }
 });
 /**
@@ -4673,6 +5454,34 @@ router.delete('/purchase-requests/:id',
 
     await purchaseRequest.save();
 
+    // Send notifications for PR deletion
+    try {
+      const actorLabel = resolveActorLabel(req.user);
+      await Promise.all([
+        notifyManagersAndCeo({
+          type: NotificationTypes.PURCHASE_REQUEST_DELETED,
+          title: '❌ Purchase Request Deleted',
+          message: `${actorLabel} deleted purchase request ${prNumber}.`,
+          entityType: 'purchaseRequest',
+          entityId: purchaseRequest.id,
+          metadata: { prNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        }),
+        notifyRequestOwner({
+          requester: purchaseRequest.requester,
+          type: NotificationTypes.PURCHASE_REQUEST_DELETED,
+          title: '❌ Purchase Request Deleted',
+          message: `Your purchase request ${prNumber} has been deleted by ${actorLabel}.`,
+          entityType: 'purchaseRequest',
+          entityId: purchaseRequest.id,
+          metadata: { prNumber, deletedBy: actorLabel },
+          actorId: req.user.id
+        })
+      ]);
+    } catch (notifErr) {
+      logger.error('Failed to dispatch PR delete notifications', { error: notifErr.message });
+    }
+
     logger.info('Purchase request deleted', {
       prNumber,
       prId: id,
@@ -4961,7 +5770,7 @@ router.post('/purchase-requests/:id/negotiate', auth, requireMinRole('STAFF'), a
         as: 'approvals',
         include: [{ model: NewUser, as: 'approver', attributes: ['id', 'firstName', 'lastName', 'role', 'department'] }]
       },
-      { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'role', 'department'] }
+      { model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName', 'role', 'phone', 'department'] }
     ]
   });
 
@@ -5238,6 +6047,33 @@ router.get('/recommended-products', auth, asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, data: { products, previousProducts } });
+}));
+
+router.post('/refill-subscribe', auth, asyncHandler(async (req, res) => {
+  const { productId } = req.body;
+  if (!productId) {
+    return res.status(400).json({ success: false, message: 'Product ID is required' });
+  }
+
+  const { RefillSubscription } = require('../models');
+
+  const existing = await RefillSubscription.findOne({
+    where: {
+      userId: req.user.id,
+      productId: Number(productId)
+    }
+  });
+
+  if (existing) {
+    return res.json({ success: true, message: 'Already subscribed' });
+  }
+
+  await RefillSubscription.create({
+    userId: req.user.id,
+    productId: Number(productId)
+  });
+
+  res.json({ success: true, message: 'Subscribed successfully for refill notification' });
 }));
 
 module.exports = router;

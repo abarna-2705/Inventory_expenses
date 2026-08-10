@@ -11,10 +11,13 @@ import {
   Grid,
   Stack,
   TextField,
-  Typography,
+  Typography
 } from '@mui/material';
 import { useDispatch, useSelector } from 'react-redux';
 import { updateProfile } from '../store/slices/authSlice';
+import api from '../services/api';
+
+const API_ORIGIN = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
 
 const Profile = () => {
   const dispatch = useDispatch();
@@ -23,9 +26,12 @@ const Profile = () => {
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
-    department: '',
+    username: '',
+    email: '',
+    location: '',
     phone: '',
   });
+
   const [profileImageState, setProfileImageState] = useState({ value: null, dirty: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -38,7 +44,9 @@ const Profile = () => {
       setFormData({
         firstName: user.firstName || '',
         lastName: user.lastName || '',
-        department: user.department || '',
+        username: user.username || '',
+        email: user.email || '',
+        location: user.location || '',
         phone: user.phone || '',
       });
       setProfileImageState({ value: user.profileImage || null, dirty: false });
@@ -99,14 +107,8 @@ const Profile = () => {
       return;
     }
 
-    try {
-      const base64 = await convertFileToBase64(file);
-      setProfileImageState({ value: base64, dirty: true });
-    } catch (fileError) {
-      setError('Failed to read image. Please try a different file.');
-    } finally {
-      resetFileInput();
-    }
+    setProfileImageState({ value: file, dirty: true });
+    resetFileInput();
   };
 
   const handleRemoveImage = () => {
@@ -128,25 +130,40 @@ const Profile = () => {
     setSuccess(null);
     setSaving(true);
 
-    const payload = {
-      firstName: formData.firstName.trim(),
-      lastName: formData.lastName.trim(),
-    };
+    const payload = new FormData();
+    payload.append('firstName', formData.firstName.trim());
+    payload.append('lastName', formData.lastName.trim());
 
-    if (formData.department.trim()) {
-      payload.department = formData.department.trim();
-    } else if (user?.department) {
-      payload.department = null;
+    if (formData.username.trim()) {
+      payload.append('username', formData.username.trim());
+    } else if (user?.username) {
+      payload.append('username', '');
+    }
+
+    if (formData.email.trim()) {
+      payload.append('email', formData.email.trim());
+    } else if (user?.email) {
+      payload.append('email', '');
+    }
+
+    if (formData.location.trim()) {
+      payload.append('location', formData.location.trim());
+    } else if (user?.location) {
+      payload.append('location', '');
     }
 
     if (formData.phone.trim()) {
-      payload.phone = formData.phone.trim();
+      payload.append('phone', formData.phone.trim());
     } else if (user?.phone) {
-      payload.phone = null;
+      payload.append('phone', '');
     }
 
     if (profileImageState.dirty) {
-      payload.profileImage = profileImageState.value ?? null;
+      if (profileImageState.value instanceof File) {
+        payload.append('profileImage', profileImageState.value);
+      } else if (profileImageState.value === null) {
+        payload.append('removeProfileImage', 'true');
+      }
     }
 
     try {
@@ -190,7 +207,13 @@ const Profile = () => {
               <Stack spacing={2} alignItems="center">
                 <Avatar
                   sx={{ width: 88, height: 88, fontSize: 36 }}
-                  src={profileImageState.value || undefined}
+                  src={
+                    profileImageState.value instanceof File
+                      ? URL.createObjectURL(profileImageState.value)
+                      : profileImageState.value
+                        ? `${API_ORIGIN}/${profileImageState.value}`
+                        : undefined
+                  }
                 >
                   {initials || 'U'}
                 </Avatar>
@@ -277,11 +300,29 @@ const Profile = () => {
                   <Grid item xs={12} md={6}>
                     <TextField
                       fullWidth
-                      name="department"
-                      label="Department"
-                      value={formData.department}
+                      name="username"
+                      label="Username"
+                      value={formData.username}
                       onChange={handleChange}
-                      placeholder="e.g., Operations"
+                    />
+                  </Grid>
+                  <Grid item xs={12} md={6}>
+                    <TextField
+                      fullWidth
+                      name="email"
+                      label="Email"
+                      type="email"
+                      value={formData.email}
+                      onChange={handleChange}
+                    />
+                  </Grid>
+                  <Grid item xs={12} md={6}>
+                    <TextField
+                      fullWidth
+                      name="location"
+                      label="Location"
+                      value={formData.location}
+                      onChange={handleChange}
                     />
                   </Grid>
                   <Grid item xs={12} md={6}>

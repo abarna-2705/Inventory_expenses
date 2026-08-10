@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { format } from 'date-fns';
-import { FiPlus, FiSearch, FiFilter, FiEye, FiEdit, FiTrash2, FiFileText, FiClock, FiCheckCircle, FiCalendar, FiChevronDown, FiChevronUp } from 'react-icons/fi';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { FiPlus, FiSearch, FiFilter, FiEye, FiEdit, FiTrash2, FiFileText, FiClock, FiCheckCircle, FiCalendar, FiChevronDown, FiChevronUp, FiRepeat, FiCheck } from 'react-icons/fi'; import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { expensesAPI } from "../../services/api";
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
+import { useMediaQuery } from "@mui/material";
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const USER_COLORS = ['#FFB399', '#16a34a', '#f59e0b', '#e11d48', '#8b5cf6', '#14b8a6', '#f97316'];
@@ -189,6 +189,39 @@ const ViewExpenses = () => {
     const [filter, setFilter] = useState({ status: '', category: '' });
     const [expandedRow, setExpandedRow] = useState(null);
     const navigate = useNavigate();
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isTabletOrMobile = useMediaQuery('(max-width:1000px)');
+    const isMobile = useMediaQuery('(max-width:767px)');
+    const [billSentModal, setBillSentModal] = useState({ open: false, expense: null });
+    const [courierBillFile, setCourierBillFile] = useState(null);
+    const [trackId, setTrackId] = useState('');
+    const [submittingBillSent, setSubmittingBillSent] = useState(false);
+    const API_BASE_URL = process.env.REACT_APP_IMAGE_URL;
+    const [snackbar, setSnackbar] = useState({ open: false, message: '', type: '' });
+
+    const [confirmDialog, setConfirmDialog] = useState({ open: false, message: '', onConfirm: null });
+
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount' | 'status'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    // helper to show snackbar correctly
+    const showSnackbar = (message, type = 'info') => {
+        setSnackbar({ open: true, message, type });
+    };
+
 
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
@@ -213,36 +246,94 @@ const ViewExpenses = () => {
         }
     };
 
-    const handleDelete = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this expense?')) return;
-        try {
-            await expensesAPI.deleteExpense(id);
-            fetchExpenses();
-        } catch (error) {
-            console.error('Error deleting expense:', error);
-            window.alert('Failed to delete expense. Please try again.');
-        }
+    const handleDelete = (id) => {
+        setConfirmDialog({
+            open: true,
+            message: 'Are you sure you want to delete this expense?',
+            onConfirm: async () => {
+                try {
+                    await expensesAPI.deleteExpense(id);
+                    fetchExpenses();
+                    showSnackbar('Expense deleted successfully', 'success');
+                } catch (error) {
+                    console.error('Error deleting expense:', error);
+                    showSnackbar('Failed to delete expense. Please try again.', 'error');
+                }
+                setConfirmDialog({ open: false, message: '', onConfirm: null });
+            }
+        });
     };
 
-    const handleToggleBillSent = async (expense) => {
+    const toPublicUploadUrl = (filePath) => {
+        if (!filePath) return '';
+        if (/^https?:\/\//i.test(filePath)) return filePath;
+        const backendOrigin = (process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com/api').replace(/\/$/, '').replace(/\/api$/, '');
+        const normalized = filePath.startsWith('/') ? filePath : `/${filePath}`;
+        return `${backendOrigin}${normalized}`;
+    };
+
+    const handleToggleBillSent = (expense) => {
         const nextValue = expense.billSent === 'Sent' ? 'Not Sent' : 'Sent';
 
         if (nextValue === 'Sent') {
-            const confirmed = window.confirm('Are you sure you sent the bill to the Finance Department?');
-            if (!confirmed) return;
+            setBillSentModal({ open: true, expense });
+            setCourierBillFile(null);
+            setTrackId('');
+            return;
         }
 
+        setConfirmDialog({
+            open: true,
+            message: 'Mark this bill as Not Sent? This will clear the uploaded courier bill and Track ID.',
+            onConfirm: () => {
+                submitBillSent(expense, 'Not Sent', null, '');
+                setConfirmDialog({ open: false, message: '', onConfirm: null });
+            }
+        });
+
+        fetchExpenses();
+    };
+
+    const submitBillSent = async (expense, nextValue, file, trackIdValue) => {
         try {
-            await expensesAPI.updateBillSent(expense.id, nextValue);
+            setSubmittingBillSent(true);
+            const formData = new FormData();
+            formData.append('billSent', nextValue);
+            if (trackIdValue) formData.append('trackId', trackIdValue);
+            if (file) formData.append('courierBill', file);
+
+            const response = await expensesAPI.updateBillSent(expense.id, formData);
+            const { courierBillPath, trackId: savedTrackId } = response.data;
+
             setExpenses(prevExpenses => prevExpenses.map(item =>
                 item.batchId === expense.batchId || item.id === expense.id
-                    ? { ...item, billSent: nextValue }
+                    ? {
+                        ...item,
+                        billSent: nextValue,
+                        courierBillPath: nextValue === 'Sent' ? courierBillPath : null,
+                        trackId: nextValue === 'Sent' ? savedTrackId : null
+                    }
                     : item
             ));
+
+            setBillSentModal({ open: false, expense: null });
+            setCourierBillFile(null);
+            setTrackId('');
         } catch (error) {
             console.error('Error updating bill sent status:', error);
-            window.alert('Failed to update Bill Sent status. Please try again.');
+            setSnackbar({ open: true, message: 'Failed to update Bill Sent status. Please try again.', type: 'error' });
+        } finally {
+            setSubmittingBillSent(false);
         }
+    };
+
+    const handleBillSentModalSubmit = () => {
+        if (!billSentModal.expense) return;
+        if (!courierBillFile) {
+            setSnackbar({ open: true, message: 'Please upload the courier bill before marking as Sent.', type: 'error' });
+            return;
+        }
+        submitBillSent(billSentModal.expense, 'Sent', courierBillFile, trackId);
     };
 
     const filteredExpenses = useMemo(() => {
@@ -254,12 +345,31 @@ const ViewExpenses = () => {
                 (exp.city || "").toLowerCase().includes(searchTerm.toLowerCase())
             );
         }
-        return result.filter(exp => {
+        result = result.filter(exp => {
             const matchesStatus = !filter.status || exp.status === filter.status;
             const matchesCategory = !filter.category || exp.category === filter.category;
             return matchesStatus && matchesCategory;
         });
-    }, [expenses, searchTerm, filter]);
+
+        const sorted = [...result];
+        sorted.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                cmp = String(a.title || a.purpose || '').localeCompare(String(b.title || b.purpose || ''));
+            } else if (sortBy === 'amount') {
+                cmp = (Number(a.totalAmount || a.total_amount) || 0) - (Number(b.totalAmount || b.total_amount) || 0);
+            } else if (sortBy === 'status') {
+                cmp = String(a.status || '').localeCompare(String(b.status || ''));
+            } else { // 'date' — sorts by trip start date
+                const dateA = new Date(a.startDate || a.start_date || a.date || 0);
+                const dateB = new Date(b.startDate || b.start_date || b.date || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+
+        return sorted;
+    }, [expenses, searchTerm, filter, sortBy, sortOrder]);
 
     const stats = useMemo(() => {
         const total = expenses.length;
@@ -335,7 +445,7 @@ const ViewExpenses = () => {
                             />
                         </div>
                         <div>
-                            <h1 className="text-[32px] md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none">Expense Details</h1>
+                            <h1 className={`${isUltraCompact ? 'text-[22px]' : 'text-[32px]'} md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none`}>Expense Details</h1>
                             <p className="text-[#64748B] text-base md:text-lg font-medium mt-2">
                                 Track and manage your submitted expense reports.
                             </p>
@@ -403,6 +513,58 @@ const ViewExpenses = () => {
                                     ]}
                                 />
                             </div>
+                            {/* Sort dropdown */}
+                            <div className="relative shrink-0" ref={sortMenuRef}>
+                                <button
+                                    onClick={() => setSortMenuOpen(prev => !prev)}
+                                    className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                                >
+                                    <FiRepeat className="rotate-90" size={16} />
+                                    Sort
+                                    <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                </button>
+
+                                {sortMenuOpen && (
+                                    <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                        <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                        {[
+                                            { key: 'name', label: 'Report Title' },
+                                            { key: 'date', label: 'Trip Start Date' },
+                                            { key: 'amount', label: 'Total Value' },
+                                            { key: 'status', label: 'Status' },
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.key}
+                                                onClick={() => setSortBy(opt.key)}
+                                                className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                            >
+                                                <span className="w-4 flex justify-center">
+                                                    {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                </span>
+                                                {opt.label}
+                                            </button>
+                                        ))}
+
+                                        <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                        {[
+                                            { key: 'asc', label: 'Ascending' },
+                                            { key: 'desc', label: 'Descending' },
+                                        ].map(opt => (
+                                            <button
+                                                key={opt.key}
+                                                onClick={() => setSortOrder(opt.key)}
+                                                className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                            >
+                                                <span className="w-4 flex justify-center">
+                                                    {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                </span>
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
 
@@ -416,95 +578,128 @@ const ViewExpenses = () => {
                                 <h3 className="text-xl font-bold text-card-text">No expenses found</h3>
                                 <p className="text-[#64748B] text-sm font-bold mt-1">Adjust your filters or start a new report.</p>
                             </div>
-                        ) : (
-                            <table className="w-full text-left border-collapse min-w-full">
-                                <thead className="bg-[#0085db]">
-                                    <tr>
-                                        <th className="px-4 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider w-[40%] md:w-auto">Expense Report</th>
-                                        <th className="px-2 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider w-[30%] md:w-auto">Duration</th>
-                                        <th className="hidden md:table-cell px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-right">Total Value</th>
-                                        <th className="px-4 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-center w-[30%] md:w-auto">Status</th>
-                                        <th className="hidden md:table-cell px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-center">Bill Sent</th>
-                                        <th className="hidden md:table-cell px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-right">Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredExpenses.map((exp) => {
-                                        const status = getStatusStyles(exp.status);
-                                        const isExpanded = expandedRow === exp.id;
-                                        return (
-                                            <React.Fragment key={exp.id}>
-                                                <tr
-                                                    className={`group hover:bg-page/40 transition-colors border-b border-eef0f8 md:cursor-default cursor-pointer ${isExpanded ? 'bg-page/20' : 'last:border-0'}`}
-                                                    onClick={() => { if (window.innerWidth < 768) toggleRow(exp.id); }}
-                                                >
-                                                    <td className="px-4 md:px-6 py-5">
-                                                        <div>
-                                                            <p className="text-[12px] md:text-[13px] font-black text-card-text group-hover:text-[#0085db] transition-all uppercase leading-tight mb-1 break-words line-clamp-2">
-                                                                {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router' ? `${exp.category} Renewal` : (exp.title || 'Expense Report')}
-                                                            </p>
-                                                            <span className="text-[#64748B] text-[10px] md:text-[11px] font-black uppercase tracking-wider italic line-clamp-1">
-                                                                {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router'
-                                                                    ? (exp.renewal_data?.location || exp.wifi_plan?.location || 'Infrastructure')
-                                                                    : String(exp.cityLocation ?? '').substring(0, 10).toUpperCase()}
-                                                            </span>
-                                                        </div>
-                                                    </td>
-                                                    <td className="px-2 md:px-6 py-5">
-                                                        <div className="flex items-center gap-1.5 md:gap-2 text-[#475569] mb-1">
-                                                            <FiCalendar className="text-[#0085db] shrink-0" size={14} />
-                                                            <span className="text-[10px] md:text-[12px] font-black uppercase tracking-tighter whitespace-nowrap">
-                                                                {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router'
-                                                                    ? (exp.date ? format(new Date(exp.date), 'dd MMM yyyy') : 'N/A')
-                                                                    : (exp.startDate && exp.endDate 
-                                                                        ? `${format(new Date(exp.startDate), 'dd MMM')} - ${format(new Date(exp.endDate), 'dd MMM')}`
-                                                                        : 'N/A')}
-                                                            </span>
-                                                        </div>
-                                                        <span className="text-[#64748B] text-[9px] md:text-[11px] font-black uppercase tracking-widest bg-[#F8FAFC] px-1.5 md:px-2 py-0.5 rounded-md border border-[#E2E8F0] whitespace-nowrap">
-                                                            {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router' 
-                                                                ? 'Renewal' 
-                                                                : `${(exp.duration && exp.duration !== 'undefined') ? exp.duration : calculateDuration(exp.startDate || exp.start_date, exp.endDate || exp.end_date)} Days`}
+                        ) : <table className="w-full text-left border-collapse min-w-full">
+                            <thead className="bg-[#0085db]">
+                                <tr>
+                                    <th className="px-4 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider w-[40%] md:w-auto">Expense Report</th>
+                                    <th className="px-2 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider w-[30%] md:w-auto">Duration</th>
+                                    {!isMobile && (
+                                        <th className="px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-right">Total Value</th>
+                                    )}
+                                    <th className="px-4 md:px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-center w-[30%] md:w-auto">Status</th>
+                                    {!isMobile && (
+                                        <th className="px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-center">Bill Sent</th>
+                                    )}
+                                    {!isTabletOrMobile && (
+                                        <th className="px-6 py-4 text-[12px] font-bold text-white uppercase tracking-wider text-right">Actions</th>
+                                    )}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filteredExpenses.map((exp) => {
+                                    const status = getStatusStyles(exp.status);
+                                    const isExpanded = expandedRow === exp.id;
+                                    return (
+                                        <React.Fragment key={exp.id}>
+                                            <tr
+                                                className={`group hover:bg-page/40 transition-colors border-b border-eef0f8 ${isTabletOrMobile ? 'cursor-pointer' : 'md:cursor-default'} ${isExpanded ? 'bg-page/20' : 'last:border-0'}`}
+                                                onClick={() => { if (isTabletOrMobile) toggleRow(exp.id); }}
+                                            >
+                                                <td className="px-4 md:px-6 py-5">
+                                                    <div>
+                                                        <p className="text-[12px] md:text-[13px] font-black text-card-text group-hover:text-[#0085db] transition-all uppercase leading-tight mb-1 break-words line-clamp-2">
+                                                            {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router' ? `${exp.category} Renewal` : (exp.title || 'Expense Report')}
+                                                        </p>
+                                                        <span className="text-[#64748B] text-[10px] md:text-[11px] font-black uppercase tracking-wider italic line-clamp-1">
+                                                            {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router'
+                                                                ? (exp.renewal_data?.location || exp.wifi_plan?.location || 'Infrastructure')
+                                                                : String(exp.cityLocation ?? '').substring(0, 10).toUpperCase()}
                                                         </span>
-                                                    </td>
-                                                    <td className="hidden md:table-cell px-6 py-5 text-right">
+                                                    </div>
+                                                </td>
+                                                <td className="px-2 md:px-6 py-5">
+                                                    <div className="flex items-center gap-1.5 md:gap-2 text-[#475569] mb-1">
+                                                        <FiCalendar className="text-[#0085db] shrink-0" size={14} />
+                                                        <span className="text-[10px] md:text-[12px] font-black uppercase tracking-tighter whitespace-nowrap">
+                                                            {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router'
+                                                                ? (exp.date ? format(new Date(exp.date), 'dd MMM yyyy') : 'N/A')
+                                                                : (exp.startDate && exp.endDate
+                                                                    ? `${format(new Date(exp.startDate), 'dd MMM')} - ${format(new Date(exp.endDate), 'dd MMM')}`
+                                                                    : 'N/A')}
+                                                        </span>
+                                                    </div>
+                                                    <span className="text-[#64748B] text-[9px] md:text-[11px] font-black uppercase tracking-widest bg-[#F8FAFC] px-1.5 md:px-2 py-0.5 rounded-md border border-[#E2E8F0] whitespace-nowrap">
+                                                        {exp.category === 'Mobile SIM' || exp.category === 'Wifi Router'
+                                                            ? 'Renewal'
+                                                            : `${(exp.duration && exp.duration !== 'undefined') ? exp.duration : calculateDuration(exp.startDate || exp.start_date, exp.endDate || exp.end_date)} Days`}
+                                                    </span>
+                                                </td>
+                                                {!isMobile && (
+                                                    <td className="px-6 py-5 text-right">
                                                         <span className="text-[14px] font-extrabold text-card-text">
                                                             ₹{Number(exp.totalAmount || exp.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                         </span>
                                                     </td>
-                                                    <td className="px-4 md:px-6 py-5">
-                                                        <div className="flex items-center justify-between md:justify-center gap-1">
-                                                            <span className={`px-1.5 py-1 md:px-2.5 md:py-1 rounded-md text-[9px] md:text-[10px] font-bold uppercase tracking-wider border ${status.border} ${status.text} ${status.bg} text-center md:whitespace-nowrap lead-none min-w-[50px]`}>
-                                                                {status.label}
-                                                            </span>
-                                                            <div className="md:hidden text-[#94A3B8] shrink-0">
+                                                )}
+                                                <td className="px-4 md:px-6 py-5">
+                                                    <div className="flex items-center justify-between md:justify-center gap-1">
+                                                        <span className={`px-1.5 py-1 md:px-2.5 md:py-1 rounded-md text-[9px] md:text-[10px] font-bold uppercase tracking-wider border ${status.border} ${status.text} ${status.bg} text-center md:whitespace-nowrap lead-none min-w-[50px]`}>
+                                                            {status.label}
+                                                        </span>
+                                                        {isTabletOrMobile && (
+                                                            <div className="text-[#94A3B8] shrink-0">
                                                                 {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
                                                             </div>
-                                                        </div>
-                                                    </td>
-                                                    <td className="hidden md:table-cell px-6 py-5 text-center">
+                                                        )}
+                                                    </div>
+                                                </td>
+                                                {!isMobile && (
+                                                    <td className="px-6 py-5 text-center">
                                                         {exp.status === 'pending_payment' ? (
-                                                            <label className="inline-flex items-center gap-2 cursor-pointer">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={exp.billSent === 'Sent'}
-                                                                    onChange={(e) => {
-                                                                        e.stopPropagation();
-                                                                        handleToggleBillSent(exp);
-                                                                    }}
-                                                                    className="w-4 h-4 accent-[#0085db]"
-                                                                />
-                                                                <span className="text-[11px] font-black uppercase tracking-wider">
-                                                                    {getBillSentLabel(exp.billSent)}
-                                                                </span>
-                                                            </label>
+                                                            <div className="flex flex-col items-center gap-1">
+                                                                <label className="inline-flex items-center gap-2 cursor-pointer">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={exp.billSent === 'Sent'}
+                                                                        onChange={(e) => {
+                                                                            e.stopPropagation();
+                                                                            handleToggleBillSent(exp);
+                                                                        }}
+                                                                        className="w-4 h-4 accent-[#0085db]"
+                                                                    />
+                                                                    <span className="text-[11px] font-black uppercase tracking-wider">
+                                                                        {getBillSentLabel(exp.billSent)}
+                                                                    </span>
+                                                                </label>
+                                                                {exp.billSent === 'Sent' && (
+                                                                    <div className="flex flex-col items-center gap-0.5 mt-1">
+                                                                        {exp.courierBillPath && (
+                                                                            <a href={`${API_BASE_URL}${exp.courierBillPath}`}
+                                                                                target="_blank"
+                                                                                rel="noopener noreferrer"
+                                                                                onClick={(e) => e.stopPropagation()}
+                                                                                className="text-[10px] font-bold text-[#0085db] underline"
+                                                                            >
+                                                                                View Bill
+                                                                            </a>
+                                                                        )}
+                                                                        {exp.trackId && (
+                                                                            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                                                                                Track ID: {exp.trackId}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+                                                            </div>
                                                         ) : (
                                                             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
                                                                 {getBillSentLabel(exp.billSent)}
                                                             </span>
                                                         )}
                                                     </td>
-                                                    <td className="hidden md:table-cell px-6 py-5 text-right">
+                                                )}
+                                                {!isTabletOrMobile && (
+                                                    <td className="px-6 py-5 text-right">
                                                         <div className="flex items-center justify-end gap-2">
                                                             <button
                                                                 onClick={(e) => { e.stopPropagation(); navigate(`/my_expenses/${exp.id}`); }}
@@ -531,46 +726,73 @@ const ViewExpenses = () => {
                                                             </button>
                                                         </div>
                                                     </td>
-                                                </tr>
-                                                {/* Mobile Expanded Row */}
-                                                {isExpanded && (
-                                                    <tr className="md:hidden bg-slate-50 border-b border-eef0f8 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
-                                                        <td colSpan={3} className="px-4 py-4">
+                                                )}
+                                            </tr>
+                                            {/* Tablet/Mobile Expanded Row */}
+                                            {
+                                                isTabletOrMobile && isExpanded && (
+                                                    <tr className="bg-slate-50 border-b border-eef0f8 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
+                                                        <td colSpan={isMobile ? 3 : 5} className="px-4 py-4">
                                                             <div className="flex flex-col gap-3">
-                                                                {/* Total Value Mobile */}
-                                                                <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
-                                                                    <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Total Value</span>
-                                                                    <span className="text-[14px] font-extrabold text-[#1E293B]">
-                                                                        ₹{Number(exp.totalAmount || exp.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                                    </span>
-                                                                </div>
-
-                                                                {/* Bill Sent Mobile */}
-                                                                <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
-                                                                    <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Bill Sent</span>
-                                                                    {exp.status === 'pending_payment' ? (
-                                                                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={exp.billSent === 'Sent'}
-                                                                                onChange={(e) => {
-                                                                                    e.stopPropagation();
-                                                                                    handleToggleBillSent(exp);
-                                                                                }}
-                                                                                className="w-4 h-4 accent-[#0085db]"
-                                                                            />
-                                                                            <span className="text-[11px] font-black uppercase tracking-wider text-[#1E293B]">
-                                                                                {getBillSentLabel(exp.billSent)}
-                                                                            </span>
-                                                                        </label>
-                                                                    ) : (
-                                                                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
-                                                                            {getBillSentLabel(exp.billSent)}
+                                                                {/* Total Value for Mobile only */}
+                                                                {isMobile && (
+                                                                    <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
+                                                                        <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Total Value</span>
+                                                                        <span className="text-[14px] font-extrabold text-[#1E293B]">
+                                                                            ₹{Number(exp.totalAmount || exp.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                                         </span>
-                                                                    )}
-                                                                </div>
+                                                                    </div>
+                                                                )}
 
-                                                                {/* Actions Mobile */}
+                                                                {/* Bill Sent for Mobile only */}
+                                                                {isMobile && (
+                                                                    <div className="flex flex-col gap-1 bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
+                                                                        <div className="flex justify-between items-center">
+                                                                            <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Bill Sent</span>
+                                                                            {exp.status === 'pending_payment' ? (
+                                                                                <label className="inline-flex items-center gap-2 cursor-pointer">
+                                                                                    <input
+                                                                                        type="checkbox"
+                                                                                        checked={exp.billSent === 'Sent'}
+                                                                                        onChange={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            handleToggleBillSent(exp);
+                                                                                        }}
+                                                                                        className="w-4 h-4 accent-[#0085db]"
+                                                                                    />
+                                                                                    <span className="text-[11px] font-black uppercase tracking-wider text-[#1E293B]">
+                                                                                        {getBillSentLabel(exp.billSent)}
+                                                                                    </span>
+                                                                                </label>
+                                                                            ) : (
+                                                                                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">
+                                                                                    {getBillSentLabel(exp.billSent)}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        {exp.billSent === 'Sent' && (exp.courierBillPath || exp.trackId) && (
+                                                                            <div className="flex justify-between items-center pt-1 border-t border-slate-100">
+                                                                                {exp.courierBillPath && (
+                                                                                    <a href={toPublicUploadUrl(exp.courierBillPath)}
+                                                                                        target="_blank"
+                                                                                        rel="noopener noreferrer"
+                                                                                        onClick={(e) => e.stopPropagation()}
+                                                                                        className="text-[10px] font-bold text-[#0085db] underline"
+                                                                                    >
+                                                                                        View Bill
+                                                                                    </a>
+                                                                                )}
+                                                                                {exp.trackId && (
+                                                                                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">
+                                                                                        Track ID: {exp.trackId}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Actions (Always shown in expand below 1000px) */}
                                                                 <div className="flex justify-end items-center gap-2 mt-2">
                                                                     <button
                                                                         onClick={() => navigate(`/my_expenses/${exp.id}`)}
@@ -596,13 +818,14 @@ const ViewExpenses = () => {
                                                             </div>
                                                         </td>
                                                     </tr>
-                                                )}
-                                            </React.Fragment>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        )}
+                                                )
+                                            }
+                                        </React.Fragment>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                        }
                     </div>
 
                     {/* Footer / Pagination Placeholder */}
@@ -630,8 +853,93 @@ const ViewExpenses = () => {
                     <BillSentAnalyticsCard expenses={filteredExpenses} />
                     <PendingDonutAnalyticsCard expenses={filteredExpenses} />
                 </div>
+
+                {billSentModal.open && (
+                    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[400] p-4 animate-in fade-in duration-200">
+                        <div className="bg-white rounded-[32px] max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden">
+                            <div className="p-8 border-b border-slate-100 bg-slate-50/50">
+                                <h3 className="text-xl font-black text-[#1E293B] uppercase tracking-tight">Mark Bill as Sent</h3>
+                                <p className="text-slate-500 text-sm font-medium mt-1">
+                                    Upload the courier bill for this expense. You can also add a tracking ID.
+                                </p>
+                            </div>
+
+                            <div className="p-8 space-y-6">
+                                <div className="space-y-2">
+                                    <label className="text-[11px] font-black text-[#64748B] uppercase tracking-widest ml-1">
+                                        Courier Bill <span className="text-red-500">*</span>
+                                    </label>
+                                    <label className="flex flex-col items-center justify-center gap-2 h-32 border-2 border-dashed border-slate-200 rounded-2xl cursor-pointer hover:border-[#0085db]/40 hover:bg-blue-50/30 transition-all">
+                                        <FiFileText size={28} className="text-slate-300" />
+                                        <span className="text-[12px] font-bold text-slate-500">
+                                            {courierBillFile ? courierBillFile.name : 'Click to upload courier bill'}
+                                        </span>
+                                        <input
+                                            type="file"
+                                            accept="image/*,.pdf"
+                                            className="hidden"
+                                            onChange={(e) => setCourierBillFile(e.target.files?.[0] || null)}
+                                        />
+                                    </label>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <label className="text-[11px] font-black text-[#64748B] uppercase tracking-widest ml-1">
+                                        Track ID (Optional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={trackId}
+                                        onChange={(e) => setTrackId(e.target.value)}
+                                        placeholder="e.g., DTDC123456789"
+                                        className="w-full h-[52px] px-5 bg-slate-50 border border-slate-200 rounded-2xl text-[14px] font-bold text-[#1E293B] outline-none focus:border-[#0085db] focus:bg-white transition-all"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="p-8 pt-0 flex gap-4">
+                                <button
+                                    onClick={() => { setBillSentModal({ open: false, expense: null }); setCourierBillFile(null); setTrackId(''); }}
+                                    disabled={submittingBillSent}
+                                    className="flex-1 h-14 bg-slate-100 text-slate-600 rounded-2xl text-[13px] font-black uppercase tracking-widest hover:bg-slate-200 transition-all disabled:opacity-50"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleBillSentModalSubmit}
+                                    disabled={submittingBillSent}
+                                    className="flex-[1.5] h-14 bg-[#0085db] text-white rounded-2xl text-[13px] font-black uppercase tracking-widest hover:bg-[#0070c0] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                                >
+                                    {submittingBillSent ? 'Uploading...' : 'Confirm Sent'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {confirmDialog.open && (
+                    <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-[500]">
+                        <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl">
+                            <p className="text-[14px] font-semibold text-[#1E293B] mb-6">{confirmDialog.message}</p>
+                            <div className="flex gap-3">
+                                <button
+                                    onClick={() => setConfirmDialog({ open: false, message: '', onConfirm: null })}
+                                    className="flex-1 h-11 bg-slate-100 rounded-xl font-bold text-slate-600"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={confirmDialog.onConfirm}
+                                    className="flex-1 h-11 bg-red-500 text-white rounded-xl font-bold"
+                                >
+                                    Confirm
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
             </div>
-        </div>
+        </div >
     );
 };
 

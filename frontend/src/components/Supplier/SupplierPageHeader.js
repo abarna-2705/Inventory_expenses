@@ -21,7 +21,7 @@ const SupplierPageHeader = ({
             justifyContent: 'space-between', 
             alignItems: { xs: 'flex-start', md: 'center' }, 
             gap: { xs: 3, md: 2 },
-            mb: { xs: 4, md: 3 }, 
+            mb: { xs: 2, md: 3 }, 
             mt: { xs: 2, md: 3 } 
         }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 2, md: 2.5 } }}>

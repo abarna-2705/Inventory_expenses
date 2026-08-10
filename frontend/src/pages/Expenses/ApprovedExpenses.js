@@ -5,41 +5,42 @@ import { format } from 'date-fns';
 import { useMemo } from 'react';
 import {
     FiCheckCircle, FiDollarSign, FiClock, FiEye, FiDownload, FiSearch,
-    FiCalendar, FiUser, FiUsers, FiLayers, FiCheck, FiChevronDown, FiChevronUp
+    FiCalendar, FiUser, FiUsers, FiLayers, FiCheck, FiChevronDown, FiChevronUp, FiRepeat
 } from 'react-icons/fi';
 import { expensesAPI, userAPI } from '../../services/api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
 import { getInitials } from '../../utils/avatar';
+import { useMediaQuery } from '@mui/material';
 
 // ---------- Analytics helpers ----------
-const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const USER_PALETTE = [
-    '#6979f8','#f59e0b','#16a34a','#FFB399','#ef4444',
-    '#8b5cf6','#14b8a6','#f97316','#e879f9','#22d3ee',
+    '#6979f8', '#f59e0b', '#16a34a', '#FFB399', '#ef4444',
+    '#8b5cf6', '#14b8a6', '#f97316', '#e879f9', '#22d3ee',
 ];
 
 const CATEGORY_KEYS = {
-    Transportation:    ['airTravel','autoRickshaw','busTravel','trainTravel'],
-    Food:              ['breakfast','dinner','juice','lunch','snacks','teaCoffee','waterBottle'],
-    Accommodation:     ['hotelRoomRent'],
-    'Local Travel':    ['auto','bike','bus','cab','localTrain','metro','taxi'],
-    Miscellaneous:     ['courier','stationary','entertainment','internetCharges'],
-    Other:             ['other','petrol','parking','toll'],
+    Transportation: ['airTravel', 'autoRickshaw', 'busTravel', 'trainTravel'],
+    Food: ['breakfast', 'dinner', 'juice', 'lunch', 'snacks', 'teaCoffee', 'waterBottle'],
+    Accommodation: ['hotelRoomRent'],
+    'Local Travel': ['auto', 'bike', 'bus', 'cab', 'localTrain', 'metro', 'taxi'],
+    Miscellaneous: ['courier', 'stationary', 'entertainment', 'internetCharges'],
+    Other: ['other', 'petrol', 'parking', 'toll'],
 };
 
 const CATEGORY_COLORS = {
     Transportation: '#6979f8',
-    Food:           '#f59e0b',
-    Accommodation:  '#FFB399',
+    Food: '#f59e0b',
+    Accommodation: '#FFB399',
     'Local Travel': '#16a34a',
-    Miscellaneous:  '#e879f9',
-    Other:          '#9ca3af',
+    Miscellaneous: '#e879f9',
+    Other: '#9ca3af',
 };
 
 // Ordered list so donut + legend are always in the same sequence
-const CATEGORY_ORDER = ['Transportation','Food','Accommodation','Local Travel','Miscellaneous','Other'];
+const CATEGORY_ORDER = ['Transportation', 'Food', 'Accommodation', 'Local Travel', 'Miscellaneous', 'Other'];
 
 const getCategoryAmountsFromExpense = (expense) => {
     // Use pre-aggregated categoryAmounts from backend (ExtractedExpense grouping)
@@ -47,18 +48,18 @@ const getCategoryAmountsFromExpense = (expense) => {
         return { ...expense.categoryAmounts };
     }
     // Fallback: legacy Expense model with dailyExpenses JSON
-    const result = { Transportation:0, Food:0, Accommodation:0, 'Local Travel':0, Miscellaneous:0, Other:0 };
+    const result = { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 };
     const daily = Array.isArray(expense.dailyExpenses) ? expense.dailyExpenses : [];
     let foundAny = false;
     daily.forEach(day => {
         const expMap = day.expenses || {};
         Object.entries(expMap).forEach(([key, val]) => {
             const amount = Array.isArray(val)
-                ? val.reduce((s,v) => s + (Number(v?.amount) || 0), 0)
+                ? val.reduce((s, v) => s + (Number(v?.amount) || 0), 0)
                 : Number(val?.amount) || 0;
             if (amount > 0) {
                 foundAny = true;
-                const cat = Object.entries(CATEGORY_KEYS).find(([,keys]) => keys.includes(key))?.[0] || 'Other';
+                const cat = Object.entries(CATEGORY_KEYS).find(([, keys]) => keys.includes(key))?.[0] || 'Other';
                 result[cat] += amount;
             }
         });
@@ -92,7 +93,7 @@ const MonthlyBarChart = ({ expenses }) => {
     const availableYears = [...new Set(expenses.map(e => {
         const d = new Date(e.startDate);
         return isNaN(d) ? null : d.getFullYear();
-    }).filter(Boolean))].sort((a,b) => b - a);
+    }).filter(Boolean))].sort((a, b) => b - a);
     const years = availableYears.length ? availableYears : [currentYear];
 
     const [selectedYear, setSelectedYear] = React.useState(years[0]);
@@ -100,7 +101,7 @@ const MonthlyBarChart = ({ expenses }) => {
     const data = buildMonthlyUserData(expenses, selectedYear);
     const totalForYear = expenses
         .filter(e => new Date(e.created_at || e.createdAt || e.startDate).getFullYear() === selectedYear)
-        .reduce((s,e) => s + (e.totalAmount || 0), 0);
+        .reduce((s, e) => s + (e.totalAmount || 0), 0);
 
     // Collect unique user names for bars
     const userNames = [...new Set(
@@ -109,15 +110,15 @@ const MonthlyBarChart = ({ expenses }) => {
             .map(e => e.user ? `${e.user.firstName}` : 'Unknown')
     )];
 
-    const formatY = (v) => v >= 1000 ? `?${(v/1000).toFixed(0)}k` : `?${v}`;
+    const formatY = (v) => v >= 1000 ? `?${(v / 1000).toFixed(0)}k` : `?${v}`;
 
     const CustomTooltip = ({ active, payload, label }) => {
         if (!active || !payload?.length) return null;
-        const total = payload.reduce((s,p) => s + (p.value || 0), 0);
+        const total = payload.reduce((s, p) => s + (p.value || 0), 0);
         return (
             <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-4 min-w-[160px]">
                 <p className="text-[11px] font-black text-[#64748B] uppercase tracking-widest mb-2">{label}</p>
-                {payload.map((p,i) => p.value > 0 && (
+                {payload.map((p, i) => p.value > 0 && (
                     <div key={i} className="flex items-center justify-between gap-3 mb-1">
                         <div className="flex items-center gap-1.5">
                             <div className="w-2.5 h-2.5 rounded-full" style={{ background: p.fill }}></div>
@@ -173,7 +174,7 @@ const MonthlyBarChart = ({ expenses }) => {
                         <ReTooltip content={<CustomTooltip />} cursor={{ fill: '#F8FAFC' }} />
                         {userNames.map((name, i) => (
                             <Bar key={name} dataKey={name} stackId="a" fill={USER_PALETTE[i % USER_PALETTE.length]}
-                                radius={i === userNames.length - 1 ? [6,6,0,0] : [0,0,0,0]} />
+                                radius={i === userNames.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]} />
                         ))}
                     </BarChart>
                 </ResponsiveContainer>
@@ -183,13 +184,13 @@ const MonthlyBarChart = ({ expenses }) => {
 };
 
 const CategoryDonutChart = ({ expenses }) => {
-    const totals = { Transportation:0, Food:0, Accommodation:0, 'Local Travel':0, Miscellaneous:0, Other:0 };
+    const totals = { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 };
     expenses.forEach(exp => {
         const cats = getCategoryAmountsFromExpense(exp);
         Object.keys(totals).forEach(k => { totals[k] += cats[k] || 0; });
     });
 
-    const grandTotal = Object.values(totals).reduce((s,v) => s + v, 0);
+    const grandTotal = Object.values(totals).reduce((s, v) => s + v, 0);
     // Keep defined order, only show categories that have a value
     const data = CATEGORY_ORDER
         .map(name => ({ name, value: totals[name] || 0 }))
@@ -205,7 +206,7 @@ const CategoryDonutChart = ({ expenses }) => {
         return (
             <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central"
                 style={{ fontSize: 10, fontWeight: 800 }}>
-                {`${(percent*100).toFixed(0)}%`}
+                {`${(percent * 100).toFixed(0)}%`}
             </text>
         );
     };
@@ -217,7 +218,7 @@ const CategoryDonutChart = ({ expenses }) => {
         return (
             <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-3">
                 <p className="text-[12px] font-black text-[#1E293B]">{name}</p>
-                <p className="text-[13px] font-black mt-0.5" style={{ color: CATEGORY_COLORS[name] }}>?{value.toLocaleString()}</p>
+                <p className="text-[13px] font-black mt-0.5" style={{ color: CATEGORY_COLORS[name] }}>₹{value.toLocaleString()}</p>
                 <p className="text-[10px] font-bold text-[#94A3B8] mt-0.5">{pct}% of total</p>
             </div>
         );
@@ -261,7 +262,7 @@ const CategoryDonutChart = ({ expenses }) => {
                         </ResponsiveContainer>
                         {/* Centre label */}
                         <div className="absolute bottom-0 left-1/2 -translate-x-1/2 text-center pb-1">
-                            <p className="text-[22px] font-black text-[#1E293B] leading-none">?{grandTotal >= 1000 ? `${(grandTotal/1000).toFixed(1)}k` : grandTotal}</p>
+                            <p className="text-[22px] font-black text-[#1E293B] leading-none">₹{grandTotal >= 1000 ? `${(grandTotal / 1000).toFixed(1)}k` : grandTotal}</p>
                             <p className="text-[9px] font-black text-[#94A3B8] uppercase tracking-widest">Total</p>
                         </div>
                     </div>
@@ -278,7 +279,7 @@ const CategoryDonutChart = ({ expenses }) => {
                                             <span className="text-[13px] font-bold text-[#475569]">{name}</span>
                                         </div>
                                         <div className="flex items-center gap-3">
-                                            <span className="text-[13px] font-black" style={{ color: CATEGORY_COLORS[name] }}>?{value.toLocaleString()}</span>
+                                            <span className="text-[13px] font-black" style={{ color: CATEGORY_COLORS[name] }}>₹{value.toLocaleString()}</span>
                                             <span className="text-[11px] font-bold text-[#94A3B8] w-8 text-right">{pct}%</span>
                                         </div>
                                     </div>
@@ -308,14 +309,14 @@ const UserWiseSpending = ({ expenses }) => {
     const aggregatedData = useMemo(() => {
         const now = new Date();
         const currentYear = now.getFullYear();
-        
+
         // Base filters
         let filtered = [];
-        
+
         if (timeRange === 'day') {
             const startOfToday = new Date(currentYear, now.getMonth(), now.getDate());
             filtered = expenses.filter(e => new Date(e.startDate) >= startOfToday);
-        } 
+        }
         else if (timeRange === 'week') {
             // Find start of current week (Monday)
             const d = new Date(now);
@@ -329,19 +330,19 @@ const UserWiseSpending = ({ expenses }) => {
                 const isInWeek = ed >= startOfWeek;
                 if (!isInWeek) return false;
                 if (selectedDay === null) return true;
-                
+
                 // selectedDay is 1-7 (Mon-Sun)
                 // ed.getDay() is 0-6 (Sun-Sat)
                 const jsDay = ed.getDay() === 0 ? 7 : ed.getDay();
                 return jsDay === selectedDay;
             });
-        } 
+        }
         else if (timeRange === 'month') {
             filtered = expenses.filter(e => {
                 const ed = new Date(e.startDate);
                 return ed.getMonth() === selectedMonth && ed.getFullYear() === currentYear;
             });
-        } 
+        }
         else if (timeRange === 'year') {
             filtered = expenses.filter(e => new Date(e.startDate).getFullYear() === currentYear);
         }
@@ -381,9 +382,8 @@ const UserWiseSpending = ({ expenses }) => {
                                     if (r !== 'month') setSelectedMonth(new Date().getMonth());
                                     if (r !== 'week') setSelectedDay(null);
                                 }}
-                                className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all ${
-                                    timeRange === r ? 'bg-white text-[#0085db] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
-                                }`}
+                                className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all ${timeRange === r ? 'bg-white text-[#0085db] shadow-sm' : 'text-[#64748B] hover:text-[#1E293B]'
+                                    }`}
                             >
                                 {r}
                             </button>
@@ -398,9 +398,8 @@ const UserWiseSpending = ({ expenses }) => {
                             <button
                                 key={m}
                                 onClick={() => setSelectedMonth(idx)}
-                                className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${
-                                    selectedMonth === idx ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
-                                }`}
+                                className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${selectedMonth === idx ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
+                                    }`}
                             >
                                 {m}
                             </button>
@@ -412,9 +411,8 @@ const UserWiseSpending = ({ expenses }) => {
                     <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar">
                         <button
                             onClick={() => setSelectedDay(null)}
-                            className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${
-                                selectedDay === null ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
-                            }`}
+                            className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${selectedDay === null ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
+                                }`}
                         >
                             All Week
                         </button>
@@ -422,9 +420,8 @@ const UserWiseSpending = ({ expenses }) => {
                             <button
                                 key={d}
                                 onClick={() => setSelectedDay(idx + 1)}
-                                className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${
-                                    selectedDay === (idx + 1) ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
-                                }`}
+                                className={`shrink-0 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider transition-all ${selectedDay === (idx + 1) ? 'bg-[#0085db] text-white shadow-md' : 'bg-slate-50 text-slate-400 hover:bg-slate-100'
+                                    }`}
                             >
                                 {d}
                             </button>
@@ -454,7 +451,7 @@ const UserWiseSpending = ({ expenses }) => {
                                     <span className="text-[13px] font-black text-[#1E293B]">Rs. {user.total.toLocaleString()}</span>
                                 </div>
                                 <div className="h-2 rounded-full bg-[#F4F6FA] overflow-hidden">
-                                    <div 
+                                    <div
                                         className="h-full rounded-full bg-[#0085db] transition-all duration-1000 ease-out"
                                         style={{ width: `${pct}%`, opacity: 0.3 + (pct / 100) * 0.7 }}
                                     />
@@ -519,6 +516,8 @@ const ToggleSwitch = ({ activeMode, setMode, leftLabel, rightLabel, leftMode, ri
 };
 
 const ApprovedExpenses = () => {
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1145px)');
     const [expenses, setExpenses] = useState([]);
     const [filteredExpenses, setFilteredExpenses] = useState([]);
     const [users, setUsers] = useState([]);
@@ -531,6 +530,37 @@ const ApprovedExpenses = () => {
     const [expandedRow, setExpandedRow] = useState(null);
     const navigate = useNavigate();
     const authUser = useSelector((state) => state.auth.user);
+    const [isToggleCompact, setIsToggleCompact] = useState(() => window.innerWidth < 310);
+
+    useEffect(() => {
+        const check = () => setIsToggleCompact(window.innerWidth < 310);
+        check();
+        window.addEventListener('resize', check);
+        return () => window.removeEventListener('resize', check);
+    }, []);
+
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'name' | 'date' | 'amount'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    useEffect(() => {
+        const check = () => setIsToggleCompact(window.innerWidth < 310);
+        check();
+        window.addEventListener('resize', check);
+        return () => window.removeEventListener('resize', check);
+    }, []);
 
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
@@ -639,6 +669,28 @@ const ApprovedExpenses = () => {
         return daily.reduce((sum, day) => sum + (day.dailyTotal || 0), 0);
     };
 
+    const sortedExpenses = useMemo(() => {
+        const arr = [...filteredExpenses];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'name') {
+                const nameA = a.user ? `${a.user.firstName} ${a.user.lastName}` : '';
+                const nameB = b.user ? `${b.user.firstName} ${b.user.lastName}` : '';
+                cmp = nameA.localeCompare(nameB);
+            } else if (sortBy === 'amount') {
+                cmp = (Number(a.totalAmount) || 0) - (Number(b.totalAmount) || 0);
+            } else if (sortBy === 'purpose') {
+                cmp = String(a.tripPurpose || '').localeCompare(String(b.tripPurpose || ''));
+            } else { // 'date' — sorts by trip start date
+                const dateA = new Date(a.startDate || 0);
+                const dateB = new Date(b.startDate || 0);
+                cmp = dateA - dateB;
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [filteredExpenses, sortBy, sortOrder]);
+
     const isAccountsManager = authUser?.role === 'MANAGER' && authUser?.department === 'Accounts';
     const isDeptManager = authUser?.role === 'MANAGER' && authUser?.department !== 'Accounts';
     const isAccountsStaff = authUser?.role === 'STAFF' && authUser?.department === 'Accounts';
@@ -680,21 +732,21 @@ const ApprovedExpenses = () => {
     let kpiCards;
     if (isGlobalView) {
         kpiCards = [
-            { title: 'Total Users', value: totalUsersCount || '�', icon: FiUsers, color: '#00c853' },
-            { title: 'Total Approved Amount', value: `?${totalApprovedAmount.toLocaleString()}`, icon: FiDollarSign, color: '#ffae1f' },
-            { title: 'This Month Amount', value: `?${currentMonthTotalAmount.toLocaleString()}`, icon: FiClock, color: '#5D87FF' },
+            { title: 'Total Users', value: totalUsersCount || '₹', icon: FiUsers, color: '#00c853' },
+            { title: 'Total Approved Amount', value: `₹${totalApprovedAmount.toLocaleString()}`, icon: FiDollarSign, color: '#ffae1f' },
+            { title: 'This Month Amount', value: `₹${currentMonthTotalAmount.toLocaleString()}`, icon: FiClock, color: '#5D87FF' },
         ];
     } else if (isDeptManager) {
         kpiCards = [
-            { title: 'Dept. Users', value: totalUsersCount || '�', icon: FiUsers, color: '#00c853' },
-            { title: 'Total Approved Amount', value: `?${deptTotalAmount.toLocaleString()}`, icon: FiDollarSign, color: '#ffae1f' },
-            { title: 'This Month Amount', value: `?${deptCurrentMonthAmount.toLocaleString()}`, icon: FiClock, color: '#5D87FF' },
+            { title: 'Dept. Users', value: totalUsersCount || '₹', icon: FiUsers, color: '#00c853' },
+            { title: 'Total Approved Amount', value: `₹${deptTotalAmount.toLocaleString()}`, icon: FiDollarSign, color: '#ffae1f' },
+            { title: 'This Month Amount', value: `₹${deptCurrentMonthAmount.toLocaleString()}`, icon: FiClock, color: '#5D87FF' },
         ];
     } else {
         // Regular Staff
         kpiCards = [
-            { title: 'Total Approved Amount', value: `?${myTotalAmount.toLocaleString()}`, icon: FiDollarSign, color: '#00c853' },
-            { title: 'This Month Amount', value: `?${myCurrentMonthAmount.toLocaleString()}`, icon: FiClock, color: '#ffae1f' },
+            { title: 'Total Approved Amount', value: `₹${myTotalAmount.toLocaleString()}`, icon: FiDollarSign, color: '#00c853' },
+            { title: 'This Month Amount', value: `₹${myCurrentMonthAmount.toLocaleString()}`, icon: FiClock, color: '#ffae1f' },
             { title: 'Total Approved', value: myExpenses.length, icon: FiCheckCircle, color: '#5D87FF' },
         ];
     }
@@ -712,8 +764,8 @@ const ApprovedExpenses = () => {
             <div className="max-w-[1600px] mx-auto space-y-8">
                 {/* Page Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-                    <div className="flex items-center gap-6">
-                        <div className="w-24 h-24 flex items-center justify-center bg-transparent">
+                    <div className={`flex items-center ${isUltraCompact ? 'gap-3' : 'gap-6'}`}>
+                        <div className={`flex items-center justify-center bg-transparent ${isUltraCompact ? 'w-14 h-14' : 'w-24 h-24'}`}>
                             <img
                                 src="/assets/Approved Expenses.svg"
                                 className="w-full h-full object-contain"
@@ -721,8 +773,8 @@ const ApprovedExpenses = () => {
                             />
                         </div>
                         <div>
-                            <h1 className="text-[32px] md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none">Approved Expenses</h1>
-                            <p className="text-[#64748B] text-base md:text-lg font-medium mt-2">
+                            <h1 className={`${isUltraCompact ? 'text-[22px]' : 'text-[32px]'} md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none`}>Approved Expenses</h1>
+                            <p className={`${isUltraCompact ? 'text-[11px] mt-1' : 'text-base mt-2'} text-[#64748B] md:text-lg font-medium`}>
                                 A comprehensive list of all verified and approved expense reports.
                             </p>
                         </div>
@@ -817,14 +869,16 @@ const ApprovedExpenses = () => {
                                 </div>
 
                                 {authUser?.role === 'CEO' && (
-                                    <ToggleSwitch
-                                        activeMode={filterMode}
-                                        setMode={setFilterMode}
-                                        leftLabel="Other Employees"
-                                        rightLabel="Own Approved Expenses"
-                                        leftMode="others"
-                                        rightMode="mine"
-                                    />
+                                    <div className="w-full">
+                                        <ToggleSwitch
+                                            activeMode={filterMode}
+                                            setMode={setFilterMode}
+                                            leftLabel={isToggleCompact ? "Others" : "Other Employees"}
+                                            rightLabel={isToggleCompact ? "My Expenses" : "Own Approved Expenses"}
+                                            leftMode="others"
+                                            rightMode="mine"
+                                        />
+                                    </div>
                                 )}
 
                                 {(filterMode !== 'all' || selectedUser || searchTerm) && (
@@ -839,6 +893,59 @@ const ApprovedExpenses = () => {
                                         Clear All
                                     </button>
                                 )}
+
+                                {/* Sort dropdown */}
+                                <div className="relative shrink-0" ref={sortMenuRef}>
+                                    <button
+                                        onClick={() => setSortMenuOpen(prev => !prev)}
+                                        className="h-[60px] px-6 flex items-center gap-2 bg-white border border-[#E2E8F0] rounded-[16px] text-[13px] font-bold text-[#334155] hover:border-[#0085db] hover:text-[#0085db] transition-all"
+                                    >
+                                        <FiRepeat className="rotate-90" size={16} />
+                                        Sort
+                                        <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                    </button>
+
+                                    {sortMenuOpen && (
+                                        <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                            <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                            {[
+                                                { key: 'name', label: 'Employee Name' },
+                                                { key: 'date', label: 'Trip Start Date' },
+                                                { key: 'amount', label: 'Amount' },
+                                                { key: 'purpose', label: 'Purpose' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortBy(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+
+                                            <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                            {[
+                                                { key: 'asc', label: 'Ascending' },
+                                                { key: 'desc', label: 'Descending' },
+                                            ].map(opt => (
+                                                <button
+                                                    key={opt.key}
+                                                    onClick={() => setSortOrder(opt.key)}
+                                                    className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                >
+                                                    <span className="w-4 flex justify-center">
+                                                        {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                    </span>
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -863,42 +970,43 @@ const ApprovedExpenses = () => {
                             <table className="w-full text-left border-collapse min-w-full">
                                 <thead className="bg-[#0085db]">
                                     <tr>
-                                        <th className="px-4 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] w-[40%] md:w-auto">Employee</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em]">Purpose & Location</th>
-                                        <th className="px-2 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] w-[30%] md:w-auto">Period</th>
-                                        <th className="px-4 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] w-[30%] md:w-auto">Amount</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em]">Approval Details</th>
-                                        <th className="hidden md:table-cell px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] text-right">Actions</th>
+                                        <th className={`px-2 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] ${isUltraCompact ? 'w-[30%]' : 'w-[40%]'} md:w-auto`}>Employee</th>
+                                        <th className="px-2 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] hidden sm:table-cell">Purpose & Location</th>
+                                        <th className={`px-1 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] ${isUltraCompact ? 'w-[35%]' : 'w-[30%]'} md:w-auto`}>Period</th>
+                                        <th className={`px-2 md:px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] ${isUltraCompact ? 'w-[35%]' : 'w-[30%]'} md:w-auto`}>Amount</th>
+                                        <th className="hidden xl:table-cell px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em]">Approval Details</th>
+                                        <th className="hidden xl:table-cell px-8 py-5 text-[11px] font-black text-white uppercase tracking-[0.2em] text-right">Actions</th>
+                                        <th className="hidden sm:table-cell xl:hidden px-2 py-5 w-10" />
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredExpenses.map((expense) => {
+                                    {sortedExpenses.map((expense) => {
                                         const isExpanded = expandedRow === expense.id;
                                         return (
                                             <React.Fragment key={expense.id}>
-                                                <tr 
-                                                    className={`group hover:bg-slate-50/80 transition-all border-b border-[#F1F5F9] md:cursor-default cursor-pointer ${isExpanded ? 'bg-slate-50/50' : 'last:border-0'}`}
-                                                    onClick={() => { if (window.innerWidth < 768) toggleRow(expense.id); }}
+                                                <tr
+                                                    className={`group hover:bg-slate-50/80 transition-all border-b border-[#F1F5F9] cursor-pointer ${isExpanded ? 'bg-slate-50/50' : 'last:border-0'}`}
+                                                    onClick={() => { if (window.innerWidth < 1146) toggleRow(expense.id); }}
                                                 >
-                                                    <td className="px-4 md:px-8 py-6">
-                                                        <div className="flex items-center gap-2 md:gap-4">
+                                                    <td className={`py-6 ${isUltraCompact ? 'px-1' : 'px-4'} md:px-8`}>
+                                                        <div className={`flex items-center ${isUltraCompact ? 'gap-1' : 'gap-2'} md:gap-4`}>
                                                             <div className="relative shrink-0">
-                                                                <div className="w-10 h-10 md:w-12 md:h-12 rounded-2xl border-2 border-white shadow-md group-hover:scale-110 transition-transform duration-300 bg-[#0085db] text-white flex items-center justify-center text-[11px] md:text-[13px] font-black uppercase">
+                                                                <div className={`${isUltraCompact ? 'w-8 h-8' : 'w-10 h-10'} md:w-12 md:h-12 rounded-2xl border-2 border-white shadow-md group-hover:scale-110 transition-transform duration-300 bg-[#0085db] text-white flex items-center justify-center text-[11px] md:text-[13px] font-black uppercase`}>
                                                                     {getInitials(expense.user?.firstName, expense.user?.lastName)}
                                                                 </div>
-                                                                <div className="absolute -bottom-1 -right-1 w-3 h-3 md:w-5 md:h-5 bg-emerald-500 border-2 border-white rounded-full shadow-sm"></div>
+                                                                <div className={`absolute -bottom-1 -right-1 ${isUltraCompact ? 'w-2.5 h-2.5' : 'w-3 h-3 md:w-5 md:h-5'} bg-emerald-500 border-2 border-white rounded-full shadow-sm`}></div>
                                                             </div>
                                                             <div className="min-w-0">
-                                                                <p className="text-[12px] md:text-[14px] font-black text-card-text group-hover:text-[#0085db] transition-colors leading-tight truncate">
+                                                                <p className={`${isUltraCompact ? 'text-[10px]' : 'text-[12px]'} md:text-[14px] font-black text-card-text group-hover:text-[#0085db] transition-colors leading-tight truncate`}>
                                                                     {expense.user ? `${expense.user.firstName} ${expense.user.lastName}` : 'N/A'}
                                                                 </p>
-                                                                <span className="text-[#64748B] text-[9px] md:text-[10px] font-black uppercase tracking-widest mt-1 block truncate">
+                                                                <span className={`text-[#64748B] ${isUltraCompact ? 'text-[8px]' : 'text-[9px]'} md:text-[10px] font-black uppercase tracking-widest mt-1 block truncate`}>
                                                                     {expense.user?.department || 'N/A'}
                                                                 </span>
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="hidden md:table-cell px-8 py-6">
+                                                    <td className="hidden sm:table-cell px-4 md:px-8 py-6">
                                                         <div className="flex flex-col gap-1">
                                                             <div className="flex items-center gap-1.5 text-[#64748B]">
                                                                 <FiLayers size={12} className="text-[#94A3B8]" />
@@ -909,36 +1017,37 @@ const ApprovedExpenses = () => {
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="px-2 md:px-8 py-6">
+                                                    <td className={`py-6 ${isUltraCompact ? 'px-1' : 'px-2'} md:px-8`}>
                                                         <div className="space-y-1 md:space-y-2">
                                                             <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-2 text-[#475569]">
                                                                 <div className="hidden md:flex w-7 h-7 bg-slate-100 rounded-lg items-center justify-center">
                                                                     <FiCalendar className="text-[#0085db]" size={14} />
                                                                 </div>
-                                                                <span className="text-[10px] md:text-[12px] font-black uppercase tracking-tighter whitespace-nowrap">
+                                                                <span className={`${isUltraCompact ? 'text-[9px]' : 'text-[10px]'} md:text-[12px] font-black uppercase tracking-tighter whitespace-nowrap`}>
                                                                     <span className="md:hidden text-[#64748B] block text-[8px] opacity-70">Duration</span>
                                                                     {format(new Date(expense.startDate), 'dd MMM')} - {format(new Date(expense.endDate), 'dd MMM')}
                                                                 </span>
                                                             </div>
-                                                            <span className="inline-block text-[#64748B] text-[9px] md:text-[10px] font-black uppercase tracking-[0.1em] bg-slate-50 px-2 py-0.5 md:px-3 md:py-1 rounded-full border border-slate-100 whitespace-nowrap">
+                                                            <span className={`inline-block text-[#64748B] ${isUltraCompact ? 'text-[8px] px-1 py-0' : 'text-[9px] px-2 py-0.5'} md:text-[10px] font-black uppercase tracking-[0.1em] bg-slate-50 md:px-3 md:py-1 rounded-full border border-slate-100 whitespace-nowrap`}>
                                                                 {expense.duration} Days
                                                             </span>
                                                         </div>
                                                     </td>
-                                                    <td className="px-4 md:px-8 py-6">
-                                                        <div className="flex items-center justify-between md:justify-center gap-1">
+                                                    <td className={`py-6 ${isUltraCompact ? 'px-1' : 'px-4'} md:px-8`}>
+                                                        <div className="flex items-center justify-between gap-1">
                                                             <div className="flex flex-col">
-                                                                <span className="text-[14px] md:text-[16px] font-black text-[#0085db] whitespace-nowrap">
-                                                                    ?{expense.totalAmount.toLocaleString()}
+                                                                <span className={`${isUltraCompact ? 'text-[11px]' : 'text-[14px]'} md:text-[16px] font-black text-[#0085db] whitespace-nowrap`}>
+                                                                    ₹{expense.totalAmount.toLocaleString()}
                                                                 </span>
                                                                 <span className="hidden md:block text-[10px] font-black text-emerald-600 uppercase tracking-widest mt-1">Net Paid</span>
                                                             </div>
-                                                            <div className="md:hidden text-[#94A3B8] shrink-0">
+                                                            {/* Chevron: only for mobile (<640px) — mid-range uses separate th/td column */}
+                                                            <div className="sm:hidden text-[#94A3B8] shrink-0">
                                                                 {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="hidden md:table-cell px-8 py-6">
+                                                    <td className="hidden xl:table-cell px-8 py-6">
                                                         <div className="bg-[#F8FAFC] p-3 rounded-2xl border border-[#E2E8F0] w-fit">
                                                             <div className="flex items-center gap-3">
                                                                 <div className="w-8 h-8 rounded-xl bg-white shadow-sm flex items-center justify-center">
@@ -953,7 +1062,7 @@ const ApprovedExpenses = () => {
                                                             </div>
                                                         </div>
                                                     </td>
-                                                    <td className="hidden md:table-cell px-8 py-6 text-right">
+                                                    <td className="hidden xl:table-cell px-8 py-6 text-right">
                                                         <button
                                                             onClick={(e) => { e.stopPropagation(); navigate(`/my_expenses/${expense.id}`); }}
                                                             className="inline-flex items-center gap-3 px-6 py-3 bg-white text-[#0085db] border-2 border-slate-100 hover:border-[#0085db] hover:bg-[#0085db] hover:text-white rounded-2xl text-[11px] font-black transition-all uppercase tracking-widest group/btn shadow-sm active:scale-95"
@@ -962,14 +1071,20 @@ const ApprovedExpenses = () => {
                                                             Details
                                                         </button>
                                                     </td>
+                                                    {/* Chevron td: visible sm to xl (640px–1279px) */}
+                                                    <td className="hidden sm:table-cell xl:hidden px-2 py-6 text-center w-10">
+                                                        <div className="text-[#94A3B8]">
+                                                            {isExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
+                                                        </div>
+                                                    </td>
                                                 </tr>
-                                                {/* Mobile Expanded Row */}
+                                                {/* Expanded Row — shows for both mobile (<768px) and mid-range (768px-1145px) */}
                                                 {isExpanded && (
-                                                    <tr className="md:hidden bg-slate-50 border-b border-eef0f8 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
-                                                        <td colSpan={3} className="px-4 py-4">
+                                                    <tr className="xl:hidden bg-slate-50 border-b border-eef0f8 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
+                                                        <td colSpan={5} className="px-4 py-4">
                                                             <div className="flex flex-col gap-3">
-                                                                {/* Purpose & Location Mobile */}
-                                                                <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
+                                                                {/* Purpose & Location — only shown in expand for mobile (hidden sm+) */}
+                                                                <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-100 shadow-sm sm:hidden">
                                                                     <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Purpose</span>
                                                                     <div className="text-right">
                                                                         <p className="text-[12px] font-extrabold text-[#1E293B] uppercase leading-none mb-1">{expense.tripPurpose}</p>
@@ -977,7 +1092,7 @@ const ApprovedExpenses = () => {
                                                                     </div>
                                                                 </div>
 
-                                                                {/* Approval Details Mobile */}
+                                                                {/* Approval Details — show for mid-range and mobile */}
                                                                 <div className="flex justify-between items-center bg-[#F8FAFC] p-3 rounded-xl border border-emerald-100 shadow-sm">
                                                                     <span className="text-[11px] font-black text-slate-500 uppercase tracking-wider">Verification</span>
                                                                     <div className="flex items-center gap-2">
@@ -988,7 +1103,7 @@ const ApprovedExpenses = () => {
                                                                     </div>
                                                                 </div>
 
-                                                                {/* Actions Mobile */}
+                                                                {/* Actions — show for mid-range and mobile */}
                                                                 <div className="flex justify-end mt-2">
                                                                     <button
                                                                         onClick={() => navigate(`/my_expenses/${expense.id}`)}

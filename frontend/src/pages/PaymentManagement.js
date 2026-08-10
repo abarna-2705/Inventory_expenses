@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -29,7 +29,8 @@ import {
   Tooltip,
   LinearProgress,
   Stack,
-  Pagination
+  Pagination,
+  useMediaQuery, Menu
 } from '@mui/material';
 import {
   Payment as PaymentIcon,
@@ -46,7 +47,8 @@ import {
   KeyboardArrowDown as KeyboardArrowDownIcon,
   KeyboardArrowUp as KeyboardArrowUpIcon,
   Delete as DeleteIcon,
-  PictureAsPdf as PdfIcon
+  PictureAsPdf as PdfIcon,
+  Sort as SortIcon
 } from '@mui/icons-material';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -55,6 +57,17 @@ import { Navigate } from 'react-router-dom';
 import api from '../services/api';
 import { useSelector } from 'react-redux';
 import CustomTailwindSelect from "../components/CustomTailwindSelect";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip as ReTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const PaymentManagement = () => {
   const theme = useTheme();
@@ -65,10 +78,17 @@ const PaymentManagement = () => {
   const [success, setSuccess] = useState(null);
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterGateway, setFilterGateway] = useState('all');
+  const isUltraCompact = useMediaQuery('(max-width:400px) and (max-width:301px)');
 
   const [invoices, setInvoices] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [supplierInvoices, setSupplierInvoices] = useState([]);
+  const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
+  const [deletePaymentDialogOpen, setDeletePaymentDialogOpen] = useState(false);
+  const [paymentToDelete, setPaymentToDelete] = useState(null);
+  const [cancelPaymentDialogOpen, setCancelPaymentDialogOpen] = useState(false);
+  const [paymentToCancel, setPaymentToCancel] = useState(null);
 
   // Dialog states
   const [openPaymentDialog, setOpenPaymentDialog] = useState(false);
@@ -77,6 +97,15 @@ const PaymentManagement = () => {
   const [expandedId, setExpandedId] = useState(null);
   const [page, setPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+
+  const [sortAnchorEl, setSortAnchorEl] = useState(null);
+  const [sortBy, setSortBy] = useState('date');
+  const [sortOrder, setSortOrder] = useState('desc');
+
+  const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+  const handleSortMenuClose = () => setSortAnchorEl(null);
+  const handleSortSelect = (field) => { setSortBy(field); setPage(1); handleSortMenuClose(); };
+  const handleOrderSelect = (order) => { setSortOrder(order); setPage(1); handleSortMenuClose(); };
   const [paymentDetailsOpen, setPaymentDetailsOpen] = useState(false);
   const [paymentDetails, setPaymentDetails] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
@@ -140,9 +169,11 @@ const PaymentManagement = () => {
     const fetchSuppliers = async () => {
       try {
         const res = await api.get('/suppliers/supplier_id');
-        setSuppliers(res.data); // ✅ Axios response data
+        const raw = res?.data?.data?.suppliers ?? res?.data?.suppliers ?? res?.data ?? [];
+        setSuppliers(Array.isArray(raw) ? raw : []);
       } catch (error) {
-        console.error('Failed to fetch invoices', error);
+        console.error('Failed to fetch suppliers', error);
+        setSuppliers([]);
       }
     };
 
@@ -157,8 +188,13 @@ const PaymentManagement = () => {
       if (filterStatus !== 'all') params.status = filterStatus;
       if (filterGateway !== 'all') params.gateway = filterGateway;
 
-      const response = await api.get('/payments', { params });
-      setPayments(response.data.data.payments);
+      const [paymentsResponse, supplierInvoicesResponse] = await Promise.all([
+        api.get('/payments', { params }),
+        api.get('/procurement/supplierInvoices')
+      ]);
+
+      setPayments(paymentsResponse?.data?.data?.payments || []);
+      setSupplierInvoices(supplierInvoicesResponse?.data?.data?.invoices || []);
     } catch (err) {
       setError('Failed to fetch payments');
       console.error(err);
@@ -181,13 +217,83 @@ const PaymentManagement = () => {
     fetchGateways();
   }, [fetchPayments, fetchGateways]);
 
+  const sortedPayments = React.useMemo(() => {
+    const arr = [...(payments || [])];
+    arr.sort((a, b) => {
+      let valA, valB;
+      switch (sortBy) {
+        case 'amount':
+          valA = parseFloat(a.amount) || 0;
+          valB = parseFloat(b.amount) || 0;
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        case 'invoiceNumber':
+          valA = (a.Invoice?.invoiceNumber || '').toLowerCase();
+          valB = (b.Invoice?.invoiceNumber || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'supplier':
+          valA = (a.supplier?.name || '').toLowerCase();
+          valB = (b.supplier?.name || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'status':
+          valA = (a.paymentStatus || '').toLowerCase();
+          valB = (b.paymentStatus || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'date':
+        default:
+          valA = new Date(a.dueDate || a.createdAt || 0).getTime();
+          valB = new Date(b.dueDate || b.createdAt || 0).getTime();
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+      }
+    });
+    return arr;
+  }, [payments, sortBy, sortOrder]);
+
   const paginatedPayments = React.useMemo(() => {
-    return (payments || []).slice((page - 1) * itemsPerPage, page * itemsPerPage);
-  }, [payments, page, itemsPerPage]);
+    return sortedPayments.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+  }, [sortedPayments, page, itemsPerPage]);
 
   useEffect(() => {
     setPage(1);
-  }, [filterStatus, filterGateway]);
+  }, [filterStatus, filterGateway, sortBy, sortOrder]);
+
+  const paymentAnalytics = useMemo(() => {
+    const monthlyCompleted = MONTH_NAMES.map((month) => ({ month, completed: 0 }));
+
+    const completedPayments = (payments || []).filter(
+      (payment) => String(payment?.paymentStatus || '').toLowerCase() === 'completed'
+    );
+
+    completedPayments.forEach((payment) => {
+      const rawDate = payment?.paidAt || payment?.createdAt || payment?.dueDate;
+      const date = rawDate ? new Date(rawDate) : null;
+      if (!date || Number.isNaN(date.getTime())) return;
+      monthlyCompleted[date.getMonth()].completed += 1;
+    });
+
+    const pendingInvoiceRows = (supplierInvoices || []).filter((invoice) => {
+      const paymentStatus = String(invoice?.payments?.[0]?.paymentStatus || 'pending').toLowerCase();
+      return ['pending', 'processing'].includes(paymentStatus);
+    });
+
+    const pendingByInvoiceMap = new Map();
+    pendingInvoiceRows.forEach((invoice) => {
+      const invoiceNumber = invoice?.invoiceNumber || invoice?.invoice_number || `INV-${invoice?.id || 'N/A'}`;
+      const existing = pendingByInvoiceMap.get(invoiceNumber) || { invoiceNumber, count: 0 };
+      existing.count += 1;
+      pendingByInvoiceMap.set(invoiceNumber, existing);
+    });
+
+    const pendingByInvoice = Array.from(pendingByInvoiceMap.values())
+      .sort((left, right) => right.count - left.count)
+      .slice(0, 8);
+
+    return {
+      monthlyCompleted,
+      totalCompleted: completedPayments.length,
+      totalPending: pendingInvoiceRows.length,
+      pendingByInvoice,
+    };
+  }, [payments, supplierInvoices]);
 
   const handleCreatePayment = async () => {
     try {
@@ -285,17 +391,25 @@ const PaymentManagement = () => {
     }
   };
 
-  const handleDeletePayment = async (paymentId) => {
-    if (!window.confirm('Are you sure you want to permanently delete this payment?')) return;
+  const handleDeletePayment = (paymentId) => {
+    const payment = payments.find(p => p.id === paymentId);
+    setPaymentToDelete(payment || { id: paymentId });
+    setDeletePaymentDialogOpen(true);
+  };
+
+  const handleConfirmDeletePayment = async () => {
+    if (!paymentToDelete) return;
     try {
       setLoading(true);
-      await api.delete(`/payments/${paymentId}`);
+      await api.delete(`/payments/${paymentToDelete.id}`);
       setSuccess('Payment deleted successfully');
       fetchPayments();
     } catch (err) {
       setError('Failed to delete payment');
     } finally {
       setLoading(false);
+      setDeletePaymentDialogOpen(false);
+      setPaymentToDelete(null);
     }
   };
 
@@ -535,12 +649,17 @@ const PaymentManagement = () => {
     }
   };
 
-  const handleCancelPayment = async (paymentId) => {
-    if (!window.confirm('Are you sure you want to cancel this payment?')) return;
+  const handleCancelPayment = (paymentId) => {
+    const payment = payments.find(p => p.id === paymentId);
+    setPaymentToCancel(payment || { id: paymentId });
+    setCancelPaymentDialogOpen(true);
+  };
 
+  const handleConfirmCancelPayment = async () => {
+    if (!paymentToCancel) return;
     try {
       setLoading(true);
-      await api.post(`/payments/${paymentId}/cancel`, {
+      await api.post(`/payments/${paymentToCancel.id}/cancel`, {
         reason: 'Cancelled by finance team'
       });
       setSuccess('Payment cancelled successfully');
@@ -549,6 +668,8 @@ const PaymentManagement = () => {
       setError('Failed to cancel payment');
     } finally {
       setLoading(false);
+      setCancelPaymentDialogOpen(false);
+      setPaymentToCancel(null);
     }
   };
 
@@ -603,8 +724,8 @@ const PaymentManagement = () => {
             component="img"
             src="/assets/Payment.svg"
             sx={{
-              width: 120,
-              height: 120,
+              width: isUltraCompact ? '100px' : '150px',
+              height: isUltraCompact ? '100px' : '150px',
               backgroundColor: 'transparent',
               display: 'flex',
               alignItems: 'center',
@@ -612,7 +733,10 @@ const PaymentManagement = () => {
             }}
           />
           <Box>
-            <Typography variant="h4" sx={{ fontWeight: 700, color: '#2A3547', fontFamily: "'Plus Jakarta Sans', sans-serif", lineHeight: 1.2, textTransform: 'uppercase' }}>
+            <Typography variant="h4" sx={{
+              fontWeight: 700, color: '#2A3547', fontFamily: "'Plus Jakarta Sans', sans-serif", lineHeight: 1.2, textTransform: 'uppercase',
+              fontSize: isUltraCompact ? '25px' : '30px',
+            }}>
               PAYMENT MANAGEMENT
             </Typography>
             <Typography variant="body1" sx={{ color: '#5A6A85', fontWeight: 400, mt: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -630,6 +754,7 @@ const PaymentManagement = () => {
               borderRadius: '12px',
               px: 3.5,
               py: 1.5,
+              width: { xs: "100%", sm: 'auto' },
               mt: { xs: 1, md: 0 },
               backgroundColor: '#0085db',
               boxShadow: '0 8px 16px rgba(0, 133, 219, 0.25)',
@@ -656,7 +781,7 @@ const PaymentManagement = () => {
         }}
       >
         <Grid container spacing={4} alignItems="flex-end">
-          <Grid item xs={12} md={3.5}>
+          <Grid item xs={12} md={3}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', ml: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif", letterSpacing: '0.5px' }}>STATUS</Typography>
               <CustomTailwindSelect
@@ -675,7 +800,7 @@ const PaymentManagement = () => {
               />
             </Box>
           </Grid>
-          <Grid item xs={12} md={3.5}>
+          <Grid item xs={12} md={3}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', ml: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif", letterSpacing: '0.5px' }}>PAYMENT GATEWAY</Typography>
               <CustomTailwindSelect
@@ -689,7 +814,7 @@ const PaymentManagement = () => {
               />
             </Box>
           </Grid>
-          <Grid item xs={12} md={5}>
+          <Grid item xs={12} md={3}>
             <Button
               variant="outlined"
               startIcon={<RefreshIcon />}
@@ -714,6 +839,57 @@ const PaymentManagement = () => {
               Refresh Transactions
             </Button>
           </Grid>
+          <Grid item xs={12} md={3}>
+            <Button
+              variant="outlined"
+              startIcon={<SortIcon />}
+              onClick={handleSortMenuOpen}
+              sx={{
+                height: '56px',
+                borderRadius: '12px',
+                px: 3,
+                color: '#5A6A85',
+                borderColor: '#E2E8F0',
+                bgcolor: 'white',
+                '&:hover': {
+                  backgroundColor: '#F8FAFC',
+                  borderColor: '#CBD5E1'
+                },
+                textTransform: 'none',
+                fontWeight: 700,
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                fontSize: '15px'
+              }}
+              fullWidth
+            >
+              Sort
+            </Button>
+            <Menu anchorEl={sortAnchorEl} open={Boolean(sortAnchorEl)} onClose={handleSortMenuClose}>
+              <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                Sort By
+              </Typography>
+              {[
+                { key: 'date', label: 'Due Date' },
+                { key: 'amount', label: 'Amount' },
+                { key: 'invoiceNumber', label: 'Invoice Number' },
+                { key: 'supplier', label: 'Supplier' },
+                { key: 'status', label: 'Status' },
+              ].map((opt) => (
+                <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                  {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                </MenuItem>
+              ))}
+              <Box sx={{ borderTop: '1px solid #F1F5F9', my: 0.5 }} />
+              {[
+                { key: 'asc', label: 'Ascending' },
+                { key: 'desc', label: 'Descending' },
+              ].map((opt) => (
+                <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                  {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                </MenuItem>
+              ))}
+            </Menu>
+          </Grid>
         </Grid>
       </Box>
 
@@ -732,10 +908,14 @@ const PaymentManagement = () => {
             }
           }}>
             <TableRow>
-              <TableCell sx={{ width: { xs: 50, md: 'auto' } }}>Payment ID</TableCell>
-              <TableCell>Invoice Number</TableCell>
+              <TableCell sx={{ width: { xs: 50, md: 'auto' } }}>S.no </TableCell>
+              <TableCell>Inv No.</TableCell>
               <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Supplier</TableCell>
-              <TableCell>Amount</TableCell>
+              <TableCell sx={{
+                display: isIphoneCompact ? 'none' : 'table-cell'
+              }}>
+                Amount
+              </TableCell>
               <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Gateway</TableCell>
               <TableCell>Status</TableCell>
               <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>Date</TableCell>
@@ -754,7 +934,10 @@ const PaymentManagement = () => {
                     </TableCell>
                     <TableCell sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: { xs: '12px', md: '0.875rem' } }}>{payment.Invoice?.invoiceNumber || '-'}</TableCell>
                     <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>{payment.supplier?.name || '-'}</TableCell>
-                    <TableCell sx={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    <TableCell sx={{
+                      display: isIphoneCompact ? 'none' : 'table-cell',
+                      fontFamily: "'Plus Jakarta Sans', sans-serif"
+                    }}>
                       <Typography variant="body2" sx={{ fontWeight: 700, fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: { xs: '12px', md: '14px' } }}>
                         {payment.currency} {parseFloat(payment.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </Typography>
@@ -841,6 +1024,14 @@ const PaymentManagement = () => {
                       <Collapse in={isExpanded} timeout="auto" unmountOnExit>
                         <Box sx={{ p: 2, bgcolor: '#f8fafc', display: { xs: 'block', md: 'none' }, borderBottom: '1px solid #e2e8f0' }}>
                           <Grid container spacing={2}>
+                            {isIphoneCompact && (
+                              <Grid item xs={6}>
+                                <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85' }}>AMOUNT</Typography>
+                                <Typography variant="body2" sx={{ fontWeight: 700, color: '#10b981' }}>
+                                  {payment.currency} {parseFloat(payment.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </Typography>
+                              </Grid>
+                            )}
                             <Grid item xs={6}>
                               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85' }}>SUPPLIER</Typography>
                               <Typography variant="body2" sx={{ fontWeight: 600 }}>{payment.supplier?.name || '-'}</Typography>
@@ -917,7 +1108,7 @@ const PaymentManagement = () => {
           </Select>
         </Box>
         <Pagination
-          count={Math.ceil(payments.length / itemsPerPage)}
+          count={Math.ceil(sortedPayments.length / itemsPerPage)}
           page={page}
           onChange={(e, v) => setPage(v)}
           color="primary"
@@ -925,6 +1116,105 @@ const PaymentManagement = () => {
           sx={{ '& .MuiPaginationItem-root': { fontWeight: 600 } }}
         />
       </Box>
+
+      <Grid container spacing={3} sx={{ mt: 1, mb: 4 }}>
+        <Grid item xs={12} md={6}>
+          <Paper
+            elevation={0}
+            sx={{
+              p: 3,
+              borderRadius: '18px',
+              border: '1px solid #EAEFF4',
+              boxShadow: '0 10px 30px rgba(15,23,42,0.05)',
+              height: '100%'
+            }}
+          >
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
+              <Box>
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: '#5A6A85', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Month Wise Completed Payments
+                </Typography>
+                <Typography sx={{ fontSize: '1.7rem', fontWeight: 800, color: '#2A3547', mt: 0.5 }}>
+                  {paymentAnalytics.totalCompleted}
+                </Typography>
+              </Box>
+              <Chip label="Completed" color="success" sx={{ fontWeight: 700 }} />
+            </Box>
+
+            <Box sx={{ height: 260 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={paymentAnalytics.monthlyCompleted} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fill: '#64748B', fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fill: '#94A3B8', fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                  <ReTooltip
+                    formatter={(value) => [value, 'Completed Payments']}
+                    contentStyle={{ borderRadius: 10, borderColor: '#E2E8F0' }}
+                  />
+                  <Bar dataKey="completed" fill="#13DEB9" radius={[8, 8, 0, 0]} maxBarSize={24} />
+                </BarChart>
+              </ResponsiveContainer>
+            </Box>
+          </Paper>
+        </Grid>
+
+        <Grid item xs={12} md={6}>
+          <Paper
+            elevation={0}
+            sx={{
+              p: 3,
+              borderRadius: '18px',
+              border: '1px solid #EAEFF4',
+              boxShadow: '0 10px 30px rgba(15,23,42,0.05)',
+              height: '100%'
+            }}
+          >
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
+              <Box>
+                <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: '#5A6A85', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                  Pending Payments by Invoice
+                </Typography>
+                <Typography sx={{ fontSize: '1.7rem', fontWeight: 800, color: '#2A3547', mt: 0.5 }}>
+                  {paymentAnalytics.totalPending}
+                </Typography>
+              </Box>
+              <Chip label="Pending" color="warning" sx={{ fontWeight: 700 }} />
+            </Box>
+
+            {paymentAnalytics.pendingByInvoice.length === 0 ? (
+              <Box sx={{ height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Typography sx={{ color: '#94A3B8', fontWeight: 600 }}>No pending payments.</Typography>
+              </Box>
+            ) : (
+              <Box sx={{ display: 'grid', gap: 1.2 }}>
+                {paymentAnalytics.pendingByInvoice.map((row) => (
+                  <Box
+                    key={row.invoiceNumber}
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      p: 1.3,
+                      borderRadius: '10px',
+                      bgcolor: '#F8FAFC',
+                      border: '1px solid #E2E8F0'
+                    }}
+                  >
+                    <Typography sx={{ fontWeight: 700, color: '#334155', fontSize: '0.88rem' }}>
+                      {row.invoiceNumber}
+                    </Typography>
+                    <Chip
+                      label={`${row.count} pending`}
+                      size="small"
+                      sx={{ bgcolor: 'rgba(255, 174, 31, 0.15)', color: '#B45309', fontWeight: 800 }}
+                    />
+                  </Box>
+                ))}
+              </Box>
+            )}
+          </Paper>
+        </Grid>
+      </Grid>
 
       {/* Create Payment Dialog */}
       <Dialog
@@ -967,7 +1257,7 @@ const PaymentManagement = () => {
                 <CustomTailwindSelect
                   value={newPayment.supplierId}
                   label="Select Supplier"
-                  options={suppliers.map(supplier => ({ value: supplier.id, label: supplier.name }))}
+                  options={(Array.isArray(suppliers) ? suppliers : []).map(supplier => ({ value: supplier.id, label: supplier.name }))}
                   onChange={(e) => setNewPayment({ ...newPayment, supplierId: e.target.value })}
                 />
               </Box>
@@ -1480,6 +1770,33 @@ const PaymentManagement = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={deletePaymentDialogOpen} onClose={() => setDeletePaymentDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Payment</DialogTitle>
+        <DialogContent>
+          <Typography>
+            Permanently delete payment <strong>#{paymentToDelete?.id}</strong>? This cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setDeletePaymentDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={handleConfirmDeletePayment}>Delete</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={cancelPaymentDialogOpen} onClose={() => setCancelPaymentDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+        <DialogTitle sx={{ fontWeight: 700 }}>Cancel Payment</DialogTitle>
+        <DialogContent>
+          <Typography>
+            Are you sure you want to cancel payment <strong>#{paymentToCancel?.id}</strong>?
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setCancelPaymentDialogOpen(false)}>Back</Button>
+          <Button variant="contained" color="warning" onClick={handleConfirmCancelPayment}>Cancel Payment</Button>
+        </DialogActions>
+      </Dialog>
+
     </Box>
   );
 };

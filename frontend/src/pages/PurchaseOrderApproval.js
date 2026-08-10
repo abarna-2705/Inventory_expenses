@@ -46,6 +46,8 @@ import {
     Autocomplete,
     Collapse,
     Pagination,
+    useMediaQuery,
+    useTheme,
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -76,8 +78,11 @@ import {
     createProductsToReceived
 } from '../store/slices/procurementSlice';
 import NinjaLogo from '../assets/images/Ninja_media_logo.png';
+import POanalytics from './POanalytics';
 
 const PurchaseOrderApproval = () => {
+    const theme = useTheme();
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
 
     const [selectedOrders, setSelectedOrders] = useState(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
@@ -96,10 +101,12 @@ const PurchaseOrderApproval = () => {
     const [receiveSelectedPR, setReceiveSelectedPR] = useState(null);
     const [availablePRs, setAvailablePRs] = useState([]);
     const [prsLoading, setPrsLoading] = useState(false);
+    const [expandedReceiveItemIndex, setExpandedReceiveItemIndex] = useState(null);
+
 
     const [previewImage, setPreviewImage] = useState(null);
 
-    const apiUrl= process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com';
+    const apiUrl = process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com';
 
     const [snackbar, setSnackbar] = useState({
         open: false,
@@ -112,6 +119,18 @@ const PurchaseOrderApproval = () => {
     const handleCloseSnackbar = (event, reason) => {
         if (reason === 'clickaway') return;
         setSnackbar(prev => ({ ...prev, open: false }));
+    };
+
+    const formatDialogDate = (value) => {
+        if (!value) return 'N/A';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return 'N/A';
+
+        const day = String(date.getDate()).padStart(2, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const year = date.getFullYear();
+
+        return `${day}-${month}-${year}`;
     };
 
     const dispatch = useDispatch();
@@ -165,6 +184,7 @@ const PurchaseOrderApproval = () => {
 
     const openReceiveDialog = async (request) => {
         setSelectedOrder(request);
+        setExpandedReceiveItemIndex(null);
         // Auto-set PR from PO's linked purchaseRequest
         const linkedPR = request.purchaseRequest
             ? { id: request.purchaseRequest.id, label: request.purchaseRequest.prNumber || request.purchaseRequest.pr_number }
@@ -298,13 +318,13 @@ const PurchaseOrderApproval = () => {
 
                     const managerStatus = thisQuoteRejectedByCeo ? 'REJECTED'
                         : (q.managerApprovedBy || q.approverApprovedBy) ? 'APPROVED'
-                        : (q.status === 'REJECTED' ? 'REJECTED' : 'PENDING');
+                            : (q.status === 'REJECTED' ? 'REJECTED' : 'PENDING');
 
                     const managerReasons = [q.approverApprovalReason, q.managerApprovalReason].filter(Boolean).join(", ");
 
                     const accountsStatus = thisQuoteRejectedByCeo ? 'REJECTED'
                         : q.accountsApprovedBy ? 'APPROVED'
-                        : (q.status === 'REJECTED' ? 'REJECTED' : 'PENDING');
+                            : (q.status === 'REJECTED' ? 'REJECTED' : 'PENDING');
 
                     const ceoStatus = thisQuoteSelectedByCeo ? 'APPROVED' : thisQuoteRejectedByCeo ? 'REJECTED' : 'PENDING';
 
@@ -489,7 +509,7 @@ const PurchaseOrderApproval = () => {
             // 2. Determine template path and navigate
             if (design && design.selectedTemplate) {
                 const template = design.selectedTemplate;
-                
+
                 if (template === 'style1') {
                     navigate(`/user-template1?poId=${poId}`);
                 } else if (template === 'style2') {
@@ -637,6 +657,7 @@ const PurchaseOrderApproval = () => {
             await dispatch(createProductsToReceived(formData)).unwrap();
 
             setOpenReceive(false);
+            setExpandedReceiveItemIndex(null);
             dispatch(fetchPurchaseOrders());
 
             setSnackbar({
@@ -675,55 +696,99 @@ const PurchaseOrderApproval = () => {
                 )}
 
                 <Paper elevation={1} sx={{ p: { xs: 1, md: 3 }, mb: 3 }}>
-                    <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
-                        <Table sx={{ minWidth: { xs: 300, md: 800 } }} aria-label="approved purchase orders table">
+                    <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
+                        <Table sx={{ minWidth: { xs: 300, lg: 800 } }} aria-label="approved purchase orders table">
                             <TableHead>
                                 <TableRow>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>S.No</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>PR Number</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>PO No & Dept</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Order Date</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Supplier</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Ordered By</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Items</TableCell>
+                                    {/* S.No — always */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, px: { xs: 1, md: 2 }, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>S.No</TableCell>
+
+                                    {/* PR Number — tablet+ */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', sm: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>PR Number</TableCell>
+
+                                    {/* PO No & Dept — always */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, px: { xs: 1, md: 2 }, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>PO No & Dept</TableCell>
+
+                                    {/* Order Date — desktop only */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Order Date</TableCell>
+
+                                    {/* Supplier — tablet+ */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', sm: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Supplier</TableCell>
+
+                                    {/* Ordered By — desktop only */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Ordered By</TableCell>
+
+                                    {/* Items — desktop only */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>Items</TableCell>
+
+                                    {/* Amount — always */}
                                     <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Amount</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none', pr: 3 }}>Actions</TableCell>
-                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', py: 2.5, display: { xs: 'table-cell', md: 'none' }, borderBottom: 'none', width: 40 }}></TableCell>
+
+                                    {/* Actions — desktop only */}
+                                    <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none', pr: 3 }}>Actions</TableCell>
+
+                                    {/* Expand toggle — mobile & tablet (hidden on lg+) */}
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', py: 2.5, display: { xs: 'table-cell', lg: 'none' }, borderBottom: 'none', width: 40 }} />
                                 </TableRow>
                             </TableHead>
+
                             <TableBody>
                                 {paginatedOrders.map((request, index) => {
                                     const isExpanded = expandedPoId === request.id;
                                     return (
                                         <React.Fragment key={request.id}>
                                             <TableRow hover sx={{ '&:hover': { bgcolor: 'rgba(0,0,0,0.02)' } }}>
-                                                <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* S.No — always */}
+                                                <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                    {(page - 1) * itemsPerPage + index + 1}
+                                                </TableCell>
+
+                                                {/* PR Number — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                     <Typography variant="body2">{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
                                                 </TableCell>
+
+                                                {/* PO No & Dept — always */}
                                                 <TableCell sx={{ px: { xs: 1, md: 2 } }}>
                                                     <Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{request.poNumber || `PO-${request.id}`}</Typography>
                                                     <Typography variant="caption" sx={{ color: '#64748b', fontSize: { xs: '0.65rem', md: '0.75rem' } }}>{request.department || 'Procurement'}</Typography>
                                                 </TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Order Date — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                     <Typography variant="body2">{new Date(request.orderDate).toLocaleDateString()}</Typography>
                                                 </TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Supplier — tablet+ */}
+                                                <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
                                                     <Typography variant="body2" sx={{ fontWeight: 600 }}>{request.supplier?.name || 'N/A'}</Typography>
                                                 </TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Ordered By — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                                        <Avatar sx={{ width: 24, height: 24, fontSize: '0.75rem', bgcolor: 'primary.main' }}>{(request.orderedBy?.businessName || 'O').charAt(0)}</Avatar>
+                                                        <Avatar sx={{ width: 24, height: 24, fontSize: '0.75rem', bgcolor: 'primary.main' }}>
+                                                            {(request.orderedBy?.businessName || 'O').charAt(0)}
+                                                        </Avatar>
                                                         <Typography variant="body2">{request.orderedBy?.businessName || 'N/A'}</Typography>
                                                     </Box>
                                                 </TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Items — desktop only */}
+                                                <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                     <Typography variant="body2" sx={{ fontWeight: 700, color: '#0085db' }}>{request.items?.length || 0}</Typography>
                                                 </TableCell>
+
+                                                {/* Amount — always */}
                                                 <TableCell>
-                                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#10b981', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{formatCurrency(request.items?.[0]?.totalAmount)}</Typography>
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#10b981', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                        {formatCurrency(request.items?.[0]?.totalAmount)}
+                                                    </Typography>
                                                 </TableCell>
-                                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Actions — desktop only */}
+                                                <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                     <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.5 }}>
                                                         <Tooltip title="View Details"><IconButton size="small" onClick={() => handleViewDetails(request)}><ViewIcon fontSize="small" /></IconButton></Tooltip>
                                                         <Tooltip title="View PDF"><IconButton size="small" sx={{ color: '#E53935' }} onClick={() => handlePreviewPO(request.id)}><PictureAsPdfIcon fontSize="small" /></IconButton></Tooltip>
@@ -732,33 +797,54 @@ const PurchaseOrderApproval = () => {
                                                         )}
                                                     </Box>
                                                 </TableCell>
-                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                                                {/* Expand toggle — mobile & tablet */}
+                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                                                     <IconButton size="small" onClick={() => setExpandedPoId(isExpanded ? null : request.id)}>
                                                         {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                                                     </IconButton>
                                                 </TableCell>
+
                                             </TableRow>
+
+                                            {/* Expanded row — mobile & tablet */}
                                             <TableRow>
                                                 <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={11}>
                                                     <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                        <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', md: 'none' } }}>
+                                                        <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', lg: 'none' } }}>
                                                             <Grid container spacing={2}>
-                                                                <Grid item xs={6}>
+
+                                                                {/* PR Number — mobile only (tablet already shows in main row) */}
+                                                                <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
                                                                     <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{request.purchaseRequest?.prNumber || request.purchaseRequest?.pr_number || 'N/A'}</Typography>
                                                                 </Grid>
-                                                                <Grid item xs={6}>
+
+                                                                {/* Order Date — both mobile & tablet */}
+                                                                <Grid item xs={6} sm={4}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Order Date</Typography>
                                                                     <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{new Date(request.orderDate).toLocaleDateString()}</Typography>
                                                                 </Grid>
-                                                                <Grid item xs={12}>
+
+                                                                {/* Supplier — mobile only (tablet already shows in main row) */}
+                                                                <Grid item xs={12} sx={{ display: { sm: 'none' } }}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Supplier</Typography>
                                                                     <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{request.supplier?.name || 'N/A'}</Typography>
                                                                 </Grid>
-                                                                <Grid item xs={12}>
-                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Order By</Typography>
+
+                                                                {/* Ordered By — both mobile & tablet */}
+                                                                <Grid item xs={12} sm={4}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Ordered By</Typography>
                                                                     <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{request.orderedBy?.businessName || 'N/A'}</Typography>
                                                                 </Grid>
+
+                                                                {/* Items — both mobile & tablet */}
+                                                                <Grid item xs={6} sm={4}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Items</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#0085db' }}>{request.items?.length || 0}</Typography>
+                                                                </Grid>
+
+                                                                {/* Actions */}
                                                                 <Grid item xs={12}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 800, textTransform: 'uppercase', mb: 1, display: 'block' }}>Actions</Typography>
                                                                     <Stack direction="row" spacing={1} flexWrap="wrap">
@@ -769,20 +855,25 @@ const PurchaseOrderApproval = () => {
                                                                         )}
                                                                     </Stack>
                                                                 </Grid>
+
                                                             </Grid>
                                                         </Box>
                                                     </Collapse>
                                                 </TableCell>
                                             </TableRow>
+
                                         </React.Fragment>
                                     );
                                 })}
                             </TableBody>
                         </Table>
                     </TableContainer>
+                   
                     <Box sx={{
                         p: 2,
                         display: 'flex',
+                        flexDirection: { xs: isUltraCompact ? 'column' : 'row', sm: 'row' },
+                        gap: isUltraCompact ? 2 : 0,
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         bgcolor: 'white',
@@ -812,6 +903,7 @@ const PurchaseOrderApproval = () => {
                         />
                     </Box>
                 </Paper>
+                <POanalytics />
 
                 {/* Details Dialog */}
                 <Dialog open={detailsOpen} onClose={handleCloseDetails} maxWidth="md" fullWidth>
@@ -846,7 +938,7 @@ const PurchaseOrderApproval = () => {
                                             <Typography variant="body2" color="textSecondary">
                                                 <strong>Ordered Date:</strong>
                                             </Typography>
-                                            <Typography variant="body1">{selectedOrders.orderDate}</Typography>
+                                            <Typography variant="body1">{formatDialogDate(selectedOrders.orderDate)}</Typography>
                                         </Grid>
                                         <Grid item xs={12} sm={6}>
                                             <Typography variant="body2" color="textSecondary">
@@ -891,7 +983,7 @@ const PurchaseOrderApproval = () => {
                                             </Typography>
                                         </Grid>
                                     </Grid>
-                                    
+
                                     <Divider sx={{ my: 2 }} />
 
                                     <Typography variant="h6" gutterBottom m={2}>
@@ -1068,8 +1160,8 @@ const PurchaseOrderApproval = () => {
                                                     );
                                                 })}
                                             </TableBody>
-                                                </Table>
-                                            </TableContainer>
+                                        </Table>
+                                    </TableContainer>
                                     <Divider sx={{ my: 2 }} />
 
                                     <Typography variant="h6" gutterBottom>
@@ -1218,7 +1310,7 @@ const PurchaseOrderApproval = () => {
                 </Dialog>
             </Box>
 
-            <Dialog open={openReceive} onClose={() => setOpenReceive(false)} maxWidth="md" fullWidth>
+            <Dialog open={openReceive} onClose={() => { setOpenReceive(false); setExpandedReceiveItemIndex(null); }} maxWidth="md" fullWidth>
 
                 <DialogTitle>Receive Product</DialogTitle>
 
@@ -1255,16 +1347,16 @@ const PurchaseOrderApproval = () => {
 
                     <TableContainer component={Paper} sx={{ mt: 1 }}>
                         <Table size="small">
-
                             <TableHead>
                                 <TableRow>
                                     <TableCell>Description</TableCell>
                                     <TableCell align="center">Ordered</TableCell>
-                                    <TableCell align="center">Already Received</TableCell>
-                                    <TableCell align="center">Remaining</TableCell>
+                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Already Received</TableCell>
+                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Remaining</TableCell>
                                     <TableCell align="center">Receive Qty</TableCell>
-                                    <TableCell align="center">Upload Image</TableCell>
-                                    <TableCell align="center">Preview</TableCell>
+                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Upload Image</TableCell>
+                                    <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>Preview</TableCell>
+                                    <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, width: 36 }} />
                                 </TableRow>
                             </TableHead>
 
@@ -1272,82 +1364,136 @@ const PurchaseOrderApproval = () => {
 
                                 {receiveItems.map((item, index) => {
                                     const fullyReceived = item.remaining === 0;
+                                    const isExpanded = expandedReceiveItemIndex === index;
                                     return (
-                                    <TableRow key={index} sx={fullyReceived ? { bgcolor: '#f0fdf4' } : {}}>
+                                        <React.Fragment key={index}>
+                                            <TableRow sx={fullyReceived ? { bgcolor: '#f0fdf4' } : {}}>
 
-                                        <TableCell>
-                                            {item.itemDescription}
-                                            {fullyReceived && (
-                                                <Chip label="Fully Received" size="small" sx={{ ml: 1, bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, fontSize: '0.6rem' }} />
-                                            )}
-                                        </TableCell>
+                                                <TableCell>
+                                                    {item.itemDescription}
+                                                    {fullyReceived && (
+                                                        <Chip label="Fully Received" size="small" sx={{ ml: 1, bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, fontSize: '0.6rem' }} />
+                                                    )}
+                                                </TableCell>
 
-                                        <TableCell align="center">
-                                            {item.quantity}
-                                        </TableCell>
+                                                <TableCell align="center">
+                                                    {item.quantity}
+                                                </TableCell>
 
-                                        <TableCell align="center" sx={{ fontWeight: 700, color: item.alreadyReceived > 0 ? '#0369a1' : '#94a3b8' }}>
-                                            {item.alreadyReceived}
-                                        </TableCell>
+                                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: item.alreadyReceived > 0 ? '#0369a1' : '#94a3b8' }}>
+                                                    {item.alreadyReceived}
+                                                </TableCell>
 
-                                        <TableCell align="center" sx={{ fontWeight: 700, color: fullyReceived ? '#166534' : '#dc2626' }}>
-                                            {item.remaining}
-                                        </TableCell>
+                                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: fullyReceived ? '#166534' : '#dc2626' }}>
+                                                    {item.remaining}
+                                                </TableCell>
 
-                                        <TableCell align="center">
-                                            <TextField
-                                                type="number"
-                                                size="small"
-                                                disabled={fullyReceived}
-                                                inputProps={{ min: 0, max: item.remaining }}
-                                                value={item.receivedQty}
-                                                onChange={(e) => {
-                                                    const val = Math.min(Number(e.target.value), item.remaining);
-                                                    handleQtyChange(index, String(val));
-                                                }}
-                                                sx={fullyReceived ? { '& .MuiInputBase-input': { color: '#94a3b8' } } : {}}
-                                            />
-                                        </TableCell>
+                                                <TableCell align="center">
+                                                    <TextField
+                                                        type="number"
+                                                        size="small"
+                                                        disabled={fullyReceived}
+                                                        inputProps={{ min: 0, max: item.remaining }}
+                                                        value={item.receivedQty}
+                                                        onChange={(e) => {
+                                                            const val = Math.min(Number(e.target.value), item.remaining);
+                                                            handleQtyChange(index, String(val));
+                                                        }}
+                                                        sx={fullyReceived ? { '& .MuiInputBase-input': { color: '#94a3b8' } } : {}}
+                                                    />
+                                                </TableCell>
 
-                                        <TableCell align="center">
+                                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
 
-                                            <Button
-                                                variant="outlined"
-                                                component="label"
-                                            >
-                                                Upload
+                                                    <Button
+                                                        variant="outlined"
+                                                        component="label"
+                                                    >
+                                                        Upload
 
-                                                <input
-                                                    type="file"
-                                                    hidden
-                                                    accept="image/*"
-                                                    onChange={(e) =>
-                                                        handleImageUpload(index, e.target.files[0])
-                                                    }
-                                                />
+                                                        <input
+                                                            type="file"
+                                                            hidden
+                                                            accept="image/*"
+                                                            onChange={(e) =>
+                                                                handleImageUpload(index, e.target.files[0])
+                                                            }
+                                                        />
 
-                                            </Button>
+                                                    </Button>
 
-                                        </TableCell>
+                                                </TableCell>
 
-                                        <TableCell align="center">
+                                                <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
 
-                                            {item.preview && (
-                                                <img
-                                                    src={item.preview}
-                                                    alt="preview"
-                                                    style={{
-                                                        width: 60,
-                                                        height: 60,
-                                                        objectFit: "cover",
-                                                        borderRadius: 5
-                                                    }}
-                                                />
-                                            )}
+                                                    {item.preview && (
+                                                        <img
+                                                            src={item.preview}
+                                                            alt="preview"
+                                                            style={{
+                                                                width: 60,
+                                                                height: 60,
+                                                                objectFit: "cover",
+                                                                borderRadius: 5
+                                                            }}
+                                                        />
+                                                    )}
 
-                                        </TableCell>
+                                                </TableCell>
 
-                                    </TableRow>
+                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
+                                                    <IconButton size="small" onClick={() => setExpandedReceiveItemIndex(isExpanded ? null : index)}>
+                                                        {isExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+                                                    </IconButton>
+                                                </TableCell>
+
+                                            </TableRow>
+
+                                            <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
+                                                <TableCell colSpan={8} sx={{ p: 0, borderBottom: '1px solid #e2e8f0' }}>
+                                                    <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                                                        <Box sx={{ p: 2, bgcolor: '#f8fafc' }}>
+                                                            <Grid container spacing={1.5}>
+                                                                <Grid item xs={6}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Already Received</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: item.alreadyReceived > 0 ? '#0369a1' : '#94a3b8' }}>{item.alreadyReceived}</Typography>
+                                                                </Grid>
+                                                                <Grid item xs={6}>
+                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Remaining</Typography>
+                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: fullyReceived ? '#166534' : '#dc2626' }}>{item.remaining}</Typography>
+                                                                </Grid>
+                                                                <Grid item xs={12}>
+                                                                    <Button variant="outlined" component="label" size="small" sx={{ textTransform: 'none' }}>
+                                                                        Upload Image
+                                                                        <input
+                                                                            type="file"
+                                                                            hidden
+                                                                            accept="image/*"
+                                                                            onChange={(e) => handleImageUpload(index, e.target.files[0])}
+                                                                        />
+                                                                    </Button>
+                                                                </Grid>
+                                                                {item.preview && (
+                                                                    <Grid item xs={12}>
+                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, textTransform: 'uppercase', display: 'block', mb: 0.5 }}>Preview</Typography>
+                                                                        <img
+                                                                            src={item.preview}
+                                                                            alt="preview"
+                                                                            style={{
+                                                                                width: 72,
+                                                                                height: 72,
+                                                                                objectFit: "cover",
+                                                                                borderRadius: 6
+                                                                            }}
+                                                                        />
+                                                                    </Grid>
+                                                                )}
+                                                            </Grid>
+                                                        </Box>
+                                                    </Collapse>
+                                                </TableCell>
+                                            </TableRow>
+                                        </React.Fragment>
                                     );
                                 })}
 
@@ -1360,7 +1506,7 @@ const PurchaseOrderApproval = () => {
 
                 <DialogActions>
 
-                    <Button onClick={() => setOpenReceive(false)}>
+                    <Button onClick={() => { setOpenReceive(false); setExpandedReceiveItemIndex(null); }}>
                         Cancel
                     </Button>
 

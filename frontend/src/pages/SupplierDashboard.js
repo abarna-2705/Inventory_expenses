@@ -131,7 +131,7 @@ const SupplierDashboard = () => {
 
     return (
         <Box sx={{ p: 0, minHeight: '100vh', backgroundColor: 'transparent' }}>
-            <SupplierPageHeader 
+            <SupplierPageHeader
                 title="Supplier Overview"
                 subtitle="Monitor your products, invoices, and logistics status in real-time"
                 icon="/assets/supplier.svg"
@@ -141,8 +141,8 @@ const SupplierDashboard = () => {
                 <div className="lg:col-span-2 flex flex-col gap-6">
                     <div className="grid grid-cols-2 gap-4 md:gap-6">
                         {metrics.map((metric, idx) => (
-                            <div 
-                                key={idx} 
+                            <div
+                                key={idx}
                                 onClick={() => metric.title === 'No. of Products' ? navigate('/supplier_catalog') : navigate('/supplier_invoices')}
                                 className="bg-white p-5 md:p-8 rounded-[24px] md:rounded-[32px] shadow-sm border border-gray-100/50 relative overflow-hidden group hover:shadow-md transition-all cursor-pointer"
                             >
@@ -220,22 +220,48 @@ const SupplierDashboard = () => {
                                 </div>
                             </div>
 
+                            {/* Gauge — text inside SVG instead of absolute overlay */}
                             <div className="w-full relative mt-4 px-2">
-                                <svg viewBox="0 0 120 65" className="w-full h-auto overflow-visible">
+                                <svg viewBox="0 0 120 80" className="w-full h-auto overflow-visible">
+                                    {/* Gauge lines */}
                                     {Array.from({ length: 20 }).map((_, i) => (
-                                        <line 
-                                            key={i} 
-                                            x1="12" y1="60" x2="26" y2="60" 
-                                            stroke={i < (20 * completionPercentage / 100) ? "#FFFFFF" : "rgba(255,255,255,0.2)"} 
-                                            strokeWidth="3.5" strokeLinecap="round" transform={`rotate(${i * (180 / 19)}, 60, 60)`} 
-                                            className="transition-all duration-700" 
+                                        <line
+                                            key={i}
+                                            x1="12" y1="60" x2="26" y2="60"
+                                            stroke={i < (20 * completionPercentage / 100) ? "#FFFFFF" : "rgba(255,255,255,0.2)"}
+                                            strokeWidth="3.5" strokeLinecap="round"
+                                            transform={`rotate(${i * (180 / 19)}, 60, 60)`}
+                                            className="transition-all duration-700"
                                         />
                                     ))}
+
+                                    {/* Percentage text — inside SVG so it scales with the gauge */}
+                                    <text
+                                        x="60"
+                                        y="64"
+                                        textAnchor="middle"
+                                        fill="white"
+                                        fontSize="14"
+                                        fontWeight="800"
+                                        fontFamily="Outfit, sans-serif"
+                                        letterSpacing="-0.5"
+                                    >
+                                        {completionPercentage}%
+                                    </text>
+
+                                    {/* "Paid" label */}
+                                    <text
+                                        x="60"
+                                        y="80"
+                                        textAnchor="middle"
+                                        fill="rgba(255,237,213,0.9)"
+                                        fontSize="7"
+                                        fontWeight="700"
+                                        fontFamily="Outfit, sans-serif"
+                                    >
+                                        Paid
+                                    </text>
                                 </svg>
-                                <div className="absolute inset-0 flex flex-col items-center justify-end pb-4 pointer-events-none">
-                                    <span className="text-4xl font-extrabold text-white tracking-tight leading-none mb-1 shadow-sm">{completionPercentage}%</span>
-                                    <span className="text-sm text-orange-100 font-bold opacity-90 font-['Outfit']">Paid</span>
-                                </div>
                             </div>
                         </div>
                     </div>
@@ -246,16 +272,16 @@ const SupplierDashboard = () => {
                         </div>
 
                         {recentActivities.map((activity) => (
-                            <div 
-                                key={activity.id} 
+                            <div
+                                key={activity.id}
                                 onClick={() => navigate('/supplier_catalog')}
                                 className="flex items-center gap-4 group cursor-pointer hover:bg-gray-50 p-2 rounded-2xl transition-all border border-transparent hover:border-gray-100"
                             >
                                 <div className="w-14 h-14 rounded-2xl bg-gray-50 p-1 bg-white shadow-sm border border-gray-100 overflow-hidden flex-shrink-0">
-                                    <img 
-                                        src={activity.image.startsWith('http') ? activity.image : `${API_BASE}/${activity.image.replace(/^\//, '')}`} 
-                                        alt={activity.name} 
-                                        className="w-full h-full object-contain mix-blend-multiply transition-transform group-hover:scale-110" 
+                                    <img
+                                        src={activity.image.startsWith('http') ? activity.image : `${API_BASE}/${activity.image.replace(/^\//, '')}`}
+                                        alt={activity.name}
+                                        className="w-full h-full object-contain mix-blend-multiply transition-transform group-hover:scale-110"
                                     />
                                 </div>
                                 <div className="flex-1">

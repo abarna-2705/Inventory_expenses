@@ -3,10 +3,13 @@ const Notification = require('../models/Notification');
 const Supplier = require('../models/Supplier');
 const NotificationContact = require('../models/NotificationContact');
 const { isEmailConfigured, sendEmail } = require('./emailService');
-const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./whatsappService');
+const { isWhatsAppConfigured, sendWhatsAppMessage } = require('./interaktService');
+const { sendPushNotification } = require('./fcmService');
 const logger = require('../utils/logger');
 const NewUser = require('../models/NewUser');
 const SupplierNotification = require('../models/SupplierNotification');
+const { PurchaseOrderItem } = require('../models/Procurement');
+const Products = require('../models/Product');
 
 const notificationEmailProfile = (process.env.NOTIFICATION_EMAIL_PROFILE || '').trim().toLowerCase() || null;
 
@@ -91,6 +94,60 @@ const findCeoAccount = async () => {
   return fallbackAdmin;
 };
 
+const formatCurrency = (value) => {
+  const numeric = Number(value || 0);
+  return `Rs. ${numeric.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const escapeHtml = (value) => String(value)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const renderSupplierTable = ({ headers, rows }) => {
+  const headerHtml = headers
+    .map((head) => `<th style="padding:10px;border:1px solid #d9e2ef;background:#2563eb;color:#fff;font-size:12px;text-align:left;">${escapeHtml(head)}</th>`)
+    .join('');
+
+  const bodyHtml = rows
+    .map((row) => `<tr>${row.map((cell) => `<td style="padding:10px;border:1px solid #d9e2ef;font-size:13px;color:#1e293b;">${escapeHtml(cell)}</td>`).join('')}</tr>`)
+    .join('');
+
+  return `
+    <table style="width:100%;border-collapse:collapse;margin-top:8px;margin-bottom:16px;">
+      <thead><tr>${headerHtml}</tr></thead>
+      <tbody>${bodyHtml || `<tr><td colspan="${headers.length}" style="padding:10px;border:1px solid #d9e2ef;font-size:13px;color:#64748b;">No items</td></tr>`}</tbody>
+    </table>
+  `;
+};
+
+const getPoItemsWithDeliveryTotals = async (poId) => {
+  const poItems = await PurchaseOrderItem.findAll({
+    where: { poId },
+    attributes: ['id', 'itemDescription', 'quantity', 'unitPrice', 'gstRate', 'totalAmount'],
+    order: [['id', 'ASC']],
+  });
+
+  const rows = await Promise.all(
+    poItems.map(async (item) => {
+      const receivedQty = await Products.sum('received_qty', { where: { po_item_id: item.id } });
+      const orderedQty = Number(item.quantity || 0);
+      const received = Number(receivedQty || 0);
+      const pending = Math.max(orderedQty - received, 0);
+
+      return {
+        ...item.toJSON(),
+        received,
+        pending,
+      };
+    })
+  );
+
+  return rows;
+};
+
 const formatMetadataEntries = (metadata) => {
   if (!metadata || typeof metadata !== 'object') return [];
   
@@ -109,6 +166,13 @@ const buildTextSummary = (message, metadata) => {
   return `${message}\n\nDetails:\n${lines.join('\n')}`;
 };
 
+const buildWhatsAppBodyValues = ({ title, message, metadata, type }) => {
+  const summary = buildTextSummary(message, metadata);
+  const typeLabel = type ? `Type: ${type}` : '';
+
+  return [title, summary, typeLabel].filter(Boolean);
+};
+
 const buildHtmlSummary = (message, metadata) => {
   const entries = formatMetadataEntries(metadata);
   if (!entries.length) return `<p>${message}</p>`;
@@ -122,6 +186,29 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
   if (!emailReady && !whatsappReady) return;
 
   const baseRecipients = Array.isArray(recipients) ? recipients : [];
+
+  // Resolve missing email or phone for recipients that have an id
+  const missingIds = new Set();
+  baseRecipients.forEach(r => {
+    if (r?.id && (r.email === undefined || r.email === null || r.phone === undefined || r.phone === null)) {
+      missingIds.add(r.id);
+    }
+  });
+
+  const resolvedData = new Map();
+  if (missingIds.size > 0) {
+    try {
+      const users = await NewUser.findAll({
+        where: { id: Array.from(missingIds) },
+        attributes: ['id', 'email', 'phone'],
+      });
+      users.forEach(u => {
+        resolvedData.set(u.id, { email: u.email, phone: u.phone });
+      });
+    } catch (error) {
+      logger.error('Failed to resolve missing recipient details', { error: error.message, ids: Array.from(missingIds) });
+    }
+  }
 
   // Load configured contacts once
   let configuredContacts = [];
@@ -145,8 +232,17 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
 
   // Collect all targets
   baseRecipients.forEach(recipient => {
-    if (recipient?.email) addEmailTarget(recipient.email);
-    if (recipient?.phone) addWhatsAppTarget(recipient.phone);
+    let email = recipient?.email;
+    let phone = recipient?.phone;
+
+    if (recipient?.id && resolvedData.has(recipient.id)) {
+      const resolved = resolvedData.get(recipient.id);
+      if (email === undefined || email === null) email = resolved.email;
+      if (phone === undefined || phone === null) phone = resolved.phone;
+    }
+
+    if (email) addEmailTarget(email);
+    if (phone) addWhatsAppTarget(phone);
   });
 
   configuredContacts.forEach(contact => {
@@ -162,9 +258,7 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
   const subject = `${subjectPrefix} ${title} ${subjectSuffix}`.replace(/\s+/g, ' ').trim();
   const textBody = buildTextSummary(message, metadata);
   const htmlBody = buildHtmlSummary(message, metadata);
-  const whatsappBody = [title, subjectSuffix ? `Type: ${type}` : null, buildTextSummary(message, metadata)]
-    .filter(Boolean)
-    .join('\n\n');
+  const whatsappBodyValues = buildWhatsAppBodyValues({ title, message, metadata, type });
 
   // Dispatch all notifications
   const jobs = [
@@ -172,7 +266,7 @@ const dispatchExternalAlerts = async ({ recipients, title, message, metadata, ty
       sendEmail({ to: email, subject, text: textBody, html: htmlBody, profile: notificationEmailProfile })
     ),
     ...Array.from(whatsappTargets).map(phone => 
-      sendWhatsAppMessage({ to: phone, body: whatsappBody })
+      sendWhatsAppMessage({ to: phone, bodyValues: whatsappBodyValues })
     )
   ];
 
@@ -364,6 +458,7 @@ const notifyRequestOwner = async ({
 
   await dispatchExternalAlerts({
     recipients: [{
+      id: requester.id,
       email: requester.email,
       phone: requester.phone,
     }],
@@ -571,7 +666,31 @@ const notifySupplierOfPOCreation = async (purchaseOrder, supplier) => {
       metadata: { poNumber: purchaseOrder.poNumber }
     });
 
+    sendPushNotification({
+      supplierIds: [supplier.id],
+      title: 'New Purchase Order Received',
+      body: `You have received a new Purchase Order (${purchaseOrder.poNumber}). Please review the details.`,
+      data: { type: 'PURCHASE_ORDER_CREATED', entityType: 'purchaseOrder', entityId: purchaseOrder.id },
+    }).catch(err => logger.error('FCM supplier error', { error: err.message }));
+
     if (supplier.email) {
+      const poItems = await PurchaseOrderItem.findAll({
+        where: { poId: purchaseOrder.id },
+        attributes: ['itemDescription', 'quantity', 'unitPrice', 'gstRate', 'totalAmount'],
+        order: [['id', 'ASC']],
+      });
+
+      const poItemsTable = renderSupplierTable({
+        headers: ['Item Name', 'Qty', 'Unit Price', 'GST%', 'Total Amount'],
+        rows: poItems.map((item) => [
+          item.itemDescription || '-',
+          Number(item.quantity || 0).toFixed(2),
+          formatCurrency(item.unitPrice),
+          `${Number(item.gstRate || 0).toFixed(2)}%`,
+          formatCurrency(item.totalAmount),
+        ]),
+      });
+
       await sendEmail({
         to: supplier.email,
         subject: `New Purchase Order: ${purchaseOrder.poNumber}`,
@@ -586,12 +705,14 @@ const notifySupplierOfPOCreation = async (purchaseOrder, supplier) => {
                 Hello <strong>${supplier.name}</strong>,
               </p>
               <p style="margin: 0 0 20px; color: #374151; font-size: 16px;">
-                We have generated a new Purchase Order <strong>${purchaseOrder.poNumber}</strong> for you.
+                Using your products, Ninja media Creation created Purchase Order <strong>${purchaseOrder.poNumber}</strong> for your company.
               </p>
               <div style="background: #f8fafc; padding: 16px; border-radius: 8px; margin-bottom: 20px;">
                 <p style="margin: 0; font-size: 14px; color: #64748b;">Total Amount:</p>
                 <p style="margin: 4px 0 0; font-size: 24px; font-weight: 700; color: #1e293b;">₹${Number(purchaseOrder.totalAmount || 0).toLocaleString()}</p>
               </div>
+              <p style="margin: 0 0 8px; color: #334155; font-size: 14px; font-weight: 700;">PO Items</p>
+              ${poItemsTable}
               <p style="margin: 0 0 20px; color: #374151; font-size: 14px;">
                 Please access the supplier portal to view the details or reply to this email for any clarifications.
               </p>
@@ -622,6 +743,13 @@ const notifySupplierOfPOApproval = async (purchaseOrder, supplier) => {
       entityId: purchaseOrder.id,
       metadata: { poNumber: purchaseOrder.poNumber }
     });
+
+    sendPushNotification({
+      supplierIds: [supplier.id],
+      title: 'Purchase Order Approved',
+      body: `Your Purchase Order (${purchaseOrder.poNumber}) has been officially approved. Please process the order.`,
+      data: { type: 'PURCHASE_ORDER_FULLY_APPROVED', entityType: 'purchaseOrder', entityId: purchaseOrder.id },
+    }).catch(err => logger.error('FCM supplier error', { error: err.message }));
 
     if (supplier.email) {
       await sendEmail({
@@ -678,6 +806,20 @@ const notifySupplierOfDelivery = async (purchaseOrder, supplier, numItems, isFul
     });
 
     if (supplier.email) {
+      const poItems = await getPoItemsWithDeliveryTotals(purchaseOrder.id);
+      const poItemsTable = renderSupplierTable({
+        headers: ['Item Name', 'Qty', 'Received', 'Pending', 'Unit Price', 'GST%', 'Total Amount'],
+        rows: poItems.map((item) => [
+          item.itemDescription || '-',
+          Number(item.quantity || 0).toFixed(2),
+          Number(item.received || 0).toFixed(2),
+          Number(item.pending || 0).toFixed(2),
+          formatCurrency(item.unitPrice),
+          `${Number(item.gstRate || 0).toFixed(2)}%`,
+          formatCurrency(item.totalAmount),
+        ]),
+      });
+
       await sendEmail({
         to: supplier.email,
         subject: `Delivery Recorded: PO ${purchaseOrder.poNumber}`,
@@ -698,6 +840,8 @@ const notifySupplierOfDelivery = async (purchaseOrder, supplier, numItems, isFul
                  <strong>${numItems}</strong> items have been marked as received in our inventory.
                  ${isFullyDelivered ? 'This completes the order entirely.' : ''}
               </p>
+              <p style="margin: 0 0 8px; color: #334155; font-size: 14px; font-weight: 700;">PO Item Status</p>
+              ${poItemsTable}
               <p style="margin: 0; color: #64748b; font-size: 13px; line-height: 1.5;">
                 Thanks,<br/>Ninja media Creation Team
               </p>

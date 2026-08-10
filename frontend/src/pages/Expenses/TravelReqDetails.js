@@ -37,12 +37,14 @@ import {
 	Popover,
 	Pagination,
 	PaginationItem,
+	useMediaQuery,
 } from '@mui/material';
 
 import {
 	Search as SearchIcon,
 	Add as AddIcon,
 	Visibility as EyeIcon,
+	AccountTree as FlowIcon,
 	Edit as EditIcon,
 	Close as CloseIcon,
 	KeyboardArrowDown as KeyboardArrowDownIcon,
@@ -53,8 +55,9 @@ import {
 	Done as DoneIcon,
 	ArrowBack as ArrowBackIcon,
 	ArrowForward as ArrowForwardIcon,
+	Cancel as CancelIcon,
 } from '@mui/icons-material';
-import { travelRequestAPI, userAPI, expensesDashboardAPI } from '../../services/api';
+import { travelRequestAPI, userAPI, expensesDashboardAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
 	BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, ResponsiveContainer,
 	PieChart, Pie, Cell, Tooltip as RechartsTooltip
@@ -66,11 +69,11 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import FlightTakeoffIcon from '@mui/icons-material/FlightTakeoff';
 import ReceiptIcon from '@mui/icons-material/Receipt';
 import jsPDF from 'jspdf';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { format } from 'date-fns';
 import { CalendarMonth as CalendarIcon } from '@mui/icons-material';
+import { DateRange } from 'react-date-range';
+import 'react-date-range/dist/styles.css';
+import 'react-date-range/dist/theme/default.css';
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -78,6 +81,7 @@ const getStatusChipSx = (status) => {
 	const v = String(status || '').toLowerCase();
 	if (v === 'approved') return { bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' };
 	if (v === 'rejected') return { bgcolor: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' };
+	if (v === 'cancelled') return { bgcolor: '#fef2f2', color: '#dc2626', border: '1px solid #fecdd3' };
 	if (v.includes('pending')) return { bgcolor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' };
 	if (v === 'draft') return { bgcolor: '#e2e8f0', color: '#334155', border: '1px solid #cbd5e1' };
 	return { bgcolor: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' };
@@ -123,22 +127,20 @@ const formatDateDisplay = (value) => {
 	return `${dd}-${mm}-${yyyy}`;
 };
 
+const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
+// const toPublicUploadUrl = (filePath) => {
+// 	if (!filePath) return '';
+// 	if (/^https?:\/\//i.test(filePath)) return filePath;
 
-const backendOrigin = (process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com').replace(/\/$/, '');
+// 	// Force the correct folder name even if older records use the old name
+// 	const correctedPath = filePath.replace('TravelReqTicket', 'TravelRequestImg');
 
-const toPublicUploadUrl = (filePath) => {
-	if (!filePath) return '';
-	if (/^https?:\/\//i.test(filePath)) return filePath;
-
-	// Force the correct folder name even if older records use the old name
-	const correctedPath = filePath.replace('TravelReqTicket', 'TravelRequestImg');
-
-	// Static files are served from the root, not from /api
-	const staticBase = backendOrigin.replace(/\/api$/, '');
-	const normalized = correctedPath.startsWith('/') ? correctedPath : `/${correctedPath}`;
-	return `${staticBase}${normalized}`;
-};
+// 	// Static files are served from the root, not from /api
+// 	const staticBase = backendOrigin.replace(/\/api$/, '');
+// 	const normalized = correctedPath.startsWith('/') ? correctedPath : `/${correctedPath}`;
+// 	return `${staticBase}${normalized}`;
+// };
 
 const isImageFile = (filePath) => /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(String(filePath || ''));
 
@@ -172,15 +174,214 @@ const TABS = [
 	{ key: 'approved', label: 'Approved' },
 	{ key: 'rejected', label: 'Rejected' },
 	{ key: 'returned', label: 'Returned' },
+	{ key: 'cancelled', label: 'Cancelled' },
 ];
+
+const buildApprovalFlowSteps = (req, approvalSettings = []) => {
+	const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
+	const creatorRole = (req.requester?.role || '').toUpperCase();
+	const creatorDept = (req.requester?.department || '').toLowerCase();
+	const creatorIsAccounts = creatorDept === 'accounts' || creatorDept === 'finance';
+
+	const isRejected = req.status === 'rejected';
+	const isReturned = req.status === 'returned';
+	const isCancelled = req.status === 'cancelled';
+
+	const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+
+	const actionName = isRejected ? rejecterName : returnerName;
+	const actionReason = req.rejected_comments || req.return_comments || req.approvalComments || 'No reason provided';
+
+	const fmtDate = (d) => {
+		if (!d) return null;
+		const parsed = new Date(d);
+		if (Number.isNaN(parsed.getTime())) return String(d);
+		return parsed.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+	};
+
+	const actionDate = fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at);
+
+	const createdNode = {
+		label: 'Request Created',
+		name: creatorName,
+		date: fmtDate(req.createdAt || req.created_at),
+		done: true,
+		active: false,
+		status: 'done',
+		color: '#10b981',
+		reason: null
+	};
+
+	const managerNode = {
+		id: 'manager',
+		label: 'Manager Approval',
+		name: req.managerApproval?.approverName || null,
+		date: fmtDate(req.managerApproval?.date),
+		done: !!req.managerApproval,
+		active: req.status === 'pending_manager',
+		status: req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting'),
+		color: req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const priceNode = {
+		id: 'price',
+		label: 'Price Check',
+		name: req.financeApproval?.approverName || null,
+		date: fmtDate(req.financeApproval?.date),
+		done: !!req.financeApproval,
+		active: req.status === 'price_checking',
+		status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : 'waiting'),
+		color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ceoNode = {
+		id: 'ceo',
+		label: 'CEO Approval',
+		name: req.ceoApproval?.approverName || null,
+		date: fmtDate(req.ceoApproval?.date),
+		done: !!req.ceoApproval,
+		active: req.status === 'pending_ceo',
+		status: req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : 'waiting'),
+		color: req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ticketNode = {
+		id: 'ticket',
+		label: 'Ticket Booked',
+		name: ['approved', 'confirmed'].includes(req.status) ? (req.financeApproval?.approverName || 'Finance') : null,
+		date: ['approved', 'confirmed'].includes(req.status) ? fmtDate(req.updatedAt || req.updated_at) : null,
+		done: ['approved', 'confirmed'].includes(req.status),
+		active: req.status === 'pending_ticket_send',
+		status: ['approved', 'confirmed'].includes(req.status) ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : 'waiting'),
+		color: ['approved', 'confirmed'].includes(req.status) ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
+		reason: null
+	};
+
+	// Determine if CEO approval is required using admin settings
+	const moduleSetting = (approvalSettings || []).find(s => String(s.module || '').toLowerCase() === 'travel');
+	const amountForDecision = Number(req.totalAmount) || 0;
+	const compareByOp = (op, a, b) => {
+		const A = Number(a || 0);
+		const B = Number(b || 0);
+		switch (op) {
+			case 'gt': return A > B;
+			case 'gte': return A >= B;
+			case 'eq': return A === B;
+			case 'lte': return A <= B;
+			case 'lt': return A < B;
+			default: return A >= B;
+		}
+	};
+	const shouldRequireCeo = moduleSetting ? (Boolean(moduleSetting.ceoApprovalEnabled) && compareByOp(moduleSetting.ceoComparison || 'gte', amountForDecision, moduleSetting.ceoAmountThreshold || 0)) : true;
+
+	let flow = [createdNode];
+
+	if (creatorRole === 'STAFF' && !creatorIsAccounts) {
+		flow.push(priceNode, managerNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'MANAGER' && !creatorIsAccounts) {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'CEO') {
+		flow.push(ticketNode);
+	} else if (creatorRole === 'ADMIN') {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole !== 'MANAGER') {
+		flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole === 'MANAGER') {
+		flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else {
+		flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	}
+
+	if (isRejected || isReturned) {
+		const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
+		const rejectionColor = isRejected ? '#dc2626' : '#d97706';
+		let cutIdx = -1;
+		if (req.status === 'pending_manager') {
+			cutIdx = flow.findIndex(n => n.id === 'manager');
+		} else if (req.status === 'price_checking') {
+			cutIdx = flow.findIndex(n => n.id === 'price');
+		} else if (req.status === 'pending_ceo') {
+			cutIdx = flow.findIndex(n => n.id === 'ceo');
+		} else if (req.status === 'pending_ticket_send') {
+			cutIdx = flow.findIndex(n => n.id === 'ticket');
+		}
+		if (cutIdx === -1) {
+			cutIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		}
+		if (cutIdx !== -1) {
+			flow[cutIdx] = {
+				...flow[cutIdx],
+				label: `${flow[cutIdx].label} — ${rejectionActionLabel}`,
+				name: actionName,
+				date: actionDate,
+				reason: actionReason,
+				done: false,
+				active: false,
+				status: isRejected ? 'rejected' : 'returned',
+				isError: true,
+				color: rejectionColor
+			};
+			flow = flow.slice(0, cutIdx + 1);
+		}
+	}
+
+	if (isCancelled) {
+		const activeIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		const cancelStep = {
+			label: 'Request Cancelled',
+			name: creatorName,
+			date: fmtDate(req.cancelledAt),
+			reason: req.cancelReason || 'No reason provided',
+			done: false,
+			active: false,
+			status: 'cancelled',
+			isError: true,
+			color: '#dc2626'
+		};
+		if (activeIdx !== -1) {
+			flow[activeIdx] = cancelStep;
+			flow = flow.slice(0, activeIdx + 1);
+		} else {
+			flow.push(cancelStep);
+		}
+	}
+
+	return flow;
+};
 
 // --- Row Component for Collapsible Table --------------------------------------
 
-const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleApprove, setReasonModal, setTicketModal, handleShareTicket }) => {
+const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleCancelReq, handleApprove, setReasonModal, setTicketModal, handleShareTicket, approvalSettings }) => {
 	const [open, setOpen] = useState(false);
+	const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
+	const isIphoneCompact = useMediaQuery('(max-width:301px)');
 	const lineItems = parseLineItems(req.lineItems);
 	const bookingType = lineItems[0]?.category || 'N/A';
 	const trNumber = req.TRnumber || req.requestCode || '-';
+	const isRejected = req.status === 'rejected';
+	const isReturned = req.status === 'returned';
+	const isCancelled = req.status === 'cancelled';
+	const isTicketStage = ['pending_ticket_send', 'approved', 'confirmed'].includes(req.status);
+	const isCeoStage = ['pending_ceo', 'pending_ticket_send', 'approved', 'confirmed', 'rejected', 'returned'].includes(req.status);
+	const isFinanceStage = ['price_checking'].includes(req.status);
+
+	const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
+	const fmtDate = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+
+	// Always start with Request Created, then show all steps in order, with approvers and status
+	const creatorRole = (req.requester?.role || '').toUpperCase();
+
+	const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const actionName = isRejected ? rejecterName : returnerName;
+	const actionDate = formatDateDisplay(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at);
+	const actionReason = req.rejected_comments || req.return_comments || req.approvalComments || 'No reason provided';
+
+	const flowSteps = buildApprovalFlowSteps(req, approvalSettings);
 
 	const canAct = (
 		user?.role === 'ADMIN' ||
@@ -196,6 +397,12 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 			<Tooltip title="View">
 				<IconButton size="small" onClick={() => handleView(req)} sx={{ color: '#1d4ed8', '&:hover': { color: '#083dcf' } }}>
 					<EyeIcon sx={{ fontSize: 18 }} />
+				</IconButton>
+			</Tooltip>
+
+			<Tooltip title="Flow">
+				<IconButton size="small" onClick={() => setOpen((prev) => !prev)} sx={{ display: { xs: 'none', md: 'inline-flex' }, color: open ? '#6366f1' : '#64748b', '&:hover': { color: '#4338ca' } }}>
+					<FlowIcon sx={{ fontSize: 18 }} />
 				</IconButton>
 			</Tooltip>
 
@@ -237,6 +444,14 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 				</Tooltip>
 			)}
 
+			{user?.id === req.userId && !['APPROVED', 'REJECTED', 'CANCELLED'].includes(String(req.status).toUpperCase()) && (
+				<Tooltip title="Cancel Request">
+					<IconButton size="small" onClick={() => handleCancelReq(req)} sx={{ color: '#f59e0b', '&:hover': { color: '#ffa200' } }}>
+						<CancelIcon sx={{ fontSize: 18 }} />
+					</IconButton>
+				</Tooltip>
+			)}
+
 			{(user?.role === 'CEO' || user?.role === 'ADMIN' || (user?.department === 'Accounts' && user?.role === 'MANAGER')) && (
 				<Tooltip title="Delete">
 					<IconButton size="small" onClick={() => handleAskDelete(req)} sx={{ color: '#9ca3af', '&:hover': { color: '#ef4444' } }}>
@@ -251,28 +466,33 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 
 	return (
 		<React.Fragment>
-			<TableRow hover sx={{ '& > *': { borderBottom: 'unset' } }}>
+			<TableRow>
+				{/* Main columns: S.No, TR.No, Purpose, Type (always visible at 900px+) */}
 				<TableCell sx={{ fontSize: 13 }}>{index + 1}</TableCell>
 				<TableCell sx={{ fontWeight: 700, color: '#1d4ed8', fontSize: 13 }}>{trNumber}</TableCell>
-				<TableCell sx={{ maxWidth: { xs: 120, md: 220 }, fontSize: 13 }}>
+				<TableCell sx={{ maxWidth: { xs: 120, md: 220 }, fontSize: 13, display: isIphoneCompact ? 'none' : 'table-cell', }}>
 					<Typography noWrap sx={{ fontSize: 13 }}>{req.tripPurpose}</Typography>
 				</TableCell>
 				<TableCell sx={{ fontSize: 13 }}>{bookingType}</TableCell>
 
-				{/* Desktop only columns */}
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
+				{/* Route — hidden at mid-range, shown at 1900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
 					{lineItems[0]?.from || 'N/A'} → {lineItems[0]?.to || 'N/A'}
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13, whiteSpace: 'nowrap' }}>
+				{/* Dates — hidden at mid-range, shown at 1900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontSize: 13, whiteSpace: 'nowrap' }}>
 					{formatDateDisplay(req.startDate)} - {formatDateDisplay(req.endDate)}
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+				{/* Priority — hidden at mid-range, shown at 1900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' } }}>
 					<Chip size="small" label={req.priority} sx={{ ...getPriorityColor(req.priority), fontWeight: 700, fontSize: 12, height: 24 }} />
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, fontSize: 13 }}>
+				{/* Amount — main column: always visible at 900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, fontSize: 13 }}>
 					{formatCurrency(req.totalAmount)}
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+				{/* Status — main column: always visible at 900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' } }}>
 					<Chip
 						size="small"
 						label={formatStatusLabel(req.status)}
@@ -285,18 +505,77 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 						}}
 					/>
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
+				{/* Created By — main column: always visible at 900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
 					{req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'N/A'}
 				</TableCell>
-				<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+				{/* Actions — hidden at mid-range, shown at 1900px+ */}
+				<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' } }}>
 					{actions}
 				</TableCell>
 
-				{/* Mobile toggle button */}
-				<TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 40 }}>
+				{/* Toggle button: visible on mobile AND mid-range (900–1899px) */}
+				<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'table-cell', md: 'none' }, width: 40 }}>
 					<IconButton size="small" onClick={() => setOpen(!open)}>
 						{open ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
 					</IconButton>
+				</TableCell>
+			</TableRow>
+
+			{/* Expandable Desktop / Mid-range Approval Flow Row */}
+			<TableRow sx={{ display: isMidRange ? 'table-row' : { xs: 'none', md: 'table-row' } }}>
+				<TableCell style={{ paddingBottom: 0, paddingTop: 0, borderBottom: open ? '1px solid #e2e8f0' : 'none' }} colSpan={11}>
+					<Collapse in={open} timeout="auto" unmountOnExit>
+						<Box sx={{ m: 1.5, p: 2, borderRadius: 2, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+
+							{/* Mid-range only: show hidden column details (Route, Dates, Priority, Actions) */}
+							{isMidRange && (
+								<Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 3, mb: 2, pb: 2, borderBottom: '1px solid #e2e8f0' }}>
+									<Box>
+										<Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Route</Typography>
+										<Typography sx={{ fontSize: 13, fontWeight: 600 }}>{lineItems[0]?.from || 'N/A'} → {lineItems[0]?.to || 'N/A'}</Typography>
+									</Box>
+									<Box>
+										<Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Dates</Typography>
+										<Typography sx={{ fontSize: 13, fontWeight: 600 }}>{formatDateDisplay(req.startDate)} - {formatDateDisplay(req.endDate)}</Typography>
+									</Box>
+									<Box>
+										<Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Priority</Typography>
+										<Chip size="small" label={req.priority} sx={{ ...getPriorityColor(req.priority), fontWeight: 700, fontSize: 12, height: 24 }} />
+									</Box>
+									<Box sx={{ ml: 'auto' }}>
+										<Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Actions</Typography>
+										{actions}
+									</Box>
+								</Box>
+							)}
+
+							<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+								<Typography sx={{ fontWeight: 800, fontSize: 13, color: '#334155' }}>Approval Flow</Typography>
+								{(isRejected || isReturned || isCancelled) && (
+									<Chip
+										size="small"
+										label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'}
+										sx={{ bgcolor: isRejected ? '#fee2e2' : isReturned ? '#fffbeb' : '#fef2f2', color: isRejected ? '#b91c1c' : isReturned ? '#b45309' : '#dc2626', fontWeight: 700 }}
+									/>
+								)}
+							</Box>
+
+							<Stepper orientation="horizontal" alternativeLabel sx={{ '& .MuiStepLabel-label': { fontSize: 11, fontWeight: 700 } }}>
+								{flowSteps.map((step, stepIndex) => (
+									<Step key={`${step.label}-${stepIndex}`} active={step.active} completed={step.done} error={step.isError}>
+										<StepLabel error={step.isError} StepIconProps={{ sx: { color: `${step.color} !important` } }}>
+											{step.label}
+											{step.name && <Typography sx={{ fontSize: 10, color: '#64748b', mt: 0.4 }}>{step.name}</Typography>}
+											{step.date && <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{step.date}</Typography>}
+										</StepLabel>
+									</Step>
+								))}
+							</Stepper>
+
+
+						</Box>
+					</Collapse>
 				</TableCell>
 			</TableRow>
 
@@ -305,6 +584,14 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 				<TableCell style={{ paddingBottom: 0, paddingTop: 0, borderBottom: open ? '1px solid #e2e8f0' : 'none' }} colSpan={11}>
 					<Collapse in={open} timeout="auto" unmountOnExit>
 						<Box sx={{ margin: 1, py: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+							{isIphoneCompact && (
+								<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+									<Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Purpose</Typography>
+									<Typography sx={{ fontSize: 13, fontWeight: 600, maxWidth: '60%', textAlign: 'right' }}>
+										{req.tripPurpose || '-'}
+									</Typography>
+								</Box>
+							)}
 							<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
 								<Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Created By</Typography>
 								<Typography sx={{ fontSize: 13, fontWeight: 600 }}>{req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'N/A'}</Typography>
@@ -343,6 +630,26 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 								<Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Actions</Typography>
 								{actions}
 							</Box>
+							{/* Mobile Approval Flow */}
+							<Box sx={{ mt: 2 }}>
+								<Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase', display: 'block', mb: 1 }}>Approval Flow</Typography>
+								<Stepper orientation="vertical" sx={{ '& .MuiStepLabel-label': { fontSize: 11, fontWeight: 700 } }}>
+									{flowSteps.map((step, stepIndex) => (
+										<Step key={`mob-flow-${step.label}-${stepIndex}`} active={step.active} completed={step.done}>
+											<StepLabel>
+												{step.label}
+												{step.name && <Typography sx={{ fontSize: 10, color: '#64748b' }}>{step.name}</Typography>}
+												{step.date && <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{step.date}</Typography>}
+											</StepLabel>
+										</Step>
+									))}
+								</Stepper>
+								{(isRejected || isReturned) && req.approvalComments && (
+									<Alert sx={{ mt: 1 }} severity={isRejected ? 'error' : 'warning'}>
+										{req.approvalComments}
+									</Alert>
+								)}
+							</Box>
 						</Box>
 					</Collapse>
 				</TableCell>
@@ -355,6 +662,9 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 
 const TravelReqDetails = () => {
 	const navigate = useNavigate();
+	const isUltraCompact = useMediaQuery('(max-width:400px)');
+	const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
+	const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
 	const [activeTab, setActiveTab] = useState('all');
 	const [search, setSearch] = useState('');
@@ -364,9 +674,12 @@ const TravelReqDetails = () => {
 	const [selectedRequest, setSelectedRequest] = useState(null);
 	const [viewOpen, setViewOpen] = useState(false);
 	const [deleteOpen, setDeleteOpen] = useState(false);
+	const [cancelOpen, setCancelOpen] = useState(false);
 	const [isDeleting, setIsDeleting] = useState(false);
-	const user = useSelector((state) => state.auth.user);
+	const [isCanceling, setIsCanceling] = useState(false);
+	const [cancelReason, setCancelReason] = useState('');
 
+	const user = useSelector((state) => state.auth.user);
 
 
 	// Approval / Ticket state
@@ -377,6 +690,7 @@ const TravelReqDetails = () => {
 	const [ticketFile, setTicketFile] = useState({});
 	const [ticketDesc, setTicketDesc] = useState({});
 	const [ticketAmounts, setTicketAmounts] = useState({});
+	const [mmtDialogError, setMmtDialogError] = useState('');
 	const [priceCheckData, setPriceCheckData] = useState(null); // { lineItems: [], totalAmount: 0 }
 
 	// Analytics State
@@ -413,6 +727,18 @@ const TravelReqDetails = () => {
 		});
 		return Array.from(users).sort();
 	}, [analyticsData]);
+
+	useEffect(() => {
+		if (!ticketModal.open) {
+			setMmtDialogError('');
+		}
+	}, [ticketModal.open]);
+
+	useEffect(() => {
+		if (!viewOpen) {
+			setMmtDialogError('');
+		}
+	}, [viewOpen]);
 
 	const pieChartData = useMemo(() => {
 		if (!analyticsData?.categoryDistribution) return [];
@@ -512,7 +838,7 @@ const TravelReqDetails = () => {
 		const tickets = lineItems
 			.map((item, idx) => getLineTicketPath(item, shareRequest.ticketDetailsPath, idx))
 			.filter(path => !!path)
-			.map(path => toPublicUploadUrl(path));
+			.map(path => `${API_BASE}/${path}`);
 
 		if (tickets.length === 0) {
 			setSnackbar({ open: true, message: 'No tickets available to share', severity: 'info' });
@@ -548,8 +874,14 @@ const TravelReqDetails = () => {
 		}
 
 		// 3. Fallback for Desktop (Multiple links if necessary)
+		const routeSummary = lineItems.map(l => `${l.from || '?'} → ${l.to || '?'}`).join(', ') || '-';
 		const ticketLinks = tickets.map((url, i) => `Ticket ${i + 1}: ${url}`).join('\n');
-		const message = `Travel Tickets for ${shareRequest.TRnumber}:\n${ticketLinks}`;
+		let message = `*Travel Request - ${shareRequest.TRnumber}*\n`;
+		message += `Purpose: ${shareRequest.tripPurpose || '-'}\n`;
+		message += `Route: ${routeSummary}\n`;
+		message += `Travel Dates: ${formatDateDisplay(shareRequest.startDate)} - ${formatDateDisplay(shareRequest.endDate)}\n`;
+		message += `Total Amount: ${formatCurrency(shareRequest.totalAmount)}\n`;
+		message += `\nTickets:\n${ticketLinks}`;
 		const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
 		window.open(waUrl, '_blank');
 		handleShareClose();
@@ -561,7 +893,7 @@ const TravelReqDetails = () => {
 		const tickets = lineItems
 			.map((item, idx) => getLineTicketPath(item, shareRequest.ticketDetailsPath, idx))
 			.filter(path => !!path)
-			.map(path => toPublicUploadUrl(path));
+			.map(path => `${API_BASE}/${path}`);
 
 		if (tickets.length === 0) {
 			setSnackbar({ open: true, message: 'No tickets available to share', severity: 'info' });
@@ -569,9 +901,11 @@ const TravelReqDetails = () => {
 			return;
 		}
 
+		const emailLineItems = parseLineItems(shareRequest.lineItems);
+		const emailRoute = emailLineItems.map(l => `${l.from || '?'} → ${l.to || '?'}`).join(', ') || '-';
 		const subject = `Travel Tickets - ${shareRequest.TRnumber}`;
 		const ticketLinks = tickets.map((url, i) => `Ticket ${i + 1}: ${url}`).join('\n');
-		const body = `Hi,\n\nPlease find the travel tickets for request ${shareRequest.TRnumber}:\n\n${ticketLinks}\n\nRegards.`;
+		const body = `Hi,\n\nPlease find the travel details for request ${shareRequest.TRnumber}:\n\nPurpose: ${shareRequest.tripPurpose || '-'}\nRoute: ${emailRoute}\nTravel Dates: ${formatDateDisplay(shareRequest.startDate)} - ${formatDateDisplay(shareRequest.endDate)}\nTotal Amount: ${formatCurrency(shareRequest.totalAmount)}\n\nTickets:\n${ticketLinks}\n\nRegards.`;
 		window.open(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
 		handleShareClose();
 	};
@@ -587,6 +921,13 @@ const TravelReqDetails = () => {
 	const [toDate, setToDate] = useState(null);
 	const [anchorElDate, setAnchorElDate] = useState(null);
 	const [availableUsers, setAvailableUsers] = useState([]);
+	const [approvalSettings, setApprovalSettings] = useState([]);
+
+	const selectedDateRange = useMemo(() => ({
+		startDate: fromDate || new Date(),
+		endDate: toDate || fromDate || new Date(),
+		key: 'selection'
+	}), [fromDate, toDate]);
 
 	const categoryOptions = [
 		'Air Travel',
@@ -670,6 +1011,14 @@ const TravelReqDetails = () => {
 				if (analyticsRes.data.success) {
 					setAnalyticsData(analyticsRes.data.data);
 				}
+
+				// 4. Fetch approval flow settings
+				try {
+					const settingsRes = await approvalFlowSettingsAPI.getSettings().catch(() => null);
+					if (settingsRes?.data?.success) setApprovalSettings(settingsRes.data.data || []);
+				} catch (e) {
+					// ignore
+				}
 			} catch (error) {
 				console.error('? Error fetching data:', error);
 				setSnackbar({
@@ -692,6 +1041,7 @@ const TravelReqDetails = () => {
 		approved: requests.filter((r) => r.status === 'approved').length,
 		rejected: requests.filter((r) => r.status === 'rejected').length,
 		returned: requests.filter((r) => r.status === 'returned').length,
+		cancelled: requests.filter((r) => r.status === 'cancelled').length,
 	}), [requests]);
 
 	const filteredRequests = useMemo(() => {
@@ -702,7 +1052,8 @@ const TravelReqDetails = () => {
 				(activeTab === 'pending' && String(req.status).includes('pending')) ||
 				(activeTab === 'approved' && req.status === 'approved') ||
 				(activeTab === 'rejected' && req.status === 'rejected') ||
-				(activeTab === 'returned' && req.status === 'returned');
+				(activeTab === 'returned' && req.status === 'returned') ||
+				(activeTab === 'cancelled' && req.status === 'cancelled');
 
 			// Search Filter
 			const q = search.toLowerCase();
@@ -795,6 +1146,57 @@ const TravelReqDetails = () => {
 		setDeleteOpen(true);
 	};
 
+	const handleCancelReq = (request) => {
+		setCancelOpen(true);
+		setSelectedRequest(request);
+	}
+
+
+	const handleConfirmDelete = async () => {
+		if (!selectedRequest?.id) return;
+
+		setIsDeleting(true);
+		try {
+			await travelRequestAPI.deleteRequest(selectedRequest.id, 'Deleted from travel request list');
+			setRequests((prev) => prev.filter((item) => item.id !== selectedRequest.id));
+			setSnackbar({ open: true, message: 'Travel request deleted successfully', severity: 'success' });
+			setDeleteOpen(false);
+			setSelectedRequest(null);
+		} catch (error) {
+			setSnackbar({
+				open: true,
+				message: error.response?.data?.message || 'Failed to delete travel request',
+				severity: 'error',
+			});
+		} finally {
+			setIsDeleting(false);
+		}
+	};
+
+	const handleConfirmCancel = async () => {
+		console.log('Canceling request with reason:', cancelReason);
+		if (!selectedRequest?.id) {
+			console.log('Bailing out — no selectedRequest.id!'); // add this
+			return;
+		}
+		if (!cancelReason.trim()) {
+			setSnackbar({ open: true, message: 'Please enter a reason for cancellation', severity: 'warning' });
+			return;
+		}
+		setIsCanceling(true);
+		try {
+			await travelRequestAPI.cancelRequest(selectedRequest.id, cancelReason.trim());
+			setSnackbar({ open: true, message: 'Request cancelled successfully', severity: 'success' });
+			setCancelOpen(false);
+			setCancelReason('');
+			fetchRequests();
+		} catch (error) {
+			setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to cancel request', severity: 'error' });
+		} finally {
+			setIsCanceling(false);
+		}
+	};
+
 	const handleApprove = async (id, currentStatus) => {
 		const isFinance = user?.department === 'Accounts' || user?.department === 'Finance';
 		if (currentStatus === 'price_checking' && isFinance) {
@@ -857,6 +1259,19 @@ const TravelReqDetails = () => {
 	const handlePriceCheck = async () => {
 		if (!selectedRequest || !priceCheckData) return;
 
+		// Validate that every line item has Amount and Departure Time filled in
+		for (let i = 0; i < priceCheckData.lineItems.length; i++) {
+			const item = priceCheckData.lineItems[i];
+			if (!item.amount || parseFloat(item.amount) <= 0) {
+				setSnackbar({ open: true, message: `Line ${i + 1}: Amount is required and must be greater than 0.`, severity: 'warning' });
+				return;
+			}
+			if (!item.ticketTime || String(item.ticketTime).trim() === '') {
+				setSnackbar({ open: true, message: `Line ${i + 1}: Departure Time is required.`, severity: 'warning' });
+				return;
+			}
+		}
+
 		setIsProcessing(true);
 		try {
 			await travelRequestAPI.priceCheck(selectedRequest.id, {
@@ -883,6 +1298,7 @@ const TravelReqDetails = () => {
 			setSnackbar({ open: true, message: 'Ticket file and description are compulsory', severity: 'warning' });
 			return;
 		}
+		setMmtDialogError('');
 		setIsProcessing(true);
 		const formData = new FormData();
 		// Append multiple files
@@ -896,12 +1312,18 @@ const TravelReqDetails = () => {
 
 		try {
 			await travelRequestAPI.sendTicket(ticketModal.id, formData);
+			setMmtDialogError('');
 			setSnackbar({ open: true, message: 'Ticket uploaded successfully!', severity: 'success' });
 			setTicketModal({ open: false, id: null, index: null });
 			setTicketFile(null);
 			setTicketDesc('');
 			fetchRequests();
 		} catch (err) {
+			const apiMessage = err?.response?.data?.message || '';
+			const apiCode = err?.response?.data?.code;
+			if (apiCode === 'MMT_INSUFFICIENT_BALANCE' || /makemytrip account balance is insufficient/i.test(apiMessage)) {
+				setMmtDialogError(apiMessage);
+			}
 			setSnackbar({ open: true, message: err.response?.data?.message || 'Error uploading ticket', severity: 'error' });
 		} finally {
 			setIsProcessing(false);
@@ -1165,7 +1587,7 @@ const TravelReqDetails = () => {
 			const lineTicket = getLineTicketPath(item, selectedRequest.ticketDetailsPath, idx);
 			if (lineTicket) {
 				checkPage(30);
-				const ticketUrl = toPublicUploadUrl(lineTicket);
+				const ticketUrl = `${API_BASE}/${lineTicket}`;
 				doc.setFont('helvetica', 'bold');
 				doc.setFontSize(8.5);
 				doc.setTextColor(0, 0, 255);
@@ -1295,37 +1717,41 @@ const TravelReqDetails = () => {
 				</Box>
 
 				{/* -- Tabs -------------------------------------------------- */}
-				<Stack
-					direction="row"
-					spacing={1.5}
-					sx={{
-						borderBottom: '1px solid #e2e8f0',
-						pb: 2,
-						overflowX: 'auto',
-					}}
-				>
-					{TABS.map((tab) => (
-						<Button
-							key={tab.key}
-							onClick={() => {
-								setActiveTab(tab.key);
-								setSearch('');
-							}}
-							sx={{
-								textTransform: 'none',
-								fontWeight: activeTab === tab.key ? 700 : 500,
-								fontSize: 14,
-								color: activeTab === tab.key ? '#1d4ed8' : '#6b7280',
-								borderBottom: activeTab === tab.key ? '2px solid #1d4ed8' : 'none',
-								pb: 1,
-								mb: -1.5,
-								'&:hover': { color: '#1d4ed8' },
-							}}
-						>
-							{tab.label} ({tabCounts[tab.key]})
-						</Button>
-					))}
-				</Stack>
+				<Box sx={{ borderBottom: '1px solid #e2e8f0', pb: isUltraCompact ? 1 : 2, overflowX: 'auto' }}>
+					<Stack
+						direction="row"
+						spacing={isUltraCompact ? 0 : 1.5}
+						sx={{
+							flexWrap: isUltraCompact ? 'wrap' : 'nowrap',
+							gap: isUltraCompact ? 0.5 : 0,
+							justifyContent: isUltraCompact ? 'center' : 'flex-start',
+						}}
+					>
+						{TABS.map((tab) => (
+							<Button
+								key={tab.key}
+								onClick={() => {
+									setActiveTab(tab.key);
+									setSearch('');
+								}}
+								sx={{
+									textTransform: 'none',
+									fontWeight: activeTab === tab.key ? 700 : 500,
+									fontSize: isUltraCompact ? 11 : 14,
+									color: activeTab === tab.key ? '#1d4ed8' : '#6b7280',
+									borderBottom: activeTab === tab.key ? '2px solid #1d4ed8' : 'none',
+									pb: 1,
+									px: isUltraCompact ? 1 : 1.5,
+									mb: -1.5,
+									minWidth: 'unset',
+									'&:hover': { color: '#1d4ed8' },
+								}}
+							>
+								{tab.label} ({tabCounts[tab.key]})
+							</Button>
+						))}
+					</Stack>
+				</Box>
 
 				{/* -- Search & Filters -------------------------------------------------- */}
 				<Grid container spacing={2} alignItems="center">
@@ -1388,82 +1814,93 @@ const TravelReqDetails = () => {
 						</FormControl>
 					</Grid>
 
-					<Grid item xs={6} md={4}>
-						<LocalizationProvider dateAdapter={AdapterDateFns}>
-							<Box
-								onClick={(e) => setAnchorElDate(e.currentTarget)}
-								sx={{
-									display: 'flex',
-									alignItems: 'center',
-									gap: 1,
-									p: '8.5px 14px',
-									border: '1px solid #e2e8f0',
-									borderRadius: 2,
-									cursor: 'pointer',
-									bgcolor: '#fff',
-									'&:hover': { borderColor: '#1d4ed8' },
-									minHeight: 40
-								}}
-							>
-								<CalendarIcon sx={{ color: '#0085db', fontSize: 20 }} />
-								<Box sx={{ flex: 1 }}>
-									<Typography variant="caption" sx={{ display: 'block', color: '#64748b', fontSize: 10, fontWeight: 700, mt: -0.5 }}>
-										TRAVEL PERIOD
-									</Typography>
-									<Typography sx={{ fontSize: 13, fontWeight: 600, color: (fromDate || toDate) ? '#1e293b' : '#94a3b8' }}>
-										{fromDate && toDate
-											? `${format(fromDate, 'MM/dd/yyyy')} — ${format(toDate, 'MM/dd/yyyy')}`
-											: fromDate
-												? `${format(fromDate, 'MM/dd/yyyy')} — ...`
-												: 'Select Travel Dates'}
-									</Typography>
-								</Box>
-								{(fromDate || toDate) && (
-									<IconButton
-										size="small"
-										onClick={(e) => { e.stopPropagation(); setFromDate(null); setToDate(null); }}
-										sx={{ p: 0.5 }}
-									>
-										<CloseIcon sx={{ fontSize: 16 }} />
-									</IconButton>
-								)}
+					<Grid item xs={12} md={4}>
+						<Box
+							onClick={(e) => setAnchorElDate(e.currentTarget)}
+							sx={{
+								display: 'flex',
+								alignItems: 'center',
+								gap: 1,
+								p: '8.5px 14px',
+								border: '1px solid #e2e8f0',
+								borderRadius: 2,
+								cursor: 'pointer',
+								bgcolor: '#fff',
+								'&:hover': { borderColor: '#1d4ed8' },
+								minHeight: 40
+							}}
+						>
+							<CalendarIcon sx={{ color: '#0085db', fontSize: 20 }} />
+							<Box sx={{ flex: 1 }}>
+								<Typography variant="caption" sx={{ display: 'block', color: '#64748b', fontSize: 10, fontWeight: 700, mt: -0.5 }}>
+									TRAVEL PERIOD
+								</Typography>
+								<Typography sx={{ fontSize: 13, fontWeight: 600, color: (fromDate || toDate) ? '#1e293b' : '#94a3b8' }}>
+									{fromDate && toDate
+										? `${format(fromDate, 'MM/dd/yyyy')} — ${format(toDate, 'MM/dd/yyyy')}`
+										: fromDate
+											? `${format(fromDate, 'MM/dd/yyyy')} — ...`
+											: 'Select Travel Dates'}
+								</Typography>
 							</Box>
+							{(fromDate || toDate) && (
+								<IconButton
+									size="small"
+									onClick={(e) => { e.stopPropagation(); setFromDate(null); setToDate(null); }}
+									sx={{ p: 0.5 }}
+								>
+									<CloseIcon sx={{ fontSize: 16 }} />
+								</IconButton>
+							)}
+						</Box>
 
-							<Popover
-								open={Boolean(anchorElDate)}
-								anchorEl={anchorElDate}
-								onClose={() => setAnchorElDate(null)}
-								anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-								transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-								PaperProps={{ sx: { p: 2, borderRadius: 3, mt: 1, boxShadow: '0 10px 40px rgba(0,0,0,0.1)' } }}
-							>
-								<Stack spacing={2}>
-									<Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1d4ed8' }}>Select Period</Typography>
-									<Stack direction="row" spacing={2}>
-										<DatePicker
-											label="From"
-											value={fromDate}
-											onChange={(val) => setFromDate(val)}
-											slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
-										/>
-										<DatePicker
-											label="To"
-											value={toDate}
-											onChange={(val) => setToDate(val)}
-											slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
-										/>
-									</Stack>
+						<Popover
+							open={Boolean(anchorElDate)}
+							anchorEl={anchorElDate}
+							onClose={() => setAnchorElDate(null)}
+							anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+							transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+							PaperProps={{ sx: { borderRadius: 3, mt: 1, boxShadow: '0 10px 40px rgba(0,0,0,0.1)', overflow: 'hidden' } }}
+						>
+							<Box sx={{ p: 1 }}>
+								<DateRange
+									onChange={(ranges) => {
+										const selection = ranges.selection;
+										setFromDate(selection.startDate || null);
+										setToDate(selection.endDate || null);
+									}}
+									moveRangeOnFirstSelection={false}
+									ranges={[selectedDateRange]}
+									showDateDisplay={false}
+									direction="horizontal"
+									months={1}
+									editableDateInputs={false}
+									rangeColors={['#4f46e5']}
+									staticRanges={[]}
+									inputRanges={[]}
+								/>
+
+								<Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ px: 1.5, pb: 1.5 }}>
+									<Button
+										variant="outlined"
+										size="small"
+										onClick={() => {
+											setFromDate(null);
+											setToDate(null);
+										}}
+									>
+										Reset
+									</Button>
 									<Button
 										variant="contained"
-										fullWidth
+										size="small"
 										onClick={() => setAnchorElDate(null)}
-										sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
 									>
-										Apply Range
+										Done
 									</Button>
 								</Stack>
-							</Popover>
-						</LocalizationProvider>
+							</Box>
+						</Popover>
 					</Grid>
 				</Grid>
 
@@ -1475,16 +1912,21 @@ const TravelReqDetails = () => {
 								<TableRow>
 									<TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>S.NO</TableCell>
 									<TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>TR NO.</TableCell>
-									<TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>PURPOSE</TableCell>
+									<TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12, display: isIphoneCompact ? 'none' : 'table-cell' }}>PURPOSE</TableCell>
 									<TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>TYPE</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ROUTE</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>DATES</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>PRIORITY</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>AMOUNT</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>STATUS</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>CREATED BY</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ACTIONS</TableCell>
-									<TableCell sx={{ display: { xs: 'table-cell', md: 'none' } }} />
+									<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ROUTE</TableCell>
+									<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>DATES</TableCell>
+									<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>PRIORITY</TableCell>
+									{/* Amount — main col at mid-range */}
+									<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>AMOUNT</TableCell>
+									{/* Status — main col at mid-range */}
+									<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>STATUS</TableCell>
+									{/* Created By — main col at mid-range */}
+									<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>CREATED BY</TableCell>
+									{/* Actions — hidden at mid-range */}
+									<TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ACTIONS</TableCell>
+									{/* Expand toggle — visible at mobile AND mid-range */}
+									<TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'table-cell', md: 'none' } }} />
 								</TableRow>
 							</TableHead>
 							<TableBody>
@@ -1502,6 +1944,7 @@ const TravelReqDetails = () => {
 											handleView={handleView}
 											handleEdit={handleEdit}
 											handleAskDelete={handleAskDelete}
+											handleCancelReq={handleCancelReq}
 											handleApprove={handleApprove}
 											setReasonModal={setReasonModal}
 											setTicketModal={setTicketModal}
@@ -1516,11 +1959,13 @@ const TravelReqDetails = () => {
 					{/* Custom Pagination Footer */}
 					{!loading && filteredRequests.length > 0 && (
 						<Box sx={{
-							px: 3,
+							px: isUltraCompact ? 1.5 : 3,
 							py: 2,
 							display: 'flex',
 							alignItems: 'center',
-							justifyContent: 'space-between',
+							justifyContent: isUltraCompact ? 'center' : 'space-between',
+							flexDirection: isUltraCompact ? 'column' : 'row',
+							gap: isUltraCompact ? 1.5 : 0,
 							borderTop: '1px solid #e2e8f0',
 							bgcolor: '#fff'
 						}}>
@@ -1772,7 +2217,7 @@ const TravelReqDetails = () => {
 																										title={
 																											<Box
 																												component="img"
-																												src={toPublicUploadUrl(path)}
+																												src={`${API_BASE}/${path}`}
 																												alt="Ticket Preview"
 																												sx={{ width: 360, maxWidth: '60vw', borderRadius: 1 }}
 																											/>
@@ -1780,7 +2225,7 @@ const TravelReqDetails = () => {
 																									>
 																										<Box
 																											component="img"
-																											src={toPublicUploadUrl(path)}
+																											src={`${API_BASE}/${path}`}
 																											alt="Ticket"
 																											sx={{
 																												height: 100,
@@ -1791,11 +2236,11 @@ const TravelReqDetails = () => {
 																												transition: 'transform 0.15s ease',
 																												'&:hover': { transform: 'scale(1.03)' },
 																											}}
-																											onClick={() => window.open(toPublicUploadUrl(path), '_blank')}
+																											onClick={() => window.open(`${API_BASE}/${path}`, '_blank')}
 																										/>
 																									</Tooltip>
 																								) : (
-																									<Button variant="outlined" size="small" href={toPublicUploadUrl(path)} target="_blank" rel="noreferrer" sx={{ textTransform: 'none', fontSize: 12 }}>
+																									<Button variant="outlined" size="small" href={`${API_BASE}/${path}`} target="_blank" rel="noreferrer" sx={{ textTransform: 'none', fontSize: 12 }}>
 																										Doc {pIdx + 1}
 																									</Button>
 																								)}
@@ -1835,102 +2280,41 @@ const TravelReqDetails = () => {
 										const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
 										const fmtDate = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
 
-										const STATUS_ORDER = ['pending_manager', 'pending_ceo', 'pending_finance', 'pending_ticket_send', 'approved'];
+										const creatorRole = (req.requester?.role || '').toUpperCase();
 										const isRejected = req.status === 'rejected';
 										const isReturned = req.status === 'returned';
+										const isCancelled = req.status === 'cancelled';
 
-										// Dedicated fields for rejection/return history
-										const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || 'Approver');
-										const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || 'Approver');
-										
-										const rejectedAtManager = (isRejected || isReturned) && !req.managerApproval;
-										const rejectedAtCeo = (isRejected || isReturned) && req.managerApproval && !req.ceoApproval;
-										const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
-										const rejectionColor = isRejected ? '#dc2626' : '#d97706';
+										const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+										const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
 
-										const steps = [
-											{
-												label: 'Request Created',
-												name: creatorName,
-												date: fmtDate(req.createdAt || req.created_at),
-												status: 'done',
-												color: '#10b981',
-											},
-											{
-												label: rejectedAtManager ? `Manager — ${rejectionActionLabel}` : 'Manager Approval',
-												name: rejectedAtManager ? (isRejected ? rejecterName : returnerName) : (req.managerApproval?.approverName || null),
-												date: rejectedAtManager ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.managerApproval?.date),
-												status: rejectedAtManager ? (isRejected ? 'rejected' : 'returned') : (req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting')),
-												color: rejectedAtManager ? rejectionColor : (req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af')),
-												reason: rejectedAtManager ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-											},
-											{
-												label: rejectedAtCeo ? `CEO — ${rejectionActionLabel}` : 'CEO Approval',
-												name: rejectedAtCeo ? (isRejected ? rejecterName : returnerName) : (req.ceoApproval?.approverName || null),
-												date: rejectedAtCeo ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.ceoApproval?.date),
-												status: rejectedAtCeo ? (isRejected ? 'rejected' : 'returned') : (req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : (req.managerApproval ? 'waiting' : 'hidden'))),
-												color: rejectedAtCeo ? rejectionColor : (req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af')),
-												reason: rejectedAtCeo ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-											},
-											{
-												label: 'Finance Price Check',
-												name: req.financeApproval?.approverName || null,
-												date: fmtDate(req.financeApproval?.date),
-												status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : ((isRejected || isReturned) ? 'hidden' : (req.ceoApproval ? 'waiting' : 'hidden'))),
-												color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
-											},
-											{
-												label: 'Ticket Sent & Approved',
-												name: req.status === 'approved' ? (req.financeApproval?.approverName || 'Finance') : null,
-												date: req.status === 'approved' ? fmtDate(req.updatedAt || req.updated_at) : null,
-												status: req.status === 'approved' ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : ((isRejected || isReturned) ? 'hidden' : 'waiting')),
-												color: req.status === 'approved' ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
-											},
-										];
+										const steps = buildApprovalFlowSteps(req, approvalSettings);
 
 										return (
 											<Box sx={{ border: '1px solid #e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
 												<Box sx={{ px: 2, py: 1, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
 													<Typography sx={{ fontWeight: 700, fontSize: 13, color: '#374151' }}>Approval Progress</Typography>
-													{(isRejected || isReturned) && (
-														<Chip
-															size="small"
-															label={isRejected ? 'Rejected' : 'Returned'}
-															sx={{ bgcolor: isRejected ? '#fef2f2' : '#fffbeb', color: isRejected ? '#dc2626' : '#d97706', fontWeight: 700, fontSize: 11 }}
-														/>
+													{(isRejected || isReturned || isCancelled) && (
+														<Chip size="small" label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'}
+															sx={{ bgcolor: isRejected ? '#fee2e2' : isReturned ? '#fffbeb' : '#fef2f2', color: isRejected ? '#b91c1c' : isReturned ? '#b45309' : '#dc2626', fontWeight: 700 }} />
 													)}
 												</Box>
 												<Box sx={{ p: 2 }}>
-													{(isRejected || isReturned) && req.approvalComments && (
-														<Box sx={{ mb: 2, p: 1.5, bgcolor: isRejected ? '#fef2f2' : '#fffbeb', borderRadius: 1.5, border: `1px solid ${isRejected ? '#fca5a5' : '#fde68a'}` }}>
-															<Typography variant="caption" sx={{ fontWeight: 700, color: isRejected ? '#dc2626' : '#d97706' }}>
-																{isRejected ? 'Rejection' : 'Return'} Reason:
-															</Typography>
-															<Typography sx={{ fontSize: 12, mt: 0.3 }}>{req.approvalComments}</Typography>
-														</Box>
-													)}
 													<Stepper orientation="vertical" sx={{ '& .MuiStepConnector-line': { minHeight: 16 } }}>
 														{steps.filter(s => s.status !== 'hidden' && s.status !== 'waiting').map((step, i) => (
 															<Step key={i} active={step.status === 'active'} completed={step.status === 'done'}>
-																<StepLabel
-																	StepIconProps={{
-																		sx: {
-																			color: `${step.color} !important`,
-																			'&.Mui-completed': { color: `${step.color} !important` },
-																			'&.Mui-active': { color: `${step.color} !important` },
-																		},
-																	}}
-																>
+																<StepLabel StepIconProps={{ sx: { color: `${step.color} !important`, '&.Mui-completed': { color: `${step.color} !important` }, '&.Mui-active': { color: `${step.color} !important` } } }}>
 																	<Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
-																		<Typography sx={{ fontWeight: 700, fontSize: 12, color: (step.status === 'rejected' || step.status === 'returned') ? step.color : '#374151' }}>{step.label}</Typography>
+																		<Typography sx={{ fontWeight: 700, fontSize: 12, color: ['rejected', 'returned', 'cancelled'].includes(step.status) ? step.color : '#374151' }}>{step.label}</Typography>
 																		{step.status === 'active' && <Chip label="Pending" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																		{step.status === 'rejected' && <Chip label="Rejected Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																		{step.status === 'returned' && <Chip label="Returned Here" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
+																		{step.status === 'cancelled' && <Chip label="Cancelled Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
 																	</Box>
 																	{step.name && <Typography variant="caption" sx={{ color: '#6b7280', display: 'block' }}>{step.name}</Typography>}
 																	{step.date && <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: 10 }}>{step.date}</Typography>}
 																	{step.reason && (
-																		<Box sx={{ mt: 0.5, p: 1, bgcolor: step.status === 'rejected' ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${step.status === 'rejected' ? '#fca5a5' : '#fde68a'}` }}>
+																		<Box sx={{ mt: 0.5, p: 1, bgcolor: ['rejected', 'cancelled'].includes(step.status) ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${['rejected', 'cancelled'].includes(step.status) ? '#fca5a5' : '#fde68a'}` }}>
 																			<Typography sx={{ fontSize: 11, color: step.color, fontWeight: 600 }}>Reason: {step.reason}</Typography>
 																		</Box>
 																	)}
@@ -1996,7 +2380,7 @@ const TravelReqDetails = () => {
 														<Button
 															variant="contained"
 															startIcon={<EyeIcon />}
-															href={toPublicUploadUrl(selectedRequest.ticketDetailsPath)}
+															href={`${API_BASE}/${selectedRequest.ticketDetailsPath}`}
 															target="_blank"
 															sx={{ textTransform: 'none', borderRadius: '8px' }}
 														>
@@ -2016,6 +2400,11 @@ const TravelReqDetails = () => {
 
 										return (
 											<Box sx={{ p: 2.5, border: '1px solid #6366f1', borderRadius: 3, bgcolor: '#f5f3ff' }}>
+												{mmtDialogError && (
+													<Alert severity="error" sx={{ mb: 2 }}>
+														{mmtDialogError}
+													</Alert>
+												)}
 												<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
 													<Typography sx={{ fontWeight: 800, fontSize: 14, color: '#4338ca' }}>Upload Booked Tickets (Set-Wise)</Typography>
 													<Chip
@@ -2187,14 +2576,21 @@ const TravelReqDetails = () => {
 											formData.append('updatedAmounts', JSON.stringify(ticketAmounts));
 
 											setIsProcessing(true);
+											setMmtDialogError('');
 											try {
 												await travelRequestAPI.sendTicket(selectedRequest.id, formData);
+												setMmtDialogError('');
 												setSnackbar({ open: true, message: 'All tickets uploaded and request approved!', severity: 'success' });
 												setTicketFile({});
 												setTicketDesc({});
 												setViewOpen(false);
 												fetchRequests();
 											} catch (err) {
+												const apiMessage = err?.response?.data?.message || '';
+												const apiCode = err?.response?.data?.code;
+												if (apiCode === 'MMT_INSUFFICIENT_BALANCE' || /makemytrip account balance is insufficient/i.test(apiMessage)) {
+													setMmtDialogError(apiMessage);
+												}
 												setSnackbar({ open: true, message: err.response?.data?.message || 'Error uploading tickets', severity: 'error' });
 											} finally {
 												setIsProcessing(false);
@@ -2257,9 +2653,48 @@ const TravelReqDetails = () => {
 					</DialogContent>
 					<DialogActions>
 						<Button onClick={() => setDeleteOpen(false)} disabled={isDeleting}>Cancel</Button>
-						{/* <Button color="error" variant="contained" onClick={handleConfirmDelete} disabled={isDeleting}>
-						{isDeleting ? 'Deleting...' : 'Delete'}
-					</Button> */}
+						<Button color="error" variant="contained" onClick={handleConfirmDelete} disabled={isDeleting}>
+							{isDeleting ? 'Deleting...' : 'Delete'}
+						</Button>
+					</DialogActions>
+				</Dialog>
+
+				<Dialog
+					open={cancelOpen}
+					onClose={() => { setCancelOpen(false); setCancelReason(''); }}
+					maxWidth="xs"
+					fullWidth
+				>
+					<DialogTitle>Cancel Advance Request</DialogTitle>
+					<DialogContent>
+						<Typography sx={{ mb: 2 }}>
+							Are you sure you want to cancel this request
+							{selectedRequest?.requestCode ? ` (${selectedRequest.requestCode})` : ''}?
+						</Typography>
+						<TextField
+							label="Reason for cancellation"
+							placeholder="Please explain why you're cancelling this request..."
+							value={cancelReason}
+							onChange={(e) => setCancelReason(e.target.value)}
+							fullWidth
+							multiline
+							rows={3}
+							required
+							autoFocus
+						/>
+					</DialogContent>
+					<DialogActions>
+						<Button onClick={() => { setCancelOpen(false); setCancelReason(''); }} disabled={isCanceling}>
+							Keep Request
+						</Button>
+						<Button
+							color="error"
+							variant="contained"
+							onClick={handleConfirmCancel}
+							disabled={isCanceling || !cancelReason.trim()}
+						>
+							{isCanceling ? 'Canceling...' : 'Cancel Request'}
+						</Button>
 					</DialogActions>
 				</Dialog>
 
@@ -2301,6 +2736,11 @@ const TravelReqDetails = () => {
 					<DialogTitle sx={{ fontWeight: 700 }}>Upload Travel Ticket</DialogTitle>
 					<DialogContent dividers>
 						<Stack spacing={3} sx={{ py: 1 }}>
+							{mmtDialogError && (
+								<Alert severity="error">
+									{mmtDialogError}
+								</Alert>
+							)}
 							<Box>
 								<Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', mb: 1, display: 'block' }}>
 									UPLOAD TICKET FILE (IMAGE OR PDF)

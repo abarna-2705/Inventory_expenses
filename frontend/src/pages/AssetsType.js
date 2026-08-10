@@ -152,7 +152,7 @@ const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
                 </Box>
                 
                 <Box>
-                    <Typography variant="body2" sx={{ opacity: 0.85, fontWeight: 400, fontSize: '16px' }}>
+                    <Typography variant="body2" sx={{ opacity: 0.85, fontWeight: 400, fontSize:{xs:"14px", sm:'16px'} }}>
                         {title}
                     </Typography>
                 </Box>
@@ -408,7 +408,7 @@ const AssetsType = () => {
                 justifyContent: 'space-between', 
                 alignItems: { xs: 'flex-start', md: 'center' }, 
                 gap: { xs: 3, md: 2 },
-                mb: { xs: 8, md: 6 } 
+                mb: { xs: 4, md: 6 } 
             }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 2, md: 2.5 } }}>
                     <Box 
@@ -512,7 +512,7 @@ const AssetsType = () => {
                 }} 
             >
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
-                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase' }}>
+                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase', fontSize:{xs:'19px'} }}>
                         ASSET TYPES OVERVIEW
                     </Typography>
                     <Typography sx={{ color: '#5A6A85', fontSize: '14px', fontWeight: 500 }}>
@@ -569,7 +569,7 @@ const AssetsType = () => {
                                 color: 'white !important',
                                 fontWeight: 700,
                                 textTransform: 'uppercase',
-                                fontSize: '13px',
+                                fontSize:{ xs:'11px', sm: '13px'},
                                 letterSpacing: '0.05em'
                             } 
                         }}>
@@ -755,7 +755,7 @@ const AssetsType = () => {
                                 <button
                                     type="button"
                                     onClick={() => { setCategoryDropdownOpen(!categoryDropdownOpen); setCategorySearch(''); }}
-                                    className="w-full flex items-center justify-between px-4 py-3 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 transition-all duration-200"
+                                    className="w-full flex items-center justify-between px-4 py-3 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10 transition-all duration-200"
                                 >
                                     <div className="flex items-center gap-2">
                                         <svg className="w-4 h-4 text-[#2563EB]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -789,7 +789,7 @@ const AssetsType = () => {
                                                 placeholder="Search category..."
                                                 value={categorySearch}
                                                 onChange={(e) => setCategorySearch(e.target.value)}
-                                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:border-orange-400"
+                                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
                                             />
                                         </div>
                                         {/* List */}
@@ -805,8 +805,8 @@ const AssetsType = () => {
                                                             setCategoryDropdownOpen(false);
                                                             setCategorySearch('');
                                                         }}
-                                                        className={`w-full text-left px-4 py-3 text-sm font-medium transition-colors hover:bg-orange-50 hover:text-orange-700
-                ${addFormData.category === cat.id ? 'bg-orange-50 text-orange-700' : 'text-gray-700'}`}
+                                                        className={`w-full text-left px-4 py-3 text-sm font-medium transition-colors hover:bg-blue-50 hover:text-blue-700
+                ${addFormData.category === cat.id ? 'bg-blue-50 text-blue-700' : 'text-gray-700'}`}
                                                     >
                                                         {cat.name}
                                                     </button>
@@ -820,7 +820,7 @@ const AssetsType = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => { setOpenCategoryDialog(true); setCategoryDropdownOpen(false); }}
-                                                className="w-full text-left px-4 py-3 text-sm text-orange-600 font-semibold hover:bg-orange-50 transition-colors"
+                                                className="w-full text-left px-4 py-3 text-sm text-blue-600 font-semibold hover:bg-blue-50 transition-colors"
                                             >
                                                 ➕ Add New Category
                                             </button>
@@ -1016,7 +1016,7 @@ const AssetsType = () => {
                                     <button
                                         type="button"
                                         onClick={() => { setEditCategoryDropdownOpen(!editCategoryDropdownOpen); setEditCategorySearch(''); }}
-                                        className="w-full flex items-center justify-between px-4 py-3 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-orange-500 transition-colors"
+                                        className="w-full flex items-center justify-between px-4 py-3 border border-black/40 rounded-[4px] bg-white text-gray-900 hover:border-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
                                     >
                                         <div className="flex items-center gap-2">
                                             <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1050,7 +1050,7 @@ const AssetsType = () => {
                                                     placeholder="Search category..."
                                                     value={editCategorySearch}
                                                     onChange={(e) => setEditCategorySearch(e.target.value)}
-                                                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:border-orange-400"
+                                                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:border-blue-400"
                                                 />
                                             </div>
                                             {/* List */}
@@ -1066,8 +1066,8 @@ const AssetsType = () => {
                                                                 setEditCategoryDropdownOpen(false);
                                                                 setEditCategorySearch('');
                                                             }}
-                                                            className={`w-full text-left px-4 py-3 text-sm font-medium transition-colors hover:bg-orange-50 hover:text-orange-700
-                ${editData?.categoryId === cat.id ? 'bg-orange-50 text-orange-700' : 'text-gray-700'}`}
+                                                            className={`w-full text-left px-4 py-3 text-sm font-medium transition-colors hover:bg-blue-50 hover:text-blue-700
+                ${editData?.categoryId === cat.id ? 'bg-blue-50 text-blue-700' : 'text-gray-700'}`}
                                                         >
                                                             {cat.name}
                                                         </button>
@@ -1081,7 +1081,7 @@ const AssetsType = () => {
                                                 <button
                                                     type="button"
                                                     onClick={() => { setOpenCategoryDialog(true); setEditCategoryDropdownOpen(false); }}
-                                                    className="w-full text-left px-4 py-3 text-sm text-orange-600 font-semibold hover:bg-orange-50 transition-colors"
+                                                    className="w-full text-left px-4 py-3 text-sm text-blue-600 font-semibold hover:bg-blue-50 transition-colors"
                                                 >
                                                     ➕ Add New Category
                                                 </button>

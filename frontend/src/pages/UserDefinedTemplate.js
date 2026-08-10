@@ -29,11 +29,15 @@ import {
     ToggleButton,
     ToggleButtonGroup
 } from '@mui/material';
+import AssignmentReturnIcon from '@mui/icons-material/AssignmentReturn';
+import LocalAtmIcon from '@mui/icons-material/LocalAtm';
+import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import { DragIndicator, Save as SaveIcon, ViewColumn, ViewStream } from '@mui/icons-material';
 import NinjaLogo from '../assets/images/Ninja_media_logo.png';
 import { useParams, useNavigate } from "react-router-dom";
 import html2pdf from "html2pdf.js";
 import api from "../services/api";
+import { useMediaQuery } from '@mui/material';
 
 /* ---------------- PAGE WRAPPER (NEW) ---------------- */
 const Page = ({ children }) => (
@@ -165,6 +169,8 @@ const UserDefinedTemplate = () => {
     const [showPreview, setShowPreview] = useState(false);
     const [generatePdfNow, setGeneratePdfNow] = useState(false);
     const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
+    const isMobile = useMediaQuery('(max-width:600px)');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
     const normalizeState = (state) => {
         if (!state) return "";
@@ -212,6 +218,7 @@ const UserDefinedTemplate = () => {
             { id: 'amount_in_words', label: 'Amount in Words', visible: true, width: 100 },
             { id: 'totals', label: 'Totals Section', visible: true, width: 100 },
 
+            { id: 'product_info', label: 'Product Information', visible: true, width: 100 },
             { id: 'terms', label: 'Terms & Conditions', visible: true, width: 100 },
             { id: 'payment_terms', label: 'Payment Terms', visible: true, width: 100 },
             { id: 'signature', label: 'Authorised Signature', visible: true, width: 100 },
@@ -438,19 +445,31 @@ const UserDefinedTemplate = () => {
 
     // 1. Header (Logo & Company)
     const HeaderSection = () => (
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+        <Box sx={{
+            display: 'flex',
+            flexDirection: isIphoneCompact ? 'column' : 'row',
+            justifyContent: 'space-between',
+            alignItems: isIphoneCompact ? 'flex-start' : 'center',
+            gap: isIphoneCompact ? 1 : 0,
+            mb: 2
+        }}>
             <Box>
-                <img src={`${API_BASE}/${poData?.orderedBy.logoFile}`} alt="Logo" style={{ height: 60, objectFit: 'contain' }} />
+                {poData?.orderedBy?.logoFile && (
+                    <img
+                        src={`${API_BASE}/${poData.orderedBy.logoFile}`}
+                        alt="Logo"
+                        style={{ height: isIphoneCompact ? 40 : 60, objectFit: 'contain' }}
+                    />
+                )}
             </Box>
-            <Box sx={{ textAlign: 'right' }}>
-                <Typography variant="h5" sx={{ color: templateConfig.colors.primary, fontWeight: 'bold' }}>
+            <Box sx={{ textAlign: isIphoneCompact ? 'left' : 'right' }}>
+                <Typography variant="h5" sx={{
+                    color: templateConfig.colors.primary,
+                    fontWeight: 'bold',
+                    fontSize: isIphoneCompact ? '16px' : '24px'
+                }}>
                     {templateConfig.headerText}
                 </Typography>
-                {/* <Typography variant="body2" sx={{ fontSize: '12px' }}>
-                    Ninja Media<br />
-                    123 Media Street, Tech Park<br />
-                    Chennai, India - 600001
-                </Typography> */}
             </Box>
         </Box>
     );
@@ -477,40 +496,37 @@ const UserDefinedTemplate = () => {
             <Typography variant="subtitle2" sx={{
                 color: templateConfig.colors.primary,
                 fontWeight: 'bold',
-                fontSize: '13px',
+                fontSize: isIphoneCompact ? '11px' : '13px',
                 borderBottom: `1px solid ${templateConfig.colors.primary}`,
-                pb: 0.5, // ⬅️ Adds space between text and border line
-                mb: 0.5
+                pb: 0.5, mb: 0.5
             }}>
                 ORDER BY
             </Typography>
-            <Typography variant="body2" sx={{ fontSize: '12px' }}>
+            <Typography variant="body2" sx={{ fontSize: isIphoneCompact ? '10px' : '12px' }}>
                 <strong>{poData?.orderedBy?.businessName}</strong><br />
                 {poData?.orderedBy?.address}<br />
                 GSTIN: {poData?.orderedBy?.gstin}<br />
-                PAN: {poData?.orderedBy?.pan}<br />
+                PAN: {poData?.orderedBy?.pan}
             </Typography>
         </Box>
     );
 
-    // 5. Order To (Vendor)
     const OrderToSection = () => (
         <Box sx={{ height: '100%' }}>
             <Typography variant="subtitle2" sx={{
                 color: templateConfig.colors.primary,
                 fontWeight: 'bold',
-                fontSize: '13px',
+                fontSize: isIphoneCompact ? '11px' : '13px',
                 borderBottom: `1px solid ${templateConfig.colors.primary}`,
-                pb: 0.5, // ⬅️ Adds space between text and border line
-                mb: 0.5
+                pb: 0.5, mb: 0.5
             }}>
                 ORDER TO
             </Typography>
-            <Typography variant="body2" sx={{ fontSize: '12px' }}>
+            <Typography variant="body2" sx={{ fontSize: isIphoneCompact ? '10px' : '12px' }}>
                 <strong>{poData?.supplier?.name}</strong><br />
                 {poData?.supplier?.address}<br />
                 GSTIN: {poData?.supplier?.gstNumber}<br />
-                PAN: {poData?.supplier?.panNumber}<br />
+                PAN: {poData?.supplier?.panNumber}
             </Typography>
         </Box>
     );
@@ -855,7 +871,6 @@ const UserDefinedTemplate = () => {
     // 8. Totals Section
     const TotalsSection = () => {
         if (!totals) return null;
-
         const rows = [
             ["Amount", totals.amount],
             ["Discount", totals.discount],
@@ -864,69 +879,27 @@ const UserDefinedTemplate = () => {
             ["SGST", totals.sgst],
             ["IGST", totals.igst],
         ];
-
         return (
-            <Box sx={{ display: "flex", justifyContent: "flex-end", mb: 2 }}>
-                <Box sx={{ width: 260, border: "1px solid #000" }}>
-                    {rows.map(
-                        (r, i) =>
-                            Number(r[1]) > 0 && (
-                                <Grid
-                                    key={i}
-                                    container
-                                    sx={{ borderBottom: "1px solid #000" }}
-                                >
-                                    {/* LABEL */}
-                                    <Grid
-                                        item
-                                        xs={6}
-                                        sx={{
-                                            p: "4px",
-                                            borderRight: "1px solid #000"
-                                        }}
-                                    >
-                                        <Typography fontSize="12px">
-                                            {r[0]}
-                                        </Typography>
-                                    </Grid>
-
-                                    {/* VALUE */}
-                                    <Grid
-                                        item
-                                        xs={6}
-                                        sx={{ p: "4px", textAlign: "right" }}
-                                    >
-                                        <Typography fontSize="12px">
-                                            {r[1]}
-                                        </Typography>
-                                    </Grid>
+            <Box sx={{ display: "flex", justifyContent: isMobile ? "stretch" : "flex-end", mb: 2 }}>
+                <Box sx={{ width: isMobile ? '100%' : 260, border: "1px solid #000" }}>
+                    {rows.map((r, i) =>
+                        Number(r[1]) > 0 && (
+                            <Grid key={i} container sx={{ borderBottom: "1px solid #000" }}>
+                                <Grid item xs={6} sx={{ p: "4px", borderRight: "1px solid #000" }}>
+                                    <Typography fontSize={isIphoneCompact ? "10px" : "12px"}>{r[0]}</Typography>
                                 </Grid>
-                            )
+                                <Grid item xs={6} sx={{ p: "4px", textAlign: "right" }}>
+                                    <Typography fontSize={isIphoneCompact ? "10px" : "12px"}>{r[1]}</Typography>
+                                </Grid>
+                            </Grid>
+                        )
                     )}
-
-                    {/* NET AMOUNT */}
                     <Grid container>
-                        <Grid
-                            item
-                            xs={6}
-                            sx={{
-                                p: "4px",
-                                borderRight: "1px solid #000"
-                            }}
-                        >
-                            <Typography fontSize="12px" fontWeight={700}>
-                                Net Amount
-                            </Typography>
+                        <Grid item xs={6} sx={{ p: "4px", borderRight: "1px solid #000" }}>
+                            <Typography fontSize={isIphoneCompact ? "10px" : "12px"} fontWeight={700}>Net Amount</Typography>
                         </Grid>
-
-                        <Grid
-                            item
-                            xs={6}
-                            sx={{ p: "4px", textAlign: "right" }}
-                        >
-                            <Typography fontSize="12px" fontWeight={700}>
-                                {totals.net}
-                            </Typography>
+                        <Grid item xs={6} sx={{ p: "4px", textAlign: "right" }}>
+                            <Typography fontSize={isIphoneCompact ? "10px" : "12px"} fontWeight={700}>{totals.net}</Typography>
                         </Grid>
                     </Grid>
                 </Box>
@@ -934,6 +907,47 @@ const UserDefinedTemplate = () => {
         );
     };
 
+    // 8.5 Product Information (Return Policy / COD / Warranty)
+    const ProductInfoSection = () => {
+        const catalogProductInfo = poData?.extra?.catalogProductInfo;
+        if (!catalogProductInfo) return null;
+
+        const { returnPolicy, returnPolicyDays, cashOnDelivery, warranty, warrantyValue, warrantyUnit } = catalogProductInfo;
+
+        return (
+            <Box sx={{ mb: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontSize: '11px', fontWeight: 'bold', mb: 0.5 }}>
+                    Product Information
+                </Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+                    {returnPolicy && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                            <AssignmentReturnIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                            <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                                Return Policy: {returnPolicyDays || 0} Day{Number(returnPolicyDays) === 1 ? '' : 's'}
+                            </Typography>
+                        </Box>
+                    )}
+
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                        <LocalAtmIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                        <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                            Cash on Delivery: {cashOnDelivery ? 'Available' : 'Not Available'}
+                        </Typography>
+                    </Box>
+
+                    {warranty && (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                            <VerifiedUserIcon sx={{ fontSize: 14, color: templateConfig.colors.primary }} />
+                            <Typography variant="caption" sx={{ fontSize: '10px' }}>
+                                Warranty: {warrantyValue} {warrantyUnit}{Number(warrantyValue) === 1 ? '' : 'S'}
+                            </Typography>
+                        </Box>
+                    )}
+                </Box>
+            </Box>
+        );
+    };
 
     // 9. Terms  Section
     const TermsSection = () => (
@@ -1059,6 +1073,7 @@ const UserDefinedTemplate = () => {
             case 'items': return <ItemsTableSection />;
             case 'amount_in_words': return <AmountInWordsSection />;
             case 'totals': return <TotalsSection />;
+            case 'product_info': return <ProductInfoSection />;
             case 'additional_notes': return <AdditionalNotesSection />;
             case 'attachments': return <AttachmentsSection />;
             case 'additional_info': return <AdditionalInfoSection />;
@@ -1075,23 +1090,24 @@ const UserDefinedTemplate = () => {
             <Paper
                 sx={{
                     width: { xs: '100%', md: 350 },
-                    p: 3,
+                    p: { xs: isIphoneCompact ? 1.5 : 2, md: 3 },
                     overflowY: { xs: 'visible', md: 'auto' },
                     zIndex: 2,
                     order: { xs: 2, md: 1 }
                 }}
                 elevation={4}
             >
-                <Typography variant="h6" gutterBottom fontWeight="bold">
+                <Typography variant="h6" gutterBottom fontWeight="bold"
+                    fontSize={{ xs: isIphoneCompact ? '14px' : '16px', md: '20px' }}>
                     Customize Template
                 </Typography>
 
-                <Box sx={{ mb: 4 }}>
-                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1 }}>
+                <Box sx={{ mb: isIphoneCompact ? 2 : 4 }}>
+                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1, fontSize: isIphoneCompact ? '11px' : '13px' }}>
                         THEME COLORS
                     </Typography>
-                    <Grid container spacing={2}>
-                        <Grid item xs={12}>
+                    <Grid container spacing={isIphoneCompact ? 1 : 2}>
+                        <Grid item xs={isIphoneCompact ? 6 : 12}>
                             <TextField
                                 label="Primary Color"
                                 type="color"
@@ -1101,7 +1117,7 @@ const UserDefinedTemplate = () => {
                                 size="small"
                             />
                         </Grid>
-                        <Grid item xs={12}>
+                        <Grid item xs={isIphoneCompact ? 6 : 12}>
                             <TextField
                                 label="Secondary Color"
                                 type="color"
@@ -1113,9 +1129,9 @@ const UserDefinedTemplate = () => {
                         </Grid>
                     </Grid>
                 </Box>
-                
-                <Box sx={{ mb: 4 }}>
-                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1 }}>
+
+                <Box sx={{ mb: isIphoneCompact ? 2 : 4 }}>
+                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1, fontSize: isIphoneCompact ? '11px' : '13px' }}>
                         FONT FAMILY
                     </Typography>
                     <TextField
@@ -1136,14 +1152,14 @@ const UserDefinedTemplate = () => {
                     </TextField>
                 </Box>
 
-                <Box sx={{ mb: 4 }}>
-                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1 }}>
+                <Box sx={{ mb: isIphoneCompact ? 2 : 4 }}>
+                    <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 1, fontSize: isIphoneCompact ? '11px' : '13px' }}>
                         SECTIONS (Visibility & Width)
                     </Typography>
                     {templateConfig.sections.map((section) => (
-                        <Box key={section.id} sx={{ mb: 2, pb: 1, borderBottom: '1px solid #eee' }}>
+                        <Box key={section.id} sx={{ mb: isIphoneCompact ? 1 : 2, pb: isIphoneCompact ? 0.5 : 1, borderBottom: '1px solid #eee' }}>
                             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-                                <Typography variant="body2" sx={{ fontSize: '13px', fontWeight: 500 }}>{section.label}</Typography>
+                                <Typography variant="body2" sx={{ fontSize: isIphoneCompact ? '10px' : '13px', fontWeight: 500 }}>{section.label}</Typography>
                                 <Switch
                                     size="small"
                                     checked={section.visible}
@@ -1159,12 +1175,12 @@ const UserDefinedTemplate = () => {
                                         exclusive
                                         onChange={(e, val) => handleWidthChange(section.id, val)}
                                         size="small"
-                                        sx={{ height: 24 }}
+                                        sx={{ height: isIphoneCompact ? 20 : 24 }}
                                     >
-                                        <ToggleButton value={50} aria-label="Half Width" sx={{ fontSize: 10, px: 1 }}>
+                                        <ToggleButton value={50} aria-label="Half Width" sx={{ fontSize: isIphoneCompact ? 8 : 10, px: 1 }}>
                                             <ViewColumn fontSize="inherit" sx={{ mr: 0.5 }} /> Half
                                         </ToggleButton>
-                                        <ToggleButton value={100} aria-label="Full Width" sx={{ fontSize: 10, px: 1 }}>
+                                        <ToggleButton value={100} aria-label="Full Width" sx={{ fontSize: isIphoneCompact ? 8 : 10, px: 1 }}>
                                             <ViewStream fontSize="inherit" sx={{ mr: 0.5 }} /> Full
                                         </ToggleButton>
                                     </ToggleButtonGroup>
@@ -1178,7 +1194,7 @@ const UserDefinedTemplate = () => {
                     <Button
                         variant="contained"
                         fullWidth
-                        size="large"
+                        size={isIphoneCompact ? 'small' : 'large'}
                         onClick={handleSaveToDesign}
                     >
                         Download your PO
@@ -1190,7 +1206,7 @@ const UserDefinedTemplate = () => {
             <Box
                 sx={{
                     flex: 1,
-                    p: { xs: 2, sm: 3, md: 4 },
+                    p: { xs: isIphoneCompact ? 1 : 2, sm: 3, md: 4 },
                     overflowY: 'auto',
                     display: 'flex',
                     justifyContent: 'center',
@@ -1200,15 +1216,16 @@ const UserDefinedTemplate = () => {
                 <Paper
                     elevation={3}
                     sx={{
-                        width: '210mm',
-                        minHeight: '297mm',
-                        p: '15mm',
+                        width: isMobile ? '100%' : '210mm',
+                        minHeight: isMobile ? 'auto' : '297mm',
+                        p: isIphoneCompact ? '6mm' : isMobile ? '10mm' : '15mm',
                         bgcolor: templateConfig.colors.background,
                         color: templateConfig.colors.text,
-                        transform: 'scale(1)',
+                        transform: isMobile ? 'scale(1)' : 'scale(1)',
                         transformOrigin: 'top center',
                         fontFamily: '"Helvetica", "Arial", sans-serif',
-                        fontSize: '12px'
+                        fontSize: isIphoneCompact ? '10px' : '12px',
+                        overflowX: 'auto'
                     }}
                 >
                     <DndContext
@@ -1220,13 +1237,13 @@ const UserDefinedTemplate = () => {
                             items={templateConfig.sections.map(s => s.id)}
                             strategy={rectSortingStrategy} // Use rect strategy for Grid layout interactions
                         >
-                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: isIphoneCompact ? '6px' : '10px' }}>
                                 {templateConfig.sections.map((section) => (
                                     <SortableSection
                                         key={section.id}
                                         id={section.id}
                                         visible={section.visible}
-                                        width={section.width}
+                                        width={isMobile ? 100 : section.width}
                                         component={renderSectionComponent(section.id)}
                                     />
                                 ))}

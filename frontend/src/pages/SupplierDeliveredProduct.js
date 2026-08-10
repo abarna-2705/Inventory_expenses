@@ -1,5 +1,4 @@
-import React,{ useEffect, useState, useRef } from 'react';
-import { useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
     Box,
     Typography,
@@ -24,7 +23,8 @@ import {
     CardContent,
     Pagination,
     Select,
-    MenuItem
+    MenuItem,
+    useMediaQuery
 } from '@mui/material';
 import { authAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
@@ -36,11 +36,10 @@ import autoTable from "jspdf-autotable";
 import { amountInWords } from "../utils/amountInWords";
 import logo from "../assets/images/Ninja_media_logo.png";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import { useDispatch, useSelector } from 'react-redux';
-import { fetchPoItems } from '../store/slices/supplierProductsSlice';
-import { Search as SearchIcon, ChevronDown} from 'lucide-react';
+import { Search as SearchIcon, ChevronDown } from 'lucide-react';
 import { KeyboardArrowDown, KeyboardArrowUp } from '@mui/icons-material';
 import SupplierPageHeader from '../components/Supplier/SupplierPageHeader';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, PieChart, Pie, Cell, Legend } from 'recharts';
 
 const SupplierDeliveredProducts = () => {
     const [products, setProducts] = useState([]);
@@ -48,17 +47,17 @@ const SupplierDeliveredProducts = () => {
     const [error, setError] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedItemId, setSelectedItemId] = useState('');
+    const [showPendingOnly, setShowPendingOnly] = useState(false);
     const [expandedId, setExpandedId] = useState(null);
     const [showItemDropdown, setShowItemDropdown] = useState(false);
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const navigate = useNavigate();
-    const dispatch = useDispatch();
     const dropdownRef = useRef(null);
+    const isNarrowTablet = useMediaQuery('(min-width:900px) and (max-width:950px)');
+    const isIphoneCompact = useMediaQuery('(max-width:311px)');
 
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
-
-    const { poItems } = useSelector((state) => state.supplierProduct);
 
     // Close dropdown when clicking outside
     useEffect(() => {
@@ -77,8 +76,7 @@ const SupplierDeliveredProducts = () => {
                 setLoading(true);
                 const response = await authAPI.getSupplierProducts();
                 if (response.data.success) {
-                    const deliveredProducts = response.data.data.products.filter(p => p.status === 'DELIVERED');
-                    setProducts(deliveredProducts);
+                    setProducts(response.data.data.products || []);
                 } else {
                     setError(response.data.message || 'Failed to fetch products');
                 }
@@ -93,9 +91,17 @@ const SupplierDeliveredProducts = () => {
         fetchProducts();
     }, []);
 
-    useEffect(() => {
-        dispatch(fetchPoItems());
-    }, [dispatch]);
+    const poItemOptions = useMemo(() => {
+        const itemMap = new Map();
+        (products || []).forEach((product) => {
+            (product.purchaseOrder?.items || []).forEach((item) => {
+                if (item?.id && item?.itemDescription) {
+                    itemMap.set(String(item.id), item.itemDescription.trim());
+                }
+            });
+        });
+        return Array.from(itemMap.entries()).map(([id, itemDescription]) => ({ id, itemDescription }));
+    }, [products]);
 
     const handleDownloadProduct = async (productRow) => {
         if (!productRow?.id) return;
@@ -129,7 +135,8 @@ const SupplierDeliveredProducts = () => {
         ) : true;
 
         const matchesSelectedItem = selectedItemId ? String(product.po_item_id) === String(selectedItemId) : true;
-        return matchesSearch && matchesSelectedItem;
+        const matchesPendingToggle = showPendingOnly ? product.status === 'PENDING' : product.status === 'DELIVERED';
+        return matchesSearch && matchesSelectedItem && matchesPendingToggle;
     });
 
     const paginatedProducts = React.useMemo(() => {
@@ -138,7 +145,36 @@ const SupplierDeliveredProducts = () => {
 
     useEffect(() => {
         setPage(1);
-    }, [searchTerm, selectedItemId]);
+    }, [searchTerm, selectedItemId, showPendingOnly]);
+
+    // ── Analytics computations (must be before early return) ─────────────────
+    const monthlyDeliveredTrend = useMemo(() => {
+        const bucket = {};
+        products.forEach((p) => {
+            if (p.status !== 'DELIVERED') return;
+            const raw = p.delivered_at;
+            if (!raw) return;
+            const d = new Date(raw);
+            if (isNaN(d.getTime())) return;
+            const key = d.toLocaleString('default', { month: 'short', year: '2-digit' });
+            const sortKey = d.getFullYear() * 12 + d.getMonth();
+            if (!bucket[key]) bucket[key] = { month: key, sortKey, count: 0, amount: 0 };
+            bucket[key].count += 1;
+            bucket[key].amount += Number(p.purchaseOrder?.items?.[0]?.totalAmount || 0);
+        });
+        return Object.values(bucket).sort((a, b) => a.sortKey - b.sortKey);
+    }, [products]);
+
+    const statusPieData = useMemo(() => {
+        const counts = { DELIVERED: 0, PENDING: 0, REJECTED: 0 };
+        products.forEach((p) => {
+            if (counts[p.status] !== undefined) counts[p.status] += 1;
+            else counts[p.status] = 1;
+        });
+        return Object.entries(counts)
+            .filter(([, v]) => v > 0)
+            .map(([name, value]) => ({ name, value }));
+    }, [products]);
 
     if (loading) return (
         <Box display="flex" justifyContent="center" alignItems="center" minHeight="60vh">
@@ -421,6 +457,55 @@ const SupplierDeliveredProducts = () => {
 
             // --- 6. Extra Sections ---
             const extra = productData.purchaseOrder?.extra || {};
+            const catalogProductInfo = parseJSON(extra.catalogProductInfo);
+
+            if (catalogProductInfo) {
+                if (y > pageHeight - 50) { doc.addPage(); y = margin; }
+                y += 8;
+                doc.setFont(undefined, "bold");
+                doc.setFontSize(10);
+                doc.setTextColor(0, 133, 219);
+                doc.text("Product Information", margin, y);
+                doc.setTextColor(0);
+                y += 6;
+
+                const orderDate = productData.purchaseOrder?.orderDate;
+                const expectedDeliveryDate = (() => {
+                    if (!catalogProductInfo.expectedDeliveryDays || !orderDate) return null;
+                    const d = new Date(orderDate);
+                    d.setDate(d.getDate() + Number(catalogProductInfo.expectedDeliveryDays));
+                    return d;
+                })();
+                const fmtDDMMYYYY = (d) => d ? d.toLocaleDateString('en-GB').replace(/\//g, '-') : null;
+
+                const infoRows = [];
+                if (catalogProductInfo.productName) infoRows.push(["Product Name", catalogProductInfo.productName]);
+                if (catalogProductInfo.supplierName) infoRows.push(["Supplier Name", catalogProductInfo.supplierName]);
+                if (catalogProductInfo.expectedDeliveryDays != null) {
+                    const deliveryText = expectedDeliveryDate
+                        ? `${catalogProductInfo.expectedDeliveryDays} day(s) (by ${fmtDDMMYYYY(expectedDeliveryDate)})`
+                        : `${catalogProductInfo.expectedDeliveryDays} day(s)`;
+                    infoRows.push(["Expected Delivery", deliveryText]);
+                }
+                infoRows.push(["Warranty", catalogProductInfo.warranty
+                    ? `${catalogProductInfo.warrantyValue || ''} ${(catalogProductInfo.warrantyUnit || '').toLowerCase()}${catalogProductInfo.warrantyValue > 1 ? 's' : ''}`.trim()
+                    : "Not Applicable"]);
+                infoRows.push(["Return Policy", catalogProductInfo.returnPolicy
+                    ? `${catalogProductInfo.returnPolicyDays || 0} day(s)`
+                    : "Not Applicable"]);
+                infoRows.push(["Cash on Delivery", catalogProductInfo.cashOnDelivery ? "Available" : "Not Available"]);
+
+                autoTable(doc, {
+                    startY: y,
+                    body: infoRows,
+                    theme: 'plain',
+                    styles: { fontSize: 9, cellPadding: 1.2 },
+                    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 45 }, 1: { cellWidth: pageWidth - 2 * margin - 45 } },
+                    margin: { left: margin, right: margin },
+                    didDrawPage: (data) => { y = data.cursor.y; }
+                });
+                y += 8;
+            }
             const sections = [
                 { data: parseJSON(extra.termsAndConditions), title: "Terms and Conditions" },
                 { data: parseJSON(extra.paymentTerms), title: "Payment Terms" },
@@ -517,11 +602,11 @@ const SupplierDeliveredProducts = () => {
         }
     };
 
-    const currentItemLabel = poItems.find(item => String(item.id) === String(selectedItemId))?.itemDescription || 'All Items';
+    const currentItemLabel = poItemOptions.find(item => String(item.id) === String(selectedItemId))?.itemDescription || 'All Items';
 
     return (
         <Box sx={{ p: 0, minHeight: '100vh', backgroundColor: 'transparent' }}>
-            <SupplierPageHeader 
+            <SupplierPageHeader
                 title="Delivered Products"
                 subtitle="View history and details of products already delivered"
                 icon="/assets/products.svg"
@@ -531,17 +616,23 @@ const SupplierDeliveredProducts = () => {
 
             <Box className="mesh-surface" sx={{ p: { xs: 2.5, md: 3 }, borderRadius: '24px', backgroundColor: 'white', border: '1px solid #EFF2F7' }}>
                 {/* Search and Filters */}
-                <Box sx={{ display: 'flex', gap: 2, mb: 4, alignItems: 'center' }}>
+                <Box sx={{
+                    display: 'flex',
+                    flexDirection: { xs: 'column', sm: 'row' },
+                    gap: 2,
+                    mb: 4,
+                    alignItems: { xs: 'stretch', sm: 'center' }
+                }}>
                     <TextField
                         placeholder="Search Product, PO, or PR"
                         variant="outlined"
                         size="small"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        sx={{ 
-                            width: 320,
+                        sx={{
+                            width: { xs: '100%', sm: 320 },
                             '& .MuiOutlinedInput-root': {
-                                borderRadius: '12px',
+                                border_radius: '12px',
                                 height: '42px',
                                 backgroundColor: '#F9FBFF',
                                 '& fieldset': { borderColor: '#E0E7FF' },
@@ -555,10 +646,10 @@ const SupplierDeliveredProducts = () => {
                     />
 
                     {/* Custom Tailwind Dropdown */}
-                    <div className="relative" ref={dropdownRef}>
+                    <div className="relative w-full sm:w-[240px]" ref={dropdownRef}>
                         <button
                             onClick={() => setShowItemDropdown(!showItemDropdown)}
-                            className="flex items-center justify-between w-[240px] h-[42px] px-4 bg-[#F9FBFF] border border-[#E0E7FF] rounded-xl hover:border-[#0085db] focus:outline-none focus:ring-2 focus:ring-[#0085db]/20 transition-all font-['Plus_Jakarta_Sans',sans-serif]"
+                            className="flex items-center justify-between w-full h-[42px] px-4 bg-[#F9FBFF] border border-[#E0E7FF] rounded-xl hover:border-[#0085db] focus:outline-none focus:ring-2 focus:ring-[#0085db]/20 transition-all font-['Plus_Jakarta_Sans',sans-serif]"
                         >
                             <span className="text-sm font-medium text-gray-700 truncate mr-2">
                                 {currentItemLabel}
@@ -574,13 +665,13 @@ const SupplierDeliveredProducts = () => {
                                         setShowItemDropdown(false);
                                     }}
                                     className={`px-4 py-2.5 text-sm font-medium cursor-pointer transition-colors font-['Plus_Jakarta_Sans',sans-serif]
-                                        ${selectedItemId === '' 
-                                            ? 'bg-[#F2F6FA] text-[#0085db]' 
+                                        ${selectedItemId === ''
+                                            ? 'bg-[#F2F6FA] text-[#0085db]'
                                             : 'text-gray-600 hover:bg-[#F9FBFF] hover:text-[#0085db]'}`}
                                 >
                                     All Items
                                 </div>
-                                {poItems.map((item) => (
+                                {poItemOptions.map((item) => (
                                     <div
                                         key={item.id}
                                         onClick={() => {
@@ -588,8 +679,8 @@ const SupplierDeliveredProducts = () => {
                                             setShowItemDropdown(false);
                                         }}
                                         className={`px-4 py-2.5 text-sm font-medium cursor-pointer transition-colors font-['Plus_Jakarta_Sans',sans-serif]
-                                            ${String(selectedItemId) === String(item.id) 
-                                                ? 'bg-[#F2F6FA] text-[#0085db]' 
+                                            ${String(selectedItemId) === String(item.id)
+                                                ? 'bg-[#F2F6FA] text-[#0085db]'
                                                 : 'text-gray-600 hover:bg-[#F9FBFF] hover:text-[#0085db]'}`}
                                     >
                                         {item.itemDescription}
@@ -598,22 +689,79 @@ const SupplierDeliveredProducts = () => {
                             </div>
                         )}
                     </div>
+
+                    <Box
+                        onClick={() => setShowPendingOnly((prev) => !prev)}
+                        sx={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: { xs: 'center', sm: 'flex-start' },
+                            gap: 1,
+                            cursor: 'pointer',
+                            userSelect: 'none',
+                            border: `1.5px solid ${showPendingOnly ? '#f59e0b' : '#e2e8f0'}`,
+                            borderRadius: 2,
+                            px: 1.5,
+                            py: 1,
+                            width: { xs: '100%', sm: 'auto' },
+                            bgcolor: showPendingOnly ? '#f59e0b10' : '#f8fafc',
+                            transition: 'all 0.15s'
+                        }}
+                    >
+                        <Box sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: showPendingOnly ? '#f59e0b' : '#cbd5e1', transition: 'background 0.15s' }} />
+                        <Typography variant="caption" sx={{ fontWeight: 600, color: showPendingOnly ? '#b45309' : '#64748b' }}>
+                            Pending Products
+                        </Typography>
+                    </Box>
                 </Box>
 
-                <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
-                    <Table sx={{ minWidth: { xs: 300, md: 800 } }}>
+                <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
+                    <Table sx={{ minWidth: isNarrowTablet ? 0 : { xs: 300, md: 800 } }}>
                         <TableHead>
                             <TableRow>
+                                {/* # — always */}
                                 <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>#</TableCell>
+
+                                {/* Product ID — always */}
                                 <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Product ID</TableCell>
-                                <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>PO Number</TableCell>
-                                <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none' }}>PR Number</TableCell>
-                                <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Amount</TableCell>
+
+                                {/* PO Number — hidden on narrow tablet & mobile, visible on md+ */}
+                                <TableCell sx={{
+                                    bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important',
+                                    py: 2.5, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none',
+                                    display: isNarrowTablet ? 'table-cell' : { xs: 'none', md: 'table-cell' }
+                                }}>PO Number</TableCell>
+
+                                {/* PR Number — hidden on narrow tablet & mobile, visible on md+ */}
+                                <TableCell sx={{
+                                    bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important',
+                                    py: 2.5, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none',
+                                    display: isNarrowTablet ? 'table-cell' : { xs: 'none', md: 'table-cell' }
+                                }}>PR Number</TableCell>
+
+                                {/* Amount — always */}
+                                {!isIphoneCompact && (
+                                    <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Amount</TableCell>
+                                )}
+
+                                {/* Status — always */}
                                 <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Status</TableCell>
-                                <TableCell align="right" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none', pr: 3 }}>Actions</TableCell>
-                                <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', py: 2.5, display: { xs: 'table-cell', md: 'none' }, borderBottom: 'none', width: 40 }}></TableCell>
+
+                                {/* Actions — hidden on narrow tablet, visible on md+ */}
+                                <TableCell align="right" sx={{
+                                    bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important',
+                                    py: 2.5, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', borderBottom: 'none', pr: 3,
+                                    display: isNarrowTablet ? 'none' : { xs: 'none', md: 'table-cell' }
+                                }}>Actions</TableCell>
+
+                                {/* Expand toggle — mobile & narrow tablet */}
+                                <TableCell sx={{
+                                    bgcolor: '#0085db !important', color: 'white !important', py: 2.5, borderBottom: 'none', width: 40,
+                                    display: isNarrowTablet ? 'table-cell' : { xs: 'table-cell', md: 'none' }
+                                }} />
                             </TableRow>
                         </TableHead>
+
                         <TableBody>
                             {filteredProducts.length === 0 ? (
                                 <TableRow>
@@ -628,21 +776,42 @@ const SupplierDeliveredProducts = () => {
                                     return (
                                         <React.Fragment key={product.id}>
                                             <TableRow hover sx={{ '&:hover': { backgroundColor: '#F9FBFF' } }}>
+
+                                                {/* # — always */}
                                                 <TableCell sx={{ fontSize: '0.75rem' }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
-                                                <TableCell sx={{ fontWeight: 600, color: '#1e40af', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{product.prdNumber}</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{product.purchaseOrder?.poNumber || 'N/A'}</TableCell>
-                                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{product.purchaseRequest?.prNumber || 'N/A'}</TableCell>
-                                                <TableCell sx={{ fontSize: { xs: '12px', md: '0.85rem' }, fontWeight: '500 !important', color: '#475569 !important', borderBottom: 'none', py: 2, px: { xs: 1, md: 2 } }}>
-                                                    {formatCurrency(product.purchaseOrder?.items?.[0]?.totalAmount)}
+
+                                                {/* Product ID — always */}
+                                                <TableCell sx={{ fontWeight: 600, color: '#1e40af', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                    {product.prdNumber}
                                                 </TableCell>
+
+                                                {/* PO Number — narrow tablet + md+ */}
+                                                <TableCell sx={{ display: isNarrowTablet ? 'table-cell' : { xs: 'none', md: 'table-cell' } }}>
+                                                    {product.purchaseOrder?.poNumber || 'N/A'}
+                                                </TableCell>
+
+                                                {/* PR Number — narrow tablet + md+ */}
+                                                <TableCell sx={{ display: isNarrowTablet ? 'table-cell' : { xs: 'none', md: 'table-cell' } }}>
+                                                    {product.purchaseRequest?.prNumber || 'N/A'}
+                                                </TableCell>
+
+                                                {/* Amount — always */}
+                                                {!isIphoneCompact && (
+                                                    <TableCell sx={{ fontSize: { xs: '12px', md: '0.85rem' }, fontWeight: '500 !important', color: '#475569 !important', borderBottom: 'none', py: 2, px: { xs: 1, md: 2 } }}>
+                                                        {formatCurrency(product.purchaseOrder?.items?.[0]?.totalAmount)}
+                                                    </TableCell>
+                                                )}
+
+                                                {/* Status — always */}
                                                 <TableCell sx={{ borderBottom: 'none', py: 2 }}>
-                                                    <Chip 
-                                                        label={product.status} 
-                                                        size="small"
-                                                        sx={{ backgroundColor: style.bgColor, color: style.color, fontWeight: 700, borderRadius: '8px', fontSize: '0.65rem' }} 
+                                                    <Chip
+                                                        label={product.status} size="small"
+                                                        sx={{ backgroundColor: style.bgColor, color: style.color, fontWeight: 700, borderRadius: '8px', fontSize: '0.65rem' }}
                                                     />
                                                 </TableCell>
-                                                <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                {/* Actions — hidden on narrow tablet, visible on md+ */}
+                                                <TableCell align="right" sx={{ display: isNarrowTablet ? 'none' : { xs: 'none', md: 'table-cell' } }}>
                                                     <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
                                                         <Tooltip title="View Details">
                                                             <IconButton size="small" onClick={() => navigate(`/supplier_product_details/${product.id}`)}>
@@ -656,29 +825,56 @@ const SupplierDeliveredProducts = () => {
                                                         </Tooltip>
                                                     </Box>
                                                 </TableCell>
-                                                <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                                                {/* Expand toggle — mobile & narrow tablet */}
+                                                <TableCell align="center" sx={{ display: isNarrowTablet ? 'table-cell' : { xs: 'table-cell', md: 'none' }, px: 1 }}>
                                                     <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : product.id)}>
                                                         {isExpanded ? <KeyboardArrowUp size={18} /> : <KeyboardArrowDown size={18} />}
                                                     </IconButton>
                                                 </TableCell>
+
                                             </TableRow>
+
+                                            {/* Expanded row */}
                                             <TableRow>
                                                 <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={8}>
                                                     <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                        <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', md: 'none' } }}>
+                                                        <Box sx={{
+                                                            p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0',
+                                                            display: isNarrowTablet ? 'block' : { xs: 'block', md: 'none' }
+                                                        }}>
                                                             <Grid container spacing={2}>
-                                                                <Grid item xs={6}>
-                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PO Number</Typography>
-                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{product.purchaseOrder?.poNumber || 'N/A'}</Typography>
-                                                                </Grid>
-                                                                <Grid item xs={6}>
-                                                                    <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Amount</Typography>
-                                                                    <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#10b981' }}>{formatCurrency(product.purchaseOrder?.items?.[0]?.totalAmount)}</Typography>
-                                                                </Grid>
-                                                                <Grid item xs={12}>
+
+                                                                {isIphoneCompact && (
+                                                                    <Grid item xs={6}>
+                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Amount</Typography>
+                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1A335E' }}>{formatCurrency(product.purchaseOrder?.items?.[0]?.totalAmount)}</Typography>
+                                                                    </Grid>
+                                                                )}
+
+                                                                {/* PO Number — mobile only (narrow tablet shows in main row) */}
+                                                                {!isNarrowTablet && (
+                                                                    <Grid item xs={6}>
+                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>PO Number</Typography>
+                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{product.purchaseOrder?.poNumber || 'N/A'}</Typography>
+                                                                    </Grid>
+                                                                )}
+
+                                                                {/* Amount — mobile only */}
+                                                                {!isNarrowTablet && (
+                                                                    <Grid item xs={6}>
+                                                                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Amount</Typography>
+                                                                        <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#10b981' }}>{formatCurrency(product.purchaseOrder?.items?.[0]?.totalAmount)}</Typography>
+                                                                    </Grid>
+                                                                )}
+
+                                                                {/* Received Date — both mobile & narrow tablet */}
+                                                                <Grid item xs={12} sm={6}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Received Date</Typography>
                                                                     <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{new Date(product.delivered_at).toLocaleDateString()}</Typography>
                                                                 </Grid>
+
+                                                                {/* Actions — both mobile & narrow tablet */}
                                                                 <Grid item xs={12}>
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 800, textTransform: 'uppercase', mb: 1, display: 'block' }}>Actions</Typography>
                                                                     <Stack direction="row" spacing={1}>
@@ -686,11 +882,13 @@ const SupplierDeliveredProducts = () => {
                                                                         <Button size="small" variant="outlined" color="primary" sx={{ textTransform: 'none' }} startIcon={<DownloadIcon sx={{ fontSize: 14 }} />} onClick={() => handleDownloadProduct(product)}>PDF</Button>
                                                                     </Stack>
                                                                 </Grid>
+
                                                             </Grid>
                                                         </Box>
                                                     </Collapse>
                                                 </TableCell>
                                             </TableRow>
+
                                         </React.Fragment>
                                     );
                                 })
@@ -730,6 +928,84 @@ const SupplierDeliveredProducts = () => {
                     />
                 </Box>
             </Box>
+            {/* ── Analytics Row ──────────────────────────────────────────────── */}
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 3, mt: 4 }}>
+
+                {/* Left – Month-wise Delivered bar chart */}
+                <Box sx={{ bgcolor: 'white', border: '1px solid #E2E8F0', borderRadius: '24px', p: { xs: 3, md: 4 }, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3 }}>
+                        <Box>
+                            <Typography sx={{ fontWeight: 800, fontSize: '15px', color: '#1E293B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Month-wise Deliveries</Typography>
+                            <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#64748B', mt: 0.5 }}>Fully received products per month with amount</Typography>
+                        </Box>
+                        <Box sx={{ bgcolor: '#EBF9F1', color: '#10B981', fontWeight: 800, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', px: 2, py: 0.6, borderRadius: '20px', border: '1px solid #a7f3d0', whiteSpace: 'nowrap' }}>
+                            {products.filter(p => p.status === 'DELIVERED').length} Delivered
+                        </Box>
+                    </Box>
+                    {monthlyDeliveredTrend.length === 0 ? (
+                        <Box sx={{ height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontWeight: 700, fontSize: '13px' }}>No delivery data available</Box>
+                    ) : (
+                        <ResponsiveContainer width="100%" height={260}>
+                            <BarChart data={monthlyDeliveredTrend} margin={{ top: 6, right: 6, left: -20, bottom: 6 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                                <XAxis dataKey="month" tick={{ fill: '#64748B', fontSize: 11, fontWeight: 700 }} />
+                                <YAxis allowDecimals={false} yAxisId="left" orientation="left" tick={{ fill: '#64748B', fontSize: 11, fontWeight: 700 }} />
+                                <YAxis yAxisId="right" orientation="right" tick={{ fill: '#64748B', fontSize: 11, fontWeight: 700 }} tickFormatter={(v) => v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : v >= 1000 ? `₹${(v / 1000).toFixed(0)}K` : `₹${v}`} />
+                                <ReTooltip formatter={(value, name) => name === 'count' ? [`${value}`, 'Products'] : [`₹${Number(value).toLocaleString('en-IN')}`, 'Amount']} />
+                                <Bar yAxisId="left" dataKey="count" name="count" fill="#10B981" radius={[8, 8, 0, 0]} maxBarSize={48} />
+                                <Bar yAxisId="right" dataKey="amount" name="amount" fill="#0085db" radius={[8, 8, 0, 0]} maxBarSize={48} />
+                            </BarChart>
+                        </ResponsiveContainer>
+                    )}
+                    <Box sx={{ display: 'flex', gap: 3, mt: 2, flexWrap: 'wrap' }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><Box sx={{ width: 12, height: 12, borderRadius: '3px', bgcolor: '#10B981' }} /><Typography sx={{ fontSize: '11px', fontWeight: 700, color: '#64748B' }}>Count (left axis)</Typography></Box>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><Box sx={{ width: 12, height: 12, borderRadius: '3px', bgcolor: '#0085db' }} /><Typography sx={{ fontSize: '11px', fontWeight: 700, color: '#64748B' }}>Amount (right axis)</Typography></Box>
+                    </Box>
+                </Box>
+
+                {/* Right – Status distribution pie chart */}
+                <Box sx={{ bgcolor: 'white', border: '1px solid #E2E8F0', borderRadius: '24px', p: { xs: 3, md: 4 }, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3 }}>
+                        <Box>
+                            <Typography sx={{ fontWeight: 800, fontSize: '15px', color: '#1E293B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Delivery Status Breakdown</Typography>
+                            <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#64748B', mt: 0.5 }}>Overall product fulfillment distribution</Typography>
+                        </Box>
+                        <Box sx={{ bgcolor: '#EBF3FF', color: '#0085db', fontWeight: 800, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', px: 2, py: 0.6, borderRadius: '20px', border: '1px solid #c7deff', whiteSpace: 'nowrap' }}>
+                            {products.length} Total
+                        </Box>
+                    </Box>
+                    {statusPieData.length === 0 ? (
+                        <Box sx={{ height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontWeight: 700, fontSize: '13px' }}>No data available</Box>
+                    ) : (
+                        <>
+                            <ResponsiveContainer width="100%" height={220}>
+                                <PieChart>
+                                    <Pie data={statusPieData} cx="50%" cy="50%" innerRadius={60} outerRadius={95} paddingAngle={3} dataKey="value" label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`} labelLine={false}>
+                                        {statusPieData.map((entry) => {
+                                            const PIE_COLORS = { DELIVERED: '#10B981', PENDING: '#F59E0B', REJECTED: '#EF4444' };
+                                            return <Cell key={entry.name} fill={PIE_COLORS[entry.name] || '#6B7280'} />;
+                                        })}
+                                    </Pie>
+                                    <ReTooltip formatter={(value, name) => [`${value} products`, name]} />
+                                </PieChart>
+                            </ResponsiveContainer>
+                            <Box sx={{ display: 'flex', justifyContent: 'center', gap: 3, mt: 1, flexWrap: 'wrap' }}>
+                                {statusPieData.map((entry) => {
+                                    const PIE_COLORS = { DELIVERED: '#10B981', PENDING: '#F59E0B', REJECTED: '#EF4444' };
+                                    const color = PIE_COLORS[entry.name] || '#6B7280';
+                                    return (
+                                        <Box key={entry.name} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                            <Box sx={{ width: 12, height: 12, borderRadius: '3px', bgcolor: color }} />
+                                            <Typography sx={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>{entry.name} <span style={{ color }}>{entry.value}</span></Typography>
+                                        </Box>
+                                    );
+                                })}
+                            </Box>
+                        </>
+                    )}
+                </Box>
+            </Box>
+
             <Snackbar
                 open={snackbar.open}
                 autoHideDuration={6000}

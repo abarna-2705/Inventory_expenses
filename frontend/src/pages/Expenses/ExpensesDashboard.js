@@ -11,6 +11,9 @@ import {
     FiClock, FiCheckCircle, FiMoreHorizontal, FiArrowRight,
     FiBuilding, FiInbox, FiBriefcase, FiCreditCard, FiArrowLeft, FiPieChart, FiBarChart2, FiLayers, FiTruck, FiCoffee, FiHome, FiTool, FiSmile, FiGift, FiMonitor, FiPhoneCall, FiSmartphone, FiTerminal, FiDatabase, FiCloud, FiServer, FiCpu, FiHardDrive, FiSettings, FiGlobe, FiTarget, FiZap, FiShoppingBag, FiStar, FiAlertTriangle, FiPlus, FiChevronDown, FiCalendar, FiFilter, FiDownload, FiCheck, FiX, FiRefreshCw, FiPauseCircle
 } from 'react-icons/fi';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { advanceRequestAPI, travelRequestAPI, accommodationRequestAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
     Bar, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer,
     PieChart, Pie, Cell, ComposedChart, Line, BarChart, AreaChart, Area, Legend
@@ -119,7 +122,31 @@ const SectionHeader = ({ title, subtitle, rightElement }) => (
     </div>
 );
 
-const getExpenseOwner = (expense) => expense?.user || expense?.creator || null;
+const getNormalizedId = (value) => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'object') {
+        return String(
+            value.id
+            || value._id
+            || value.userId
+            || value.user_id
+            || value.createdBy
+            || value.created_by
+            || ''
+        );
+    }
+    return String(value);
+};
+
+const getExpenseOwner = (expense) => (
+    expense?.user
+    || expense?.creator
+    || (typeof expense?.userId === 'object' ? expense.userId : null)
+    || (typeof expense?.user_id === 'object' ? expense.user_id : null)
+    || (typeof expense?.createdBy === 'object' ? expense.createdBy : null)
+    || (typeof expense?.created_by === 'object' ? expense.created_by : null)
+    || null
+);
 
 const getExpenseOwnerName = (expense) => {
     const owner = getExpenseOwner(expense);
@@ -128,9 +155,23 @@ const getExpenseOwnerName = (expense) => {
     return fullName || owner.username || owner.email || 'Unknown User';
 };
 
-const getExpenseOwnerId = (expense) => String(
-    getExpenseOwner(expense)?.id || expense?.createdBy || expense?.userId || expense?.id || Math.random()
-);
+const getExpenseOwnerId = (expense) => {
+    const resolved = getNormalizedId(
+        getExpenseOwner(expense)?.id
+        || getExpenseOwner(expense)?._id
+        || expense?.createdBy
+        || expense?.created_by
+        || expense?.userId
+        || expense?.user_id
+        || expense?.user?.id
+        || expense?.user?._id
+        || expense?.creator?.id
+        || expense?.creator?._id
+    );
+
+    if (resolved) return resolved;
+    return `unknown-${expense?.id || Math.random()}`;
+};
 
 const getExpenseAmount = (expense) => Number(
     expense?.totalAmount || expense?.totalClaim || expense?.total_amount || 0
@@ -144,6 +185,26 @@ const formatShortDate = (value) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return '--';
     return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+};
+
+const parseFlexibleDate = (value) => {
+    if (!value) return null;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+
+    const raw = String(value).trim();
+    if (!raw) return null;
+
+    const dayFirstMatch = raw.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})(?:\s+.*)?$/);
+    if (dayFirstMatch) {
+        const day = Number(dayFirstMatch[1]);
+        const month = Number(dayFirstMatch[2]);
+        const year = Number(dayFirstMatch[3].length === 2 ? `20${dayFirstMatch[3]}` : dayFirstMatch[3]);
+        const parsed = new Date(year, month - 1, day);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    const parsed = new Date(raw);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
 };
 const getRangeStartDate = (monthsBack, now = new Date()) => (
     new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1), 1)
@@ -177,10 +238,38 @@ const getExpenseCategoryKey = (expense) => {
     ).toString().trim().toLowerCase();
 
     if (!rawCategory) return 'Other';
-    if (rawCategory.includes('transport')) return 'Transportation';
+    if (
+        rawCategory.includes('local')
+        || rawCategory.includes('cab')
+        || rawCategory.includes('rapido')
+        || rawCategory.includes('taxi')
+        || rawCategory.includes('auto')
+        || rawCategory.includes('metro')
+        || rawCategory.includes('bike')
+        || rawCategory.includes('petrol')
+        || rawCategory.includes('toll')
+        || rawCategory.includes('parking')
+    ) return 'Local Travel';
+    if (
+        rawCategory.includes('transport')
+        || rawCategory.includes('travel')
+        || rawCategory.includes('air travel')
+        || rawCategory.includes('flight travel')
+        || rawCategory.includes('train travel')
+        || rawCategory.includes('bus travel')
+    ) return 'Transportation';
     if (rawCategory.includes('food')) return 'Food';
-    if (rawCategory.includes('local') || rawCategory.includes('travel')) return 'Local Travel';
-    if (rawCategory.includes('lodg') || rawCategory.includes('hotel') || rawCategory.includes('stay')) return 'Lodging';
+    if (
+        rawCategory.includes('meal')
+        || rawCategory.includes('breakfast')
+        || rawCategory.includes('lunch')
+        || rawCategory.includes('dinner')
+        || rawCategory.includes('snack')
+        || rawCategory.includes('tea')
+        || rawCategory.includes('coffee')
+        || rawCategory.includes('juice')
+    ) return 'Food';
+    if (rawCategory.includes('hotel rent room') || rawCategory.includes('hotel') || rawCategory.includes('stay')) return 'Lodging';
     return 'Other';
 };
 
@@ -257,13 +346,14 @@ const ExpensesDashboard = () => {
     const [analyticsUsers, setAnalyticsUsers] = useState([]);
     const [userAllRequests, setUserAllRequests] = useState([]);
     const [userReqLoading, setUserReqLoading] = useState(false);
-    const [chartToggle, setChartToggle] = useState('staff');
-    const [staffAnalyticsLoading, setStaffAnalyticsLoading] = useState(true);
+    const [chartToggle, setChartToggle] = useState('own');
+    const [staffAnalyticsLoading, setStaffAnalyticsLoading] = useState(false);
     const [staffAnalytics, setStaffAnalytics] = useState(null);
     const isCEO = user?.role === 'CEO' || user?.role === 'ADMIN';
     const isFinance = user?.department === 'Accounts';
     const isManager = user?.role === 'MANAGER';
     const isStaff = user?.role === 'STAFF' && !isFinance;
+    const [approvalSettings, setApprovalSettings] = useState([]);
     // Fetch users for the dropdown
     useEffect(() => {
         if (!isCEO && !isFinance && !isManager) return;
@@ -281,6 +371,30 @@ const ExpensesDashboard = () => {
         };
         fetchUsers();
     }, [isCEO, isFinance, isManager]);
+
+    const fetchTrips = async () => {
+        setLoading(true);
+        try {
+            const [advRes, trvRes, accRes] = await Promise.all([
+                advanceRequestAPI.getMyRequests().catch(() => null),
+                travelRequestAPI.getMyRequests().catch(() => null),
+                accommodationRequestAPI.getMyRequests().catch(() => null),
+                approvalFlowSettingsAPI.getSettings().catch(() => null),
+            ]);
+            setAdvanceReqs(advRes?.data?.data || []);
+            setTravelReqs(trvRes?.data?.data || []);
+            setAccomReqs(accRes?.data?.data || []);
+        } catch (err) {
+            console.error('Error fetching requests:', err);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        fetchTrips();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Fetch approved requests when user is selected
     useEffect(() => {
@@ -321,9 +435,9 @@ const ExpensesDashboard = () => {
     }, [selectedAnalyticsUser]);
 
     // Derived data for the UI
-    const userApprovedRequests = useMemo(() => 
+    const userApprovedRequests = useMemo(() =>
         userAllRequests.filter(r => r.status === 'approved' || (r.type === 'Accommodation Request' && r.status === 'confirmed'))
-    , [userAllRequests]);
+        , [userAllRequests]);
 
     const requestProgress = useMemo(() => {
         const categories = [
@@ -360,11 +474,28 @@ const ExpensesDashboard = () => {
 
     // --- SECTION 3 DATA PROCESSING ---
 
+    // Ensure non-privileged users always stay in own mode.
+    useEffect(() => {
+        if (!isCEO && !isManager && !isFinance) {
+            setChartToggle('own');
+            setStaffAnalyticsLoading(false);
+        }
+    }, [isCEO, isManager, isFinance]);
+
     // Fetch staff analytics when toggle switches to 'staff'
     useEffect(() => {
-        if (chartToggle !== 'staff') return;
-        if (staffAnalytics) return;
-        if (!isCEO && !isManager && !isFinance) return;
+        if (chartToggle !== 'staff') {
+            setStaffAnalyticsLoading(false);
+            return;
+        }
+        if (!isCEO && !isManager && !isFinance) {
+            setStaffAnalyticsLoading(false);
+            return;
+        }
+        if (staffAnalytics) {
+            setStaffAnalyticsLoading(false);
+            return;
+        }
         setStaffAnalyticsLoading(true);
         const params = isCEO ? { adminMode: 'true' } : { managerMode: 'true' };
         expensesDashboardAPI.getAnalytics(params)
@@ -415,6 +546,97 @@ const ExpensesDashboard = () => {
     const rangeStartDate = useMemo(() => getRangeStartDate(periodMonths), [periodMonths]);
     const periodMonthSlots = useMemo(() => getPeriodMonthSlots(periodMonths), [periodMonths]);
 
+    const [advanceReqs, setAdvanceReqs] = useState([]);
+    const [travelReqs, setTravelReqs] = useState([]);
+    const [accomReqs, setAccomReqs] = useState([]);
+
+    const approvedTripsCount = useMemo(() => {
+        const isApproved = (r) => ['approved', 'confirmed'].includes(String(r.status || '').toLowerCase());
+        const isMine = (r) => {
+            const rUid = String(r.userId || r.user?.id || '');
+            const curUid = String(user?.id || user?._id || '');
+            if (!curUid) return false;
+            return rUid === curUid;
+        };
+
+        const myApprovedReqs = [
+            ...advanceReqs.filter(r => isMine(r) && isApproved(r)),
+            ...travelReqs.filter(r => isMine(r) && isApproved(r)),
+            ...accomReqs.filter(r => isMine(r) && isApproved(r))
+        ];
+
+        const normStr = (str) => {
+            if (!str) return '';
+            return String(str).toLowerCase().trim().replace(/[\s\-_]+/g, '');
+        };
+
+        const normDate = (dateVal) => {
+            if (!dateVal) return '';
+            try {
+                const d = new Date(dateVal);
+                if (isNaN(d.getTime())) return String(dateVal).trim();
+                return d.toISOString().split('T')[0];
+            } catch {
+                return String(dateVal).trim();
+            }
+        };
+
+        const locationsMatch = (fromA, toA, fromB, toB) => {
+            const fA = normStr(fromA);
+            const tA = normStr(toA);
+            const fB = normStr(fromB);
+            const tB = normStr(toB);
+
+            // If both specify a non-empty 'from', they must match
+            if (fA && fB && fA !== '-' && fB !== '-' && fA !== fB) return false;
+            // If both specify a non-empty 'to', they must match
+            if (tA && tB && tA !== '-' && tB !== '-' && tA !== tB) return false;
+
+            return true;
+        };
+
+        const isSameTrip = (a, b) => {
+            const purposeA = normStr(a.tripPurpose || a.purpose || a.remarks);
+            const purposeB = normStr(b.tripPurpose || b.purpose || b.remarks);
+            if (purposeA !== purposeB) return false;
+
+            const startA = normDate(a.startDate || a.fromDate);
+            const startB = normDate(b.startDate || b.fromDate);
+            if (startA !== startB) return false;
+
+            const endA = normDate(a.endDate || a.toDate);
+            const endB = normDate(b.endDate || b.toDate);
+            if (endA !== endB) return false;
+
+            return locationsMatch(
+                a.from || a.fromLocation || a.cityFrom || '',
+                a.to || a.toLocation || a.city || a.cityLocation || '',
+                b.from || b.fromLocation || b.cityFrom || '',
+                b.to || b.toLocation || b.city || b.cityLocation || ''
+            );
+        };
+
+        const groups = [];
+        myApprovedReqs.forEach((r) => {
+            let matchedGroup = null;
+            for (const group of groups) {
+                // If r matches any of the requests currently in 'group', they are the same trip.
+                const matchesGroup = group.some((g) => isSameTrip(r, g));
+                if (matchesGroup) {
+                    matchedGroup = group;
+                    break;
+                }
+            }
+            if (matchedGroup) {
+                matchedGroup.push(r);
+            } else {
+                groups.push([r]);
+            }
+        });
+
+        return groups.length;
+    }, [advanceReqs, travelReqs, accomReqs, user]);
+
     const filteredScopedExpenses = useMemo(() => (
         scopedExpenses.filter((expense) => isExpenseInRange(expense.created_at || expense.createdAt, rangeStartDate))
     ), [scopedExpenses, rangeStartDate]);
@@ -442,6 +664,14 @@ const ExpensesDashboard = () => {
         filteredScopedExpenses.filter((expense) => String(expense.status || '').toLowerCase() === 'approved')
     ), [filteredScopedExpenses]);
 
+    const myApprovedScopedExpenses = useMemo(() => {
+        const myId = String(user?.id || user?._id || '');
+        if (!myId) return approvedScopedExpenses;
+        return approvedScopedExpenses.filter((expense) => {
+            return getExpenseOwnerId(expense) === myId;
+        });
+    }, [approvedScopedExpenses, user?.id]);
+
     const periodApprovedAmountFromScope = useMemo(() => (
         approvedScopedExpenses.reduce((sum, expense) => sum + getExpenseAmount(expense), 0)
     ), [approvedScopedExpenses]);
@@ -458,52 +688,153 @@ const ExpensesDashboard = () => {
         return [];
     }, [isCEO, isFinance, isManager]);
 
-    // Active trend: switch based on toggle
-    const activeTrend = (chartToggle === 'staff' && staffAnalytics)
-        ? (staffAnalytics.monthlyTrend || [])
-        : (analytics?.monthlyTrend || []);
-
-    // Build monthly approved expense trend
-    const approvedMonthlyData = useMemo(() => {
+    // Build monthly approved expense trend for staff scope.
+    const staffApprovedMonthlyData = useMemo(() => {
+        const trend = (staffAnalytics?.monthlyTrend || analytics?.monthlyTrend || []);
         return periodMonthSlots.map((slot) => {
             const y = slot.year;
             const m = slot.monthNumber;
-            const found = activeTrend.find(t => t.year === y && t.month === m);
+            const found = trend.find(t => t.year === y && t.month === m);
             return {
                 month: slot.month,
                 amount: found ? Number(found.totalAmount || 0) : 0,
                 count: found ? Number(found.count || 0) : 0,
             };
         });
-    }, [activeTrend, periodMonthSlots]);
+    }, [staffAnalytics, analytics, periodMonthSlots]);
+
+    // Build monthly approved expense trend for logged-in user's own scope.
+    const myApprovedMonthlyData = useMemo(() => {
+        const rows = buildMonthlyExpenseSummary(
+            myApprovedScopedExpenses,
+            (expense) => expense.created_at || expense.createdAt,
+            periodMonthSlots
+        );
+
+        return rows.map((row) => ({
+            month: row.month,
+            amount: Number(row.amount || 0),
+            count: Number(row.count || 0),
+        }));
+    }, [myApprovedScopedExpenses, periodMonthSlots]);
+
+    const activeApprovedMonthlyData = chartToggle === 'staff' ? staffApprovedMonthlyData : myApprovedMonthlyData;
 
     // Summary amounts based on toggle
-    const activeApprovedAmount = useMemo(() => {
-        if (chartToggle === 'staff') {
-            return approvedMonthlyData.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-        }
-        return periodApprovedAmountFromScope;
-    }, [chartToggle, approvedMonthlyData, periodApprovedAmountFromScope]);
+    const activeApprovedAmount = useMemo(() => (
+        activeApprovedMonthlyData.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+    ), [activeApprovedMonthlyData]);
 
-    const activeApprovedCount = useMemo(() => {
-        if (chartToggle === 'staff') {
-            return approvedMonthlyData.reduce((sum, item) => sum + Number(item.count || 0), 0);
-        }
-        return periodApprovedCountFromScope;
-    }, [chartToggle, approvedMonthlyData, periodApprovedCountFromScope]);
+    const activeApprovedCount = useMemo(() => (
+        activeApprovedMonthlyData.reduce((sum, item) => sum + Number(item.count || 0), 0)
+    ), [activeApprovedMonthlyData]);
 
-    // Category breakdown — always from own analytics
+    const sectionFourScopeLabel = useMemo(() => {
+        if (isCEO || isFinance) return 'All users';
+        if (isManager) return 'Department + own';
+        return 'My expenses';
+    }, [isCEO, isFinance, isManager]);
+
+    const approvedScopeLabel = useMemo(() => {
+        if (chartToggle === 'staff') {
+            if (isCEO) return 'All managers';
+            if (isManager || isFinance) return 'My dept staff';
+            return sectionFourScopeLabel;
+        }
+        return 'My expenses';
+    }, [chartToggle, isCEO, isManager, isFinance, sectionFourScopeLabel]);
+
+    // Category breakdown for approved section
     const categoryData = useMemo(() => {
         const base = CATEGORIES.reduce((acc, cat) => {
             acc[cat.key] = { totalAmount: 0, count: 0 };
             return acc;
         }, {});
 
-        filteredScopedExpenses.forEach((expense) => {
-            const key = getExpenseCategoryKey(expense);
-            if (!base[key]) return;
-            base[key].totalAmount += getExpenseAmount(expense);
+        const addCategoryAmount = (categoryKey, amount) => {
+            const key = base[categoryKey] ? categoryKey : 'Other';
+            const safeAmount = Number(amount || 0);
+            if (safeAmount <= 0) return;
+            base[key].totalAmount += safeAmount;
             base[key].count += 1;
+        };
+
+        const parseDailyExpenses = (dailyExpenses) => {
+            if (Array.isArray(dailyExpenses)) return dailyExpenses;
+            if (typeof dailyExpenses === 'string') {
+                try {
+                    const parsed = JSON.parse(dailyExpenses);
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (error) {
+                    return [];
+                }
+            }
+            return [];
+        };
+
+        const sumKeyValues = (obj, keys) => keys.reduce((sum, key) => {
+            const value = obj?.[key];
+            if (Array.isArray(value)) {
+                return sum + value.reduce((inner, entry) => inner + Number(entry || 0), 0);
+            }
+            return sum + Number(value || 0);
+        }, 0);
+
+        const staffCategoryBreakdown = staffAnalytics?.categoryBreakdown;
+
+        // Only staff mode should use backend categoryBreakdown directly.
+        // My Expenses must always be computed from logged-in user's approved records.
+        if (chartToggle === 'staff' && Array.isArray(staffCategoryBreakdown) && staffCategoryBreakdown.length > 0) {
+            staffCategoryBreakdown.forEach((item) => {
+                const normalized = getExpenseCategoryKey({ category: item?._id || item?.category || '' });
+                addCategoryAmount(normalized, Number(item?.totalAmount || 0));
+            });
+
+            return CATEGORIES.map((cat) => ({
+                ...cat,
+                totalAmount: base[cat.key]?.totalAmount || 0,
+                count: base[cat.key]?.count || 0,
+            }));
+        }
+
+        // Own mode: calculate only from approved expenses of the logged-in user.
+        myApprovedScopedExpenses.forEach((expense) => {
+            let hasDetailedBreakdown = false;
+            const days = parseDailyExpenses(expense?.dailyExpenses);
+
+            days.forEach((day) => {
+                const items = Array.isArray(day?.extractedItems) ? day.extractedItems : [];
+                if (items.length > 0) {
+                    hasDetailedBreakdown = true;
+                    items.forEach((item) => {
+                        const key = getExpenseCategoryKey(item);
+                        const amount = Number(item?.totalAmount || item?.total_amount || item?.amount || 0);
+                        addCategoryAmount(key, amount);
+                    });
+                    return;
+                }
+
+                const expenseObj = day?.expenses || {};
+                const accommodation = sumKeyValues(expenseObj, ['hotelRoomRent', 'Lodging']);
+                const food = sumKeyValues(expenseObj, ['breakfast', 'lunch', 'dinner', 'snacks', 'teaCoffee', 'juice', 'waterBottle', 'Meals']);
+                const transportation = sumKeyValues(expenseObj, ['airTravel', 'busTravel', 'trainTravel', 'Transportation']);
+                const localTravel = sumKeyValues(expenseObj, ['auto', 'taxi', 'metro', 'cab', 'localTrain', 'autoRickshaw', 'bike', 'petrol', 'toll', 'parking', 'Local Travel']);
+                const other = sumKeyValues(expenseObj, ['courier', 'entertainment', 'internetCharges', 'stationary', 'other', 'Miscellaneous', 'Incidental Expenses']);
+
+                if (accommodation + food + transportation + localTravel + other > 0) {
+                    hasDetailedBreakdown = true;
+                    addCategoryAmount('Lodging', accommodation);
+                    addCategoryAmount('Food', food);
+                    addCategoryAmount('Transportation', transportation);
+                    addCategoryAmount('Local Travel', localTravel);
+                    addCategoryAmount('Other', other);
+                }
+            });
+
+            if (!hasDetailedBreakdown) {
+                const key = getExpenseCategoryKey(expense);
+                addCategoryAmount(key, getExpenseAmount(expense));
+            }
         });
 
         const result = CATEGORIES.map((cat) => ({
@@ -513,76 +844,358 @@ const ExpensesDashboard = () => {
         }));
 
         return result;
-    }, [filteredScopedExpenses]);
+    }, [myApprovedScopedExpenses, chartToggle, staffAnalytics, analytics]);
 
     const totalCategoryAmount = useMemo(() => categoryData.reduce((s, c) => s + c.totalAmount, 0), [categoryData]);
 
-    // Aggregate pending expenses per user from pendingAction
-    const pendingUserData = useMemo(() => {
+    // Aggregate approved expenses per user from scoped approved records
+    const approvedUserData = useMemo(() => {
         const map = {};
-        filteredPendingAction.forEach(e => {
-            const uid = String(e.user?.id || e.createdBy || e.id || Math.random());
-            const firstName = e.user?.firstName || e.creator?.firstName || 'User';
-            const lastName = e.user?.lastName || e.creator?.lastName || '';
+        approvedScopedExpenses.forEach(e => {
+            const uid = String(getExpenseOwnerId(e) || Math.random());
+            const fullName = getExpenseOwnerName(e);
+            const [firstName = 'User', ...rest] = String(fullName).split(' ');
+            const lastName = rest.join(' ');
             if (!map[uid]) {
                 map[uid] = {
+                    id: uid,
                     name: firstName,
-                    fullName: `${firstName} ${lastName}`.trim(),
-                    pending: 0,
+                    fullName,
+                    approved: 0,
                 };
             }
-            map[uid].pending += Number(e.totalAmount || e.totalClaim || 0);
+            map[uid].approved += Number(e.totalAmount || e.totalClaim || 0);
         });
 
-        // Staff: if no pendingAction, fall back to recentExpenses filtered by pending
+        // Staff fallback in case scoped payload is empty.
         if (Object.keys(map).length === 0 && isStaff) {
-            const own = filteredRecentExpenses.filter(e => e.status?.includes('pending'));
+            const own = filteredRecentExpenses.filter(e => String(e.status || '').toLowerCase() === 'approved');
             const total = own.reduce((s, e) => s + Number(e.totalAmount || e.totalClaim || 0), 0);
             if (total > 0) {
-                map['me'] = { name: user?.firstName || 'Me', fullName: user?.firstName || 'Me', pending: total };
+                map['me'] = { id: 'me', name: user?.firstName || 'Me', fullName: user?.firstName || 'Me', approved: total };
             }
         }
 
         return Object.values(map)
-            .filter(u => u.pending > 0)
-            .sort((a, b) => b.pending - a.pending)
+            .filter(u => u.approved > 0)
+            .sort((a, b) => b.approved - a.approved)
             .slice(0, 10)
             .map((u, i) => ({ ...u, color: USER_PALETTE[i % USER_PALETTE.length] }));
-    }, [filteredPendingAction, filteredRecentExpenses, isStaff, user]);
+    }, [approvedScopedExpenses, filteredRecentExpenses, isStaff, user]);
 
-    // Total pending: use stageCounts for CEO/Finance (accurate), else sum from pendingAction
-    const totalPending = useMemo(() => {
-        return pendingUserData.reduce((s, u) => s + u.pending, 0);
-    }, [pendingUserData]);
+    const totalApproved = useMemo(() => {
+        return approvedUserData.reduce((s, u) => s + u.approved, 0);
+    }, [approvedUserData]);
 
-    const totalPendingCount = useMemo(() => (
-        filteredPendingAction.length
-    ), [filteredPendingAction]);
+    const totalApprovedCount = approvedScopedExpenses.length;
 
-    // Monthly pending bar chart — built from actual pendingAction dates
-    const pendingMonthlyBars = useMemo(() => {
+    const downloadApprovedExpensesPdf = useCallback(async (selectedUser) => {
+        if (!selectedUser) return;
+
+        const parseReportDate = (value) => {
+            if (!value) return null;
+            if (value instanceof Date) {
+                return Number.isNaN(value.getTime()) ? null : value;
+            }
+
+            const raw = String(value).trim();
+            if (!raw) return null;
+
+            // Handle dd-mm-yyyy and dd/mm/yyyy (optionally with time)
+            const dayFirstMatch = raw.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})(?:\s+.*)?$/);
+            if (dayFirstMatch) {
+                const day = Number(dayFirstMatch[1]);
+                const month = Number(dayFirstMatch[2]);
+                const year = Number(dayFirstMatch[3].length === 2 ? `20${dayFirstMatch[3]}` : dayFirstMatch[3]);
+                const date = new Date(year, month - 1, day);
+                return Number.isNaN(date.getTime()) ? null : date;
+            }
+
+            const parsed = new Date(raw);
+            return Number.isNaN(parsed.getTime()) ? null : parsed;
+        };
+
+        const userExpenses = selectedUser.id === 'me' && isStaff
+            ? filteredRecentExpenses
+                .filter((expense) => String(expense.status || '').toLowerCase() === 'approved')
+                .sort((a, b) => new Date(b.created_at || b.createdAt || 0) - new Date(a.created_at || a.createdAt || 0))
+            : approvedScopedExpenses
+                .filter((expense) => String(getExpenseOwnerId(expense)) === String(selectedUser.id))
+                .sort((a, b) => new Date(b.created_at || b.createdAt || 0) - new Date(a.created_at || a.createdAt || 0));
+
+        if (!userExpenses.length) return;
+
+        // Fetch full expense payloads so category values are derived from actual daily items.
+        const detailedExpenses = await Promise.all(
+            userExpenses.map(async (expense) => {
+                const expenseId = expense?.id || expense?.expenseId;
+                if (!expenseId) return expense;
+                try {
+                    const res = await expensesAPI.getExpenseById(expenseId);
+                    return res?.data?.expense || expense;
+                } catch (error) {
+                    console.warn('Falling back to approved payload for expense:', expenseId, error);
+                    return expense;
+                }
+            })
+        );
+
+        const doc = new jsPDF('p', 'mm', 'a4');
+        const pageHeight = doc.internal.pageSize.height;
+        const parseDailyExpenses = (daily) => {
+            if (Array.isArray(daily)) return daily;
+            if (typeof daily === 'string') {
+                try {
+                    const parsed = JSON.parse(daily);
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (error) {
+                    return [];
+                }
+            }
+            return [];
+        };
+
+        const splitByItemCategory = (item) => {
+            const amount = Number(item?.totalAmount || item?.total_amount || item?.amount || 0);
+            const categoryRaw = String(item?.category || item?.type || item?.expenseType || item?.claimType || '').toLowerCase();
+            const row = { accommodation: 0, food: 0, travel: 0, misc: 0, total: amount };
+
+            if (categoryRaw.includes('lodg') || categoryRaw.includes('hotel') || categoryRaw.includes('accommodation')) row.accommodation = amount;
+            else if (categoryRaw.includes('food') || categoryRaw.includes('meal') || categoryRaw.includes('snack') || categoryRaw.includes('breakfast') || categoryRaw.includes('lunch') || categoryRaw.includes('dinner')) row.food = amount;
+            else if (
+                categoryRaw.includes('travel')
+                || categoryRaw.includes('air')
+                || categoryRaw.includes('train')
+                || categoryRaw.includes('bus')
+                || categoryRaw.includes('cab')
+                || categoryRaw.includes('taxi')
+                || categoryRaw.includes('metro')
+                || categoryRaw.includes('auto')
+                || categoryRaw.includes('transport')
+            ) row.travel = amount;
+            else row.misc = amount;
+
+            return row;
+        };
+
+        const sumExpenseObject = (obj, keys) => keys.reduce((sum, key) => {
+            const value = obj?.[key];
+            if (Array.isArray(value)) return sum + value.reduce((s, v) => s + Number(v || 0), 0);
+            return sum + Number(value || 0);
+        }, 0);
+
+        const dailyRows = [];
+        detailedExpenses.forEach((expense) => {
+            const days = parseDailyExpenses(expense?.dailyExpenses);
+            if (!days.length) {
+                const fallback = getExpenseAmount(expense);
+                const category = getExpenseCategoryKey(expense);
+                const row = { date: expense.created_at || expense.createdAt, accommodation: 0, food: 0, travel: 0, misc: 0, total: fallback };
+                if (category === 'Lodging') row.accommodation = fallback;
+                else if (category === 'Food') row.food = fallback;
+                else if (category === 'Transportation' || category === 'Local Travel') row.travel = fallback;
+                else row.misc = fallback;
+                dailyRows.push(row);
+                return;
+            }
+
+            days.forEach((day) => {
+                let accommodation = 0;
+                let food = 0;
+                let travel = 0;
+                let misc = 0;
+
+                const items = Array.isArray(day?.extractedItems) ? day.extractedItems : [];
+                if (items.length) {
+                    items.forEach((item) => {
+                        const split = splitByItemCategory(item);
+                        accommodation += split.accommodation;
+                        food += split.food;
+                        travel += split.travel;
+                        misc += split.misc;
+                    });
+                } else {
+                    const expenseObj = day?.expenses || {};
+                    accommodation += sumExpenseObject(expenseObj, ['hotelRoomRent', 'Lodging']);
+                    food += sumExpenseObject(expenseObj, ['breakfast', 'lunch', 'dinner', 'snacks', 'teaCoffee', 'juice', 'waterBottle', 'Meals']);
+                    travel += sumExpenseObject(expenseObj, ['airTravel', 'busTravel', 'trainTravel', 'Transportation', 'auto', 'taxi', 'metro', 'cab', 'localTrain', 'autoRickshaw', 'bike']);
+                    misc += sumExpenseObject(expenseObj, ['courier', 'entertainment', 'internetCharges', 'stationary', 'petrol', 'toll', 'parking', 'other', 'Miscellaneous', 'Incidental Expenses']);
+                }
+
+                const total = accommodation + food + travel + misc;
+                if (total <= 0) return;
+
+                dailyRows.push({
+                    date: day?.date || expense.created_at || expense.createdAt,
+                    accommodation,
+                    food,
+                    travel,
+                    misc,
+                    total,
+                });
+            });
+        });
+
+        const sortedRows = dailyRows.sort((a, b) => {
+            const dateA = parseReportDate(a.date);
+            const dateB = parseReportDate(b.date);
+            const timeA = dateA ? dateA.getTime() : 0;
+            const timeB = dateB ? dateB.getTime() : 0;
+            return timeA - timeB;
+        });
+        const parsedDates = sortedRows
+            .map((row) => parseReportDate(row.date))
+            .filter((d) => d && !Number.isNaN(d.getTime()));
+        const startDate = parsedDates.length ? parsedDates[0].toLocaleDateString('en-IN') : '-';
+        const endDate = parsedDates.length ? parsedDates[parsedDates.length - 1].toLocaleDateString('en-IN') : '-';
+
+        const totals = sortedRows.reduce((acc, row) => {
+            acc.accommodation += row.accommodation;
+            acc.food += row.food;
+            acc.travel += row.travel;
+            acc.misc += row.misc;
+            acc.total += row.total;
+            return acc;
+        }, { accommodation: 0, food: 0, travel: 0, misc: 0, total: 0 });
+
+        doc.setFontSize(16);
+        doc.setTextColor(0, 133, 219);
+        doc.setFont(undefined, 'bold');
+        doc.text('Approved Expense Summary Report', 105, 15, { align: 'center' });
+
+        doc.setTextColor(31, 41, 55);
+        doc.setFontSize(10);
+        doc.setFont(undefined, 'normal');
+        doc.text(`Generated on: ${new Date().toLocaleString('en-IN')}`, 105, 22, { align: 'center' });
+
+        doc.setDrawColor(200);
+        doc.rect(14, 28, 182, 35);
+
+        doc.setFont(undefined, 'bold');
+        doc.setTextColor(0);
+        doc.text('Employee Name:', 20, 36);
+        doc.text('Purpose:', 20, 43);
+        doc.text('Scope:', 20, 50);
+        doc.text('Status:', 20, 57);
+
+        doc.setFont(undefined, 'normal');
+        doc.text(selectedUser.fullName || 'N/A', 52, 36);
+        doc.text('Approved claims from analytics dashboard', 52, 43);
+        doc.text('All approved expenses', 52, 50);
+        doc.text('Approved', 52, 57);
+
+        doc.setFont(undefined, 'bold');
+        doc.text('Period:', 124, 36);
+        doc.text('No. of Claims:', 124, 43);
+        doc.text('Approved Amount:', 124, 50);
+
+        doc.setFont(undefined, 'normal');
+        doc.text(`${startDate} to ${endDate}`, 154, 36);
+        doc.text(String(detailedExpenses.length), 190, 43, { align: 'right' });
+        doc.text(`Rs.${totals.total.toFixed(2)}`, 190, 50, { align: 'right' });
+
+        const tableBody = sortedRows
+            .map((row) => {
+                const date = parseReportDate(row.date);
+                return [
+                    !date || Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString('en-IN'),
+                    row.accommodation > 0 ? row.accommodation.toFixed(2) : '-',
+                    row.food > 0 ? row.food.toFixed(2) : '-',
+                    row.travel > 0 ? row.travel.toFixed(2) : '-',
+                    row.misc > 0 ? row.misc.toFixed(2) : '-',
+                    row.total > 0 ? row.total.toFixed(2) : '-',
+                ];
+            });
+
+        autoTable(doc, {
+            startY: 70,
+            head: [['Date', 'Accommodation', 'Food', 'Travel', 'Miscellaneous', 'Daily Total']],
+            body: tableBody,
+            foot: [[
+                'TOTAL',
+                totals.accommodation.toFixed(2),
+                totals.food.toFixed(2),
+                totals.travel.toFixed(2),
+                totals.misc.toFixed(2),
+                totals.total.toFixed(2),
+            ]],
+            headStyles: { fillColor: [26, 86, 219], textColor: 255 },
+            footStyles: { fillColor: [239, 246, 255], textColor: [26, 86, 219], fontStyle: 'bold' },
+            theme: 'striped',
+            styles: { fontSize: 9, cellPadding: 2 },
+            margin: { left: 14, right: 14 },
+            columnStyles: {
+                1: { halign: 'right' },
+                2: { halign: 'right' },
+                3: { halign: 'right' },
+                4: { halign: 'right' },
+                5: { halign: 'right', fontStyle: 'bold' },
+            },
+        });
+
+        const finalY = doc.lastAutoTable.finalY + 10;
+        const summaryX = 130;
+
+        doc.setFont(undefined, 'bold');
+        doc.setTextColor(0);
+        doc.text('Financial Summary', summaryX, finalY);
+
+        const summaryData = [
+            ['Accommodation Total:', `INR ${totals.accommodation.toFixed(2)}`],
+            ['Food Total:', `INR ${totals.food.toFixed(2)}`],
+            ['Travel Total:', `INR ${totals.travel.toFixed(2)}`],
+            ['Miscellaneous Total:', `INR ${totals.misc.toFixed(2)}`],
+            ['Total Approved Claim:', `INR ${totals.total.toFixed(2)}`],
+        ];
+
+        autoTable(doc, {
+            startY: finalY + 5,
+            margin: { left: summaryX },
+            body: summaryData,
+            theme: 'plain',
+            styles: { fontSize: 9, cellPadding: 1 },
+            columnStyles: {
+                0: { fontStyle: 'bold', cellWidth: 42 },
+                1: { halign: 'right' },
+            },
+        });
+
+        const footerY = pageHeight - 30;
+        doc.setFontSize(10);
+        doc.setFont(undefined, 'normal');
+        doc.text('____________________', 25, footerY);
+        doc.text('Employee Signature', 25, footerY + 5);
+
+        doc.text('____________________', 85, footerY);
+        doc.text('Manager Approval', 85, footerY + 5);
+
+        doc.text('____________________', 145, footerY);
+        doc.text('Finance Approval', 145, footerY + 5);
+
+        const fileUser = (selectedUser.fullName || 'user').replace(/[^a-zA-Z0-9]/g, '_');
+        doc.save(`approved_expenses_${fileUser}.pdf`);
+    }, [approvedScopedExpenses, filteredRecentExpenses, isStaff]);
+
+    // Monthly approved bar chart
+    const approvedMonthlyBars = useMemo(() => {
         const months = periodMonthSlots.map((slot) => ({
             month: slot.month,
             year: slot.year,
             m: slot.monthNumber,
-            pending: 0,
+            approved: 0,
         }));
-        filteredPendingAction.forEach(e => {
+        approvedScopedExpenses.forEach(e => {
             const date = new Date(e.created_at || e.createdAt);
             if (isNaN(date)) return;
             const y = date.getFullYear();
             const m = date.getMonth() + 1;
             const slot = months.find(s => s.year === y && s.m === m);
-            if (slot) slot.pending += Number(e.totalAmount || e.totalClaim || 0);
+            if (slot) slot.approved += Number(e.totalAmount || e.totalClaim || 0);
         });
         return months;
-    }, [filteredPendingAction, periodMonthSlots]);
+    }, [approvedScopedExpenses, periodMonthSlots]);
 
-    const sectionFourScopeLabel = useMemo(() => {
-        if (isCEO || isFinance) return 'All users';
-        if (isManager) return 'Department + own';
-        return 'My expenses';
-    }, [isCEO, isFinance, isManager]);
+
 
     const paymentPendingExpenses = useMemo(() => (
         filteredScopedExpenses.filter((expense) => expense.status === 'pending_payment')
@@ -603,6 +1216,113 @@ const ExpensesDashboard = () => {
     const totalDeletedAmount = useMemo(() => (
         filteredDeletedExpenses.reduce((sum, expense) => sum + getExpenseAmount(expense), 0)
     ), [filteredDeletedExpenses]);
+
+    const openMonthExpensesPdfPreview = useCallback(({
+        title,
+        subtitle,
+        monthLabel,
+        statusLabel,
+        expenses,
+        getDateValue,
+        columns,
+        amountAccessor = (expense) => getExpenseAmount(expense),
+    }) => {
+        if (!Array.isArray(expenses) || expenses.length === 0) return;
+
+        const defaultColumns = [
+            {
+                label: 'Date',
+                value: (expense) => {
+                    const rawDate = getDateValue(expense);
+                    const parsedDate = parseFlexibleDate(rawDate);
+                    return parsedDate ? parsedDate.toLocaleDateString('en-IN') : '-';
+                },
+            },
+            { label: 'Expense', value: (expense) => getExpenseTitle(expense) },
+            { label: 'Employee', value: (expense) => getExpenseOwnerName(expense) },
+            { label: 'Category', value: (expense) => getExpenseCategoryKey(expense) },
+            { label: 'Status', value: (expense) => String(expense.status || statusLabel || 'N/A').replace(/_/g, ' ') },
+        ];
+
+        const reportColumns = Array.isArray(columns) && columns.length > 0 ? columns : defaultColumns;
+
+        // Open a tab immediately from user click to avoid popup blockers.
+        const previewWindow = window.open('', '_blank');
+        if (!previewWindow) {
+            console.warn('Popup blocked while opening PDF preview tab.');
+            return;
+        }
+        previewWindow.document.title = title || 'Expense Report';
+        previewWindow.document.body.innerHTML = '<p style="font-family: sans-serif; padding: 16px;">Preparing PDF preview...</p>';
+
+        const rows = expenses
+            .map((expense) => {
+                const rowValues = reportColumns.map((column) => {
+                    const value = column.value(expense);
+                    return column.format ? column.format(value, expense) : (value === null || value === undefined ? '-' : String(value));
+                });
+
+                return {
+                    amount: Number(amountAccessor(expense) || 0),
+                    row: rowValues,
+                };
+            })
+            .sort((a, b) => b.amount - a.amount);
+
+        const totalAmount = rows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+
+        const doc = new jsPDF('p', 'mm', 'a4');
+        doc.setFontSize(16);
+        doc.setTextColor(0, 133, 219);
+        doc.setFont(undefined, 'bold');
+        doc.text(title, 105, 15, { align: 'center' });
+
+        doc.setFontSize(10);
+        doc.setFont(undefined, 'normal');
+        doc.setTextColor(31, 41, 55);
+        doc.text(`Generated on: ${new Date().toLocaleString('en-IN')}`, 105, 22, { align: 'center' });
+
+        doc.setDrawColor(200);
+        doc.rect(14, 28, 182, 28);
+
+        doc.setFont(undefined, 'bold');
+        doc.text('Month:', 20, 37);
+        doc.text('Scope:', 20, 44);
+        doc.text('Status:', 20, 51);
+        doc.text('Claims:', 124, 37);
+        doc.text('Total Amount:', 124, 44);
+
+        doc.setFont(undefined, 'normal');
+        doc.text(monthLabel, 45, 37);
+        doc.text(subtitle, 45, 44);
+        doc.text(statusLabel, 45, 51);
+        doc.text(String(rows.length), 190, 37, { align: 'right' });
+        doc.text(`Rs. ${totalAmount.toFixed(2)}`, 190, 44, { align: 'right' });
+
+        autoTable(doc, {
+            startY: 62,
+            head: [reportColumns.map((column) => column.label)],
+            body: rows.map((row) => row.row),
+            foot: [[
+                'TOTAL',
+                ...Array(reportColumns.length - 2).fill(''),
+                `Rs. ${totalAmount.toFixed(2)}`,
+            ]],
+            headStyles: { fillColor: [26, 86, 219], textColor: 255 },
+            footStyles: { fillColor: [239, 246, 255], textColor: [26, 86, 219], fontStyle: 'bold' },
+            theme: 'striped',
+            styles: { fontSize: 8.8, cellPadding: 2 },
+            margin: { left: 14, right: 14 },
+            columnStyles: {
+                [reportColumns.length - 1]: { halign: 'right', fontStyle: 'bold' },
+            },
+        });
+
+        const blob = doc.output('blob');
+        const url = URL.createObjectURL(blob);
+        previewWindow.location.href = url;
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }, []);
 
     const recentCreatedExpenses = useMemo(() => (
         [...filteredScopedExpenses]
@@ -642,6 +1362,7 @@ const ExpensesDashboard = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-5 mb-5">
                     <WelcomeHeroCard
                         username={user?.firstName}
+                        approvedTrips={approvedTripsCount}
                         onActionClick={() => navigate('/expenses')}
                         todaySpend={filteredScopedExpenses
                             ?.filter(e => new Date(e.created_at || e.createdAt).toDateString() === new Date().toDateString())
@@ -714,7 +1435,7 @@ const ExpensesDashboard = () => {
                                     {activeApprovedCount} claims cleared
                                     {chartToggle === 'staff' && staffAnalyticsLoading && <span className="ml-1 animate-pulse">…</span>}
                                 </span>
-                                <p className="text-[11px] font-bold text-muted mt-2">{paymentPendingExpenses.length} claims • monthly view • {sectionFourScopeLabel}</p>
+                                <p className="text-[11px] font-bold text-muted mt-2">{activeApprovedCount} claims • monthly view • {approvedScopeLabel}</p>
                             </div>
                             {showToggle && (
                                 <div className="flex items-center gap-1 bg-[#F4F6FA] rounded-[14px] p-1 self-start shrink-0">
@@ -723,8 +1444,8 @@ const ExpensesDashboard = () => {
                                             key={opt.key}
                                             onClick={() => setChartToggle(opt.key)}
                                             className={`px-4 py-2 rounded-[10px] text-[11px] font-black uppercase tracking-widest transition-all ${chartToggle === opt.key
-                                                    ? 'bg-white text-card-text shadow-sm'
-                                                    : 'text-muted hover:text-card-text'
+                                                ? 'bg-white text-card-text shadow-sm'
+                                                : 'text-muted hover:text-card-text'
                                                 }`}
                                         >
                                             {opt.label}
@@ -739,7 +1460,7 @@ const ExpensesDashboard = () => {
                             <Skeleton variant="rectangular" height={240} sx={{ borderRadius: '16px' }} animation="wave" />
                         ) : (
                             <ResponsiveContainer width="100%" height={240}>
-                                <AreaChart data={approvedMonthlyData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+                                <AreaChart data={activeApprovedMonthlyData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
                                     <defs>
                                         <linearGradient id="areaGradient" x1="0" y1="0" x2="0" y2="1">
                                             <stop offset="5%" stopColor="#0085db" stopOpacity={0.18} />
@@ -794,37 +1515,37 @@ const ExpensesDashboard = () => {
                         </div>
                     </div>
 
-                    {/* ── RIGHT: Pending Expenses ── */}
+                    {/* ── RIGHT: Approved Expenses ── */}
                     <div className="bg-white rounded-[28px] shadow-card border border-[#EAEFF4] p-6 flex flex-col gap-4">
 
                         {/* Header */}
                         <div>
-                            <p className="text-[11px] font-black text-muted uppercase tracking-widest mb-1">Pending Expenses</p>
+                            <p className="text-[11px] font-black text-muted uppercase tracking-widest mb-1">Approved Expenses</p>
                             <h2 className="text-[26px] font-black text-card-text leading-none">
-                                {formatCurrency(totalPending)}
+                                {formatCurrency(totalApproved)}
                             </h2>
-                            <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-600 text-[11px] font-bold px-2.5 py-0.5 rounded-full mt-1">
-                                <FiClock size={10} />
-                                {totalPendingCount} awaiting approval
+                            <span className="inline-flex items-center gap-1 bg-green-50 text-green-600 text-[11px] font-bold px-2.5 py-0.5 rounded-full mt-1">
+                                <FiCheckCircle size={10} />
+                                {totalApprovedCount} claims cleared
                             </span>
                         </div>
 
-                        {/* Monthly Pending Bar Chart */}
+                        {/* Monthly Approved Bar Chart */}
                         {loading ? (
                             <Skeleton variant="rectangular" height={190} sx={{ borderRadius: '16px' }} animation="wave" />
                         ) : (
                             <ResponsiveContainer width="100%" height={190}>
-                                <BarChart data={pendingMonthlyBars} barSize={20} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
+                                <BarChart data={approvedMonthlyBars} barSize={20} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
                                     <CartesianGrid strokeDasharray="3 3" stroke="#f0f2f8" vertical={false} />
                                     <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#9aa5b4', fontWeight: 700 }} axisLine={false} tickLine={false} />
                                     <YAxis tickFormatter={v => formatCurrencyCompact(v)} tick={{ fontSize: 11, fill: '#9aa5b4', fontWeight: 700 }} axisLine={false} tickLine={false} width={62} />
                                     <Tooltip content={({ active, payload, label }) => active && payload?.length ? (
                                         <div className="bg-white p-3 rounded-xl shadow-card border border-[#EAEFF4] text-[12px] font-sans">
                                             <p className="font-black text-muted uppercase tracking-wider text-[10px] mb-1">{label}</p>
-                                            <p className="font-black text-amber-500">{formatCurrency(payload[0]?.value)}</p>
+                                            <p className="font-black text-green-600">{formatCurrency(payload[0]?.value)}</p>
                                         </div>
                                     ) : null} />
-                                    <Bar dataKey="pending" name="Pending" radius={[6, 6, 0, 0]} fill="#f59e0b" />
+                                    <Bar dataKey="approved" name="Approved" radius={[6, 6, 0, 0]} fill="#16a34a" />
                                 </BarChart>
                             </ResponsiveContainer>
                         )}
@@ -832,32 +1553,36 @@ const ExpensesDashboard = () => {
                         {/* User Breakdown — always shown, color-coded */}
                         <div className="pt-2 border-t border-[#F0F2F8] flex-1">
                             <p className="text-[11px] font-black text-muted uppercase tracking-widest mb-3">
-                                {isCEO || isFinance ? 'All Users — Pending' : isManager ? 'Team — Pending' : 'My Pending'}
+                                {isCEO || isFinance ? 'All Users — Approved' : isManager ? 'Team — Approved' : 'My Approved'}
                             </p>
                             {loading ? (
                                 <div className="space-y-2">{[...Array(5)].map((_, i) => <Skeleton key={i} height={36} sx={{ borderRadius: '10px' }} />)}</div>
-                            ) : pendingUserData.length === 0 ? (
+                            ) : approvedUserData.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center py-10 text-center">
-                                    <FiCheckCircle className="text-green-400 mb-2" size={32} />
-                                    <p className="text-[13px] font-bold text-green-600">All clear — no pending expenses!</p>
-                                    <p className="text-[11px] text-muted mt-1">Every claim has been processed.</p>
+                                    <FiClock className="text-slate-400 mb-2" size={32} />
+                                    <p className="text-[13px] font-bold text-slate-600">No approved expenses found</p>
+                                    <p className="text-[11px] text-muted mt-1">Approved claims will appear here for this period.</p>
                                 </div>
                             ) : (
                                 <>
                                     {/* Stacked-ring donut summary */}
                                     <div className="flex items-center gap-3 mb-4 flex-wrap">
-                                        {pendingUserData.map((u, i) => (
+                                        {approvedUserData.map((u, i) => (
                                             <div key={u.name + i} className="flex items-center gap-1.5">
                                                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: u.color }} />
                                                 <span className="text-[10px] font-bold text-muted">{u.name}</span>
                                             </div>
                                         ))}
                                     </div>
-                                    <div className="space-y-3 max-h-[220px] overflow-y-auto pr-1 custom-scrollbar">
-                                        {pendingUserData.map((u, i) => {
-                                            const pct = totalPending > 0 ? (u.pending / totalPending) * 100 : 0;
+                                    <div className="space-y-3 max-h-[220px] overflow-y-auto overflow-x-hidden pr-1 custom-scrollbar">
+                                        {approvedUserData.map((u, i) => {
+                                            const pct = totalApproved > 0 ? (u.approved / totalApproved) * 100 : 0;
                                             return (
-                                                <div key={u.name + i} className="flex items-center gap-3">
+                                                <div
+                                                    key={u.id || (u.name + i)}
+                                                    className="flex items-center gap-3 rounded-[12px] p-2 cursor-pointer transition-all hover:bg-[#F8FAFD]"
+                                                    onClick={() => downloadApprovedExpensesPdf(u)}
+                                                >
                                                     <div
                                                         className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[11px] font-black shrink-0 shadow-sm"
                                                         style={{ background: u.color }}
@@ -867,7 +1592,7 @@ const ExpensesDashboard = () => {
                                                     <div className="flex-1 min-w-0">
                                                         <div className="flex justify-between items-center mb-1">
                                                             <span className="text-[12px] font-bold text-card-text truncate" title={u.fullName}>{u.fullName}</span>
-                                                            <span className="text-[12px] font-black shrink-0 ml-2" style={{ color: u.color }}>{formatCurrencyCompact(u.pending)}</span>
+                                                            <span className="text-[12px] font-black shrink-0 ml-2" style={{ color: u.color }}>{formatCurrencyCompact(u.approved)}</span>
                                                         </div>
                                                         <div className="h-2 bg-[#F4F6FA] rounded-full overflow-hidden">
                                                             <div
@@ -881,6 +1606,7 @@ const ExpensesDashboard = () => {
                                             );
                                         })}
                                     </div>
+
                                 </>
                             )}
                         </div>
@@ -932,14 +1658,14 @@ const ExpensesDashboard = () => {
                                     <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1 custom-scrollbar">
                                         {userApprovedRequests.map((req, idx) => {
                                             const handleClick = () => {
-                                                const path = req.type.includes('Travel') ? '/travel_req_details' :
-                                                             req.type.includes('Advance') ? '/advance_req_details' :
-                                                             '/accommodation_req_details';
+                                                const path = req.type.includes('Travel') ? '/expense_req_details' :
+                                                    req.type.includes('Advance') ? '/expense_req_details' :
+                                                        '/expense_req_details';
                                                 navigate(path, { state: { requestId: req.id } });
                                             };
                                             return (
-                                                <div 
-                                                    key={idx} 
+                                                <div
+                                                    key={idx}
                                                     onClick={handleClick}
                                                     className="p-4 rounded-[20px] bg-[#F8FAFD] border border-[#EFF3F8] hover:border-[#0085db]/30 hover:bg-white hover:shadow-sm transition-all group cursor-pointer"
                                                 >
@@ -947,8 +1673,8 @@ const ExpensesDashboard = () => {
                                                         <div>
                                                             <div className="flex items-center gap-2 mb-1">
                                                                 <span className={`text-[9px] font-black uppercase tracking-[0.1em] px-2 py-0.5 rounded-full ${req.type.includes('Travel') ? 'bg-blue-50 text-blue-600' :
-                                                                        req.type.includes('Advance') ? 'bg-amber-50 text-amber-600' :
-                                                                            'bg-purple-50 text-purple-600'
+                                                                    req.type.includes('Advance') ? 'bg-amber-50 text-amber-600' :
+                                                                        'bg-purple-50 text-purple-600'
                                                                     }`}>
                                                                     {req.type}
                                                                 </span>
@@ -1015,11 +1741,11 @@ const ExpensesDashboard = () => {
                                             </div>
 
                                             {/* Arrow Button */}
-                                            <button 
+                                            <button
                                                 onClick={() => {
-                                                    const path = item.type === 'Travel Request' ? '/travel_req_details' :
-                                                                 item.type === 'Advance Request' ? '/advance_req_details' :
-                                                                 '/accommodation_req_details';
+                                                    const path = item.type === 'Travel Request' ? '/expense_req_details' :
+                                                        item.type === 'Advance Request' ? '/expense_req_details' :
+                                                            '/expense_req_details';
                                                     navigate(path);
                                                 }}
                                                 className="w-9 h-9 rounded-xl border border-[#EFF3F8] flex items-center justify-center text-muted hover:text-[#0085db] hover:border-[#0085db]/20 hover:bg-[#F8FAFD] transition-all"
@@ -1064,7 +1790,24 @@ const ExpensesDashboard = () => {
                             ) : (
                                 <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1 custom-scrollbar">
                                     {paymentPendingMonthlyData.map((item, index) => (
-                                        <div key={`${item.year}-${item.monthNumber}`} className="p-3 rounded-[16px] bg-[#F8FAFD] border border-[#EFF3F8]">
+                                        <div
+                                            key={`${item.year}-${item.monthNumber}`}
+                                            className="p-3 rounded-[16px] bg-[#F8FAFD] border border-[#EFF3F8] cursor-pointer hover:border-[#D8E3F2] hover:bg-[#F5F9FF] transition-colors"
+                                            onClick={() => {
+                                                const monthlyExpenses = paymentPendingExpenses.filter((expense) => {
+                                                    const d = parseFlexibleDate(expense.created_at || expense.createdAt);
+                                                    return d && d.getFullYear() === item.year && (d.getMonth() + 1) === item.monthNumber;
+                                                });
+                                                openMonthExpensesPdfPreview({
+                                                    title: 'Payment Pending Expenses Report',
+                                                    subtitle: sectionFourScopeLabel,
+                                                    monthLabel: `${item.month} ${item.year}`,
+                                                    statusLabel: 'Pending Payment',
+                                                    expenses: monthlyExpenses,
+                                                    getDateValue: (expense) => expense.created_at || expense.createdAt,
+                                                });
+                                            }}
+                                        >
                                             <div className="flex items-center justify-between gap-3 mb-2">
                                                 <span className="text-[12px] font-bold text-card-text">{item.month} {String(item.year).slice(-2)}</span>
                                                 <span className="text-[12px] font-black" style={{ color: USER_PALETTE[index % USER_PALETTE.length] }}>{formatCurrencyCompact(item.amount)}</span>
@@ -1116,7 +1859,64 @@ const ExpensesDashboard = () => {
                             ) : (
                                 <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1 custom-scrollbar">
                                     {deletedMonthlyData.map((item, index) => (
-                                        <div key={`${item.year}-${item.monthNumber}`} className="p-3 rounded-[16px] bg-[#FDF9F5] border border-[#F7E9D7]">
+                                        <div
+                                            key={`${item.year}-${item.monthNumber}`}
+                                            className="p-3 rounded-[16px] bg-[#FDF9F5] border border-[#F7E9D7] cursor-pointer hover:border-[#F2D6B8] hover:bg-[#FFF7EF] transition-colors"
+                                            onClick={() => {
+                                                const monthlyExpenses = filteredDeletedExpenses.filter((expense) => {
+                                                    const d = parseFlexibleDate(expense.deletedAt || expense.deleted_at || expense.created_at || expense.createdAt);
+                                                    return d && d.getFullYear() === item.year && (d.getMonth() + 1) === item.monthNumber;
+                                                });
+                                                openMonthExpensesPdfPreview({
+                                                    title: 'Deleted Expenses Report',
+                                                    subtitle: sectionFourScopeLabel,
+                                                    monthLabel: `${item.month} ${item.year}`,
+                                                    statusLabel: 'Deleted',
+                                                    expenses: monthlyExpenses,
+                                                    getDateValue: (expense) => expense.deletedAt || expense.deleted_at || expense.created_at || expense.createdAt,
+                                                    columns: [
+                                                        {
+                                                            label: 'From',
+                                                            value: (expense) => {
+                                                                const date = parseFlexibleDate(expense.startDate || expense.from || expense.start_date || expense.fromDate || expense.from_date);
+                                                                return date ? date.toLocaleDateString('en-IN') : '-';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'To',
+                                                            value: (expense) => {
+                                                                const date = parseFlexibleDate(expense.endDate || expense.to || expense.end_date || expense.toDate || expense.to_date);
+                                                                return date ? date.toLocaleDateString('en-IN') : '-';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'Trip Purpose',
+                                                            value: (expense) => expense.tripPurpose || expense.purpose || expense.title || 'N/A',
+                                                        },
+                                                        {
+                                                            label: 'Deleted Details',
+                                                            value: (expense) => expense.deletedReason || 'No reason provided',
+                                                        },
+                                                        {
+                                                            label: 'Deleted By',
+                                                            value: (expense) => {
+                                                                const deleterName = expense.deleter ? `${expense.deleter.firstName || ''} ${expense.deleter.lastName || ''}`.trim() : '';
+                                                                return deleterName || expense.deletedBy || expense.deleted_by || 'N/A';
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'Status',
+                                                            value: (expense) => String(expense.status || 'Deleted').replace(/_/g, ' '),
+                                                        },
+                                                        {
+                                                            label: 'Amount',
+                                                            value: (expense) => `Rs. ${Number(getExpenseAmount(expense) || 0).toFixed(2)}`,
+                                                        },
+                                                    ],
+                                                    amountAccessor: (expense) => getExpenseAmount(expense),
+                                                });
+                                            }}
+                                        >
                                             <div className="flex items-center justify-between gap-3 mb-2">
                                                 <span className="text-[12px] font-bold text-card-text">{item.month} {String(item.year).slice(-2)}</span>
                                                 <span className="text-[12px] font-black" style={{ color: USER_PALETTE[index % USER_PALETTE.length] }}>{formatCurrencyCompact(item.amount)}</span>
@@ -1168,7 +1968,11 @@ const ExpensesDashboard = () => {
                             ) : (
                                 <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1 custom-scrollbar">
                                     {recentCreatedExpenses.map((expense) => (
-                                        <div key={`${expense.batchId || expense.id}`} className="p-3 rounded-[16px] bg-[#F8FAFD] border border-[#EFF3F8]">
+                                        <div
+                                            key={`${expense.batchId || expense.id}`}
+                                            className="p-3 rounded-[16px] bg-[#F8FAFD] border border-[#EFF3F8] cursor-pointer hover:border-[#D8E3F2] hover:bg-[#F5F9FF] transition-colors"
+                                            onClick={() => navigate('/expenses')}
+                                        >
                                             <div className="flex items-start justify-between gap-3 mb-2">
                                                 <div className="min-w-0">
                                                     <p className="text-[12px] font-bold text-card-text truncate">{getExpenseTitle(expense)}</p>

@@ -17,7 +17,7 @@ import {
     InputAdornment,
     Tooltip,
     Alert,
-    Snackbar
+    Snackbar, Dialog, DialogActions, DialogContent, DialogTitle
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -32,6 +32,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import api from '../services/api';
 // import moment from 'moment';
 
 const ServerPlans = () => {
@@ -41,6 +42,9 @@ const ServerPlans = () => {
     const [searchTerm, setSearchTerm] = useState('');
     const [showPasswords, setShowPasswords] = useState({});
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+    const [deletePlanDialogOpen, setDeletePlanDialogOpen] = useState(false);
+    const [serverPlansToDelete, setServerPlansToDelete] = useState(null);
 
     useEffect(() => {
         fetchPlans();
@@ -65,24 +69,24 @@ const ServerPlans = () => {
         }
     };
 
+    
     const handleDelete = async (id) => {
-        if (window.confirm('Are you sure you want to delete this server plan?')) {
-            try {
-                await axios.delete(`${process.env.REACT_APP_API_URL}/server-plans/${id}`);
-                setSnackbar({
-                    open: true,
-                    message: 'Server plan deleted successfully',
-                    severity: 'success'
-                });
-                fetchPlans();
-            } catch (error) {
-                console.error('Error deleting server plan:', error);
-                setSnackbar({
-                    open: true,
-                    message: 'Failed to delete server plan',
-                    severity: 'error'
-                });
-            }
+        const plan = plans.find(p => p.id === id);
+        setServerPlansToDelete(plan || { id });
+        setDeletePlanDialogOpen(true);
+    };
+
+    const handleConfirmDeletePlan = async () => {
+        if (!serverPlansToDelete) return;
+        try {
+            await api.delete(`/server-plans/${serverPlansToDelete.id}`);
+            setSnackbar({ open: true, message: 'Server plan deleted successfully', severity: 'success' });
+            fetchPlans();
+        } catch (err) {
+            setSnackbar({ open: true, message: 'Error deleting plan', severity: 'error' });
+        } finally {
+            setDeletePlanDialogOpen(false);
+            setServerPlansToDelete(null);
         }
     };
 
@@ -162,7 +166,7 @@ const ServerPlans = () => {
                     <Table sx={{ minWidth: 650 }}>
                         <TableHead sx={{ bgcolor: '#F9FAFB' }}>
                             <TableRow>
-                                <TableCell sx={{ fontWeight: 600, color: '#2A3547' }}>S.NO</TableCell>  
+                                <TableCell sx={{ fontWeight: 600, color: '#2A3547' }}>S.NO</TableCell>
                                 <TableCell sx={{ fontWeight: 600, color: '#2A3547' }}>SERVER DETAILS</TableCell>
                                 <TableCell sx={{ fontWeight: 600, color: '#2A3547' }}>PLAN TYPE</TableCell>
                                 <TableCell sx={{ fontWeight: 600, color: '#2A3547' }}>AMOUNT</TableCell>
@@ -184,9 +188,9 @@ const ServerPlans = () => {
                                             <Typography variant="body1" sx={{ fontWeight: 600 }}>{index + 1}</Typography>
                                         </TableCell>
                                         <TableCell>
-                                           
+
                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                                                
+
                                                 <Box sx={{ p: 1, bgcolor: '#ECF2FF', borderRadius: '8px', color: '#5D87FF' }}>
                                                     <ServerIcon />
                                                 </Box>
@@ -250,6 +254,19 @@ const ServerPlans = () => {
                     </Table>
                 </TableContainer>
             </Card>
+
+            <Dialog open={deletePlanDialogOpen} onClose={() => setDeletePlanDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}>
+                <DialogTitle sx={{ fontWeight: 700 }}>Delete Renewal Plan</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Are you sure you want to delete <strong>{serverPlansToDelete?.plan_name || 'this renewal plan'}</strong>?
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={() => setDeletePlanDialogOpen(false)}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmDeletePlan}>Delete</Button>
+                </DialogActions>
+            </Dialog>
 
             <Snackbar
                 open={snackbar.open}

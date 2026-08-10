@@ -154,6 +154,8 @@ const InventoryManagement = () => {
 	const [editingItem, setEditingItem] = useState(null);
 	const [formData, setFormData] = useState(initialFormState);
 	const [formError, setFormError] = useState(null);
+	const [deleteItemDialogOpen, setDeleteItemDialogOpen] = useState(false);
+	const [itemToDelete, setItemToDelete] = useState(null);
 
 	useEffect(() => {
 		dispatch(fetchCategories());
@@ -490,12 +492,25 @@ const InventoryManagement = () => {
 
 	const handleDelete = useCallback(
 		(id) => {
-			if (window.confirm('Are you sure you want to delete this item?')) {
-				dispatch(deleteItem(id));
-			}
+			const item = inventoryItems.find((i) => i.id === id);
+			setItemToDelete(item || { id });
+			setDeleteItemDialogOpen(true);
 		},
-		[dispatch],
+		[inventoryItems],
 	);
+
+	const handleConfirmDeleteItem = useCallback(() => {
+		if (itemToDelete) {
+			dispatch(deleteItem(itemToDelete.id));
+		}
+		setDeleteItemDialogOpen(false);
+		setItemToDelete(null);
+	}, [dispatch, itemToDelete]);
+
+	const handleCancelDeleteItem = useCallback(() => {
+		setDeleteItemDialogOpen(false);
+		setItemToDelete(null);
+	}, []);
 
 	const highlightValue = useCallback((highlight) => {
 		const lowerLabel = (highlight.label || '').toLowerCase();
@@ -638,10 +653,10 @@ const InventoryManagement = () => {
 						) : null}
 						<Table size="small">
 							<TableHead sx={{
-    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-}}>
-    <TableRow>
+								background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+								'& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+							}}>
+								<TableRow>
 									<TableCell>Category</TableCell>
 									<TableCell align="right">SKUs</TableCell>
 									<TableCell align="right">Units</TableCell>
@@ -839,10 +854,10 @@ const InventoryManagement = () => {
 				</Stack>
 				<Table size="small">
 					<TableHead sx={{
-    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-}}>
-    <TableRow>
+						background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+						'& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+					}}>
+						<TableRow>
 							<TableCell>Month</TableCell>
 							<TableCell align="right">Inbound</TableCell>
 							<TableCell align="right">Outbound</TableCell>
@@ -973,10 +988,10 @@ const InventoryManagement = () => {
 			>
 				<Table>
 					<TableHead sx={{
-    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-}}>
-    <TableRow>
+						background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+						'& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+					}}>
+						<TableRow>
 							<TableCell>Item Code</TableCell>
 							<TableCell>Name</TableCell>
 							<TableCell>Category</TableCell>
@@ -1047,10 +1062,10 @@ const InventoryManagement = () => {
 				/>
 			</TableContainer>
 
-			<Dialog 
-				open={dialogOpen} 
-				onClose={handleCloseDialog} 
-				maxWidth="md" 
+			<Dialog
+				open={dialogOpen}
+				onClose={handleCloseDialog}
+				maxWidth="md"
 				fullWidth
 				PaperProps={{
 					className: 'mesh-surface',
@@ -1187,6 +1202,28 @@ const InventoryManagement = () => {
 					</Button>
 				</DialogActions>
 			</Dialog>
+
+			<Dialog
+				open={deleteItemDialogOpen}
+				onClose={handleCancelDeleteItem}
+				maxWidth="xs"
+				fullWidth
+				PaperProps={{ sx: { borderRadius: '16px' } }}
+			>
+				<DialogTitle sx={{ fontWeight: 700 }}>Delete Item</DialogTitle>
+				<DialogContent>
+					<Typography>
+						Are you sure you want to delete <strong>"{itemToDelete?.name || 'this item'}"</strong>? This action cannot be undone.
+					</Typography>
+				</DialogContent>
+				<DialogActions sx={{ p: 2 }}>
+					<Button onClick={handleCancelDeleteItem}>Cancel</Button>
+					<Button variant="contained" color="error" onClick={handleConfirmDeleteItem}>
+						Delete
+					</Button>
+				</DialogActions>
+			</Dialog>
+			
 		</Box>
 	);
 };

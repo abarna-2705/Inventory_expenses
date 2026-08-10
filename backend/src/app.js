@@ -41,8 +41,9 @@ const loadProductionDependencies = () => {
       'notificationContactRoutes', 'departmentRoutes', 'locationRoutes', 'assetsRoutes', 'assetsTypeRoutes', 'purchaseOrderFieldRoutes', 'HoAssetsRoutes',
       'chatRoutes', 'supplierAuthRoutes', 'supplierDashboard', 'supplierNotificationRoutes','expenseRoutes','pettyCashRoutes','expensesDashboardRoutes',
       'poDesignRoutes', 'renewalPlanRoutes', 'serverPlanRoutes', 'parseBillRoutes','travelRequestRoutes','advRequestRoutes','accomdationReqRoutes',
-      'geminiRoutes','railwayLetterRoutes'
+      'approvalFlowSettingsRoutes','geminiRoutes','railwayLetterRoutes','fcmRoutes', 'expensePermissionRoutes'
     ];
+
 
     routesList.forEach(routeName => {
       const routePath = routeName.replace(/Routes$/, 'Routes');
@@ -109,6 +110,12 @@ app.use(cors(corsConfig));
 app.use('/uploads', express.static(path.join(__dirname, '../uploads'), {
   setHeaders: (res) => {
     res.setHeader('Access-Control-Allow-Origin', '*'); 
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  }
+}));
+app.use('/uploads', express.static(path.join(__dirname, './uploads'), {
+  setHeaders: (res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   }
 }));
@@ -431,6 +438,7 @@ if (DEMO_MODE) {
     '/api/travelReq': 'travelRequestRoutes',
     '/api/advanceReq': 'advRequestRoutes',
     '/api/accommodationReq': 'accomdationReqRoutes',
+    '/api/approval-flow-settings': 'approvalFlowSettingsRoutes',
     '/api/railwayLetter': 'railwayLetterRoutes',
     '/api/pettyCash': 'pettyCashRoutes',
     '/api/expensesDashboard': 'expensesDashboardRoutes',
@@ -438,8 +446,11 @@ if (DEMO_MODE) {
     '/api/renewal-plans': 'renewalPlanRoutes',
     '/api/server-plans': 'serverPlanRoutes',
     '/api/parse-bill': 'parseBillRoutes',
-    '/api/gemini': 'geminiRoutes'
+    '/api/gemini': 'geminiRoutes',
+    '/api/fcm': 'fcmRoutes',
+    '/api/expense-permission': 'expensePermissionRoutes'
     };
+
 
   Object.entries(routeMappings).forEach(([path, routeKey]) => {
     if (routeKey.includes('require')) {
@@ -453,7 +464,9 @@ if (DEMO_MODE) {
   app.use('/api/procurement', require('./routes/invoiceRoutes'));
 
   app.use('/api/purchaseOrderField', require('./routes/purchaseOrderFieldRoutes'));
+  app.use('/api/expense-permission', require('./routes/expensePermissionRoutes'));
 }
+
 
 app.get('/api/health', (req, res) => {
   res.status(200).json({
@@ -491,7 +504,7 @@ if (IS_DEV && !DEMO_MODE) {
         version: '1.0.0',
         description: 'A comprehensive API for managing inventory and procurement operations',
       },
-      servers: [{ url: process.env.BACKEND_URL || 'http://localhost:5000' }],
+      servers: [{ url: process.env.BACKEND_URL || 'https://api.inventory.indianrailwayads.com' }],
     },
     apis: ['./src/routes/*.js'],
   });
@@ -525,6 +538,14 @@ const prepareApp = async () => {
       logger.info('Database connection established successfully');
     }
 
+    // Ensure is_refilled column exists on supplier_catalog table
+    try {
+      await sequelize.query("ALTER TABLE supplier_catalog ADD COLUMN is_refilled TINYINT(1) NOT NULL DEFAULT 0;");
+      logger.info('Database migration: added is_refilled column to supplier_catalog');
+    } catch (err) {
+      // Column already exists or table not created yet (sync will create it)
+    }
+
     await sequelize.sync();
     await initializeInventoryReferenceData();
 
@@ -532,7 +553,25 @@ const prepareApp = async () => {
       logger.info('Database models synchronized');
     }
   } catch (error) {
-    logger.error('Unable to initialize application', error);
+    const dbTarget = {
+      host: process.env.DB_HOST || 'localhost',
+      port: process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 3306,
+      database: process.env.DB_NAME || 'inventory_management',
+      user: process.env.DB_USER || 'inventoryUser'
+    };
+
+    const rootCause = error?.parent || error?.original || error?.cause;
+
+    logger.error('Unable to initialize application', error, {
+      dbTarget,
+      errorName: error?.name,
+      errorCode: rootCause?.code || error?.code,
+      errorErrno: rootCause?.errno || error?.errno,
+      errorSyscall: rootCause?.syscall,
+      errorAddress: rootCause?.address,
+      errorPort: rootCause?.port,
+      errorMessage: rootCause?.message || error?.message
+    });
     throw error;
   }
 };
@@ -543,7 +582,7 @@ const startServer = async () => {
 
     const server = app.listen(PORT, () => {
       logger.info(`Server running on port ${PORT}`);
-      logger.info(`API Health Check: http://localhost:5000/api/health`);
+      logger.info(`API Health Check: https://api.inventory.indianrailwayads.com/health`);
       
       // Initialize cron jobs
       if (!DEMO_MODE) {
@@ -552,7 +591,7 @@ const startServer = async () => {
       }
 
       if (!DEMO_MODE && IS_DEV) {
-        logger.info(`API Documentation: http://localhost:5000/api/docs`);
+        logger.info(`API Documentation: https://api.inventory.indianrailwayads.com/docs`);
       }
       if (DEMO_MODE) {
         logger.info('Demo credentials:');

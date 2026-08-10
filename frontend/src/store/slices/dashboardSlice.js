@@ -129,6 +129,31 @@ export const fetchQuickStats = createAsyncThunk(
   }
 );
 
+export const fetchRecentAssets = createAsyncThunk(
+  'dashboard/fetchRecentAssets',
+  async (_, { rejectWithValue }) => {
+    try {
+      const response = await dashboardAPI.getRecentAssets();
+      return response.data.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to fetch recent assets');
+    }
+  }
+);
+
+export const fetchMonthlyReceivedProducts = createAsyncThunk(
+  'dashboard/fetchMonthlyReceivedProducts',
+  async (year, { rejectWithValue }) => {
+    try {
+      const currentYear = year || new Date().getFullYear();
+      const response = await dashboardAPI.getMonthlyReceivedProducts(currentYear);
+      return response.data.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || 'Failed to fetch monthly received products');
+    }
+  }
+);
+
 // Combined dashboard data fetch
 export const fetchDashboardData = createAsyncThunk(
   'dashboard/fetchDashboardData',
@@ -145,7 +170,9 @@ export const fetchDashboardData = createAsyncThunk(
         dispatch(fetchMonthlyAnalytics(currentYear)),
         dispatch(fetchQuickStats()),
         dispatch(fetchDepartmentSpending()),
-        dispatch(fetchSupplierPerformance())
+        dispatch(fetchSupplierPerformance()),
+        dispatch(fetchRecentAssets()),
+        dispatch(fetchMonthlyReceivedProducts(currentYear))
       ]);
 
       // Return combined data
@@ -159,6 +186,8 @@ export const fetchDashboardData = createAsyncThunk(
         quickStats: results[6].status === 'fulfilled' ? results[6].value.payload : null,
         departmentSpending: results[7].status === 'fulfilled' ? results[7].value.payload : null,
         supplierPerformance: results[8].status === 'fulfilled' ? results[8].value.payload : null,
+        recentAssets: results[9].status === 'fulfilled' ? results[9].value.payload : null,
+        monthlyReceivedProducts: results[10].status === 'fulfilled' ? results[10].value.payload : null,
       };
     } catch (error) {
       return rejectWithValue(error.message || 'Failed to fetch dashboard data');
@@ -214,6 +243,16 @@ const initialState = {
   },
   quickStats: {
     data: { today: {}, thisMonth: {} },
+    loading: false,
+    error: null,
+  },
+  recentAssets: {
+    data: [],
+    loading: false,
+    error: null,
+  },
+  monthlyReceivedProducts: {
+    data: [],
     loading: false,
     error: null,
   },
@@ -373,6 +412,32 @@ const dashboardSlice = createSlice({
       .addCase(fetchQuickStats.rejected, (state, action) => {
         state.quickStats.loading = false;
         state.quickStats.error = action.payload;
+      })
+      // Recent Assets
+      .addCase(fetchRecentAssets.pending, (state) => {
+        state.recentAssets.loading = true;
+        state.recentAssets.error = null;
+      })
+      .addCase(fetchRecentAssets.fulfilled, (state, action) => {
+        state.recentAssets.loading = false;
+        state.recentAssets.data = action.payload;
+      })
+      .addCase(fetchRecentAssets.rejected, (state, action) => {
+        state.recentAssets.loading = false;
+        state.recentAssets.error = action.payload;
+      })
+      // Monthly Received Products
+      .addCase(fetchMonthlyReceivedProducts.pending, (state) => {
+        state.monthlyReceivedProducts.loading = true;
+        state.monthlyReceivedProducts.error = null;
+      })
+      .addCase(fetchMonthlyReceivedProducts.fulfilled, (state, action) => {
+        state.monthlyReceivedProducts.loading = false;
+        state.monthlyReceivedProducts.data = action.payload;
+      })
+      .addCase(fetchMonthlyReceivedProducts.rejected, (state, action) => {
+        state.monthlyReceivedProducts.loading = false;
+        state.monthlyReceivedProducts.error = action.payload;
       });
   },
 });

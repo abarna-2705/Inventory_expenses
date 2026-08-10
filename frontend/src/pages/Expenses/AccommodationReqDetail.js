@@ -35,12 +35,14 @@ import {
     Menu,
     Pagination,
     PaginationItem,
+    useMediaQuery,
 } from '@mui/material';
 import jsPDF from 'jspdf';
 import {
     Search as SearchIcon,
     Add as AddIcon,
     Visibility as EyeIcon,
+    AccountTree as FlowIcon,
     Edit as EditIcon,
     Close as CloseIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
@@ -54,21 +56,22 @@ import {
     ReceiptLong as ReceiptLongIcon,
     ArrowBack as ArrowBackIcon,
     ArrowForward as ArrowForwardIcon,
+    Cancel as CancelIcon,
 } from '@mui/icons-material';
-import { accommodationRequestAPI, userAPI, expensesDashboardAPI } from '../../services/api';
+import { accommodationRequestAPI, userAPI, expensesDashboardAPI, approvalFlowSettingsAPI } from '../../services/api';
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, ResponsiveContainer,
     PieChart, Pie, Cell, Tooltip as RechartsTooltip
 } from 'recharts';
 import { useSelector } from 'react-redux';
 import autoTable from 'jspdf-autotable';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { format } from 'date-fns';
 import { CalendarMonth as CalendarIcon } from '@mui/icons-material';
 import { Popover as MuiPopover } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import { DateRange } from 'react-date-range';
+import 'react-date-range/dist/styles.css';
+import 'react-date-range/dist/theme/default.css';
 
 // --- Helpers ------------------------------------------------------------------
 
@@ -76,6 +79,7 @@ const getStatusChipSx = (status) => {
     const v = String(status || '').toLowerCase();
     if (v === 'approved' || v === 'confirmed') return { bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' };
     if (v === 'rejected') return { bgcolor: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' };
+    if (v === 'cancelled') return { bgcolor: '#fef2f2', color: '#dc2626', border: '1px solid #fecdd3' };
     if (v.includes('pending')) return { bgcolor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' };
     if (v === 'draft') return { bgcolor: '#e2e8f0', color: '#334155', border: '1px solid #cbd5e1' };
     return { bgcolor: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' };
@@ -121,14 +125,14 @@ const formatDateDisplay = (value) => {
     return `${dd}-${mm}-${yyyy}`;
 };
 
-const backendOrigin = (process.env.REACT_APP_API_URL || 'http://localhost:5000').replace(/\/api$/, '');
+const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
-const toPublicUploadUrl = (filePath) => {
-    if (!filePath) return '';
-    if (/^https?:\/\//i.test(filePath)) return filePath;
-    const normalized = filePath.startsWith('/') ? filePath : `/${filePath}`;
-    return `${backendOrigin}${normalized}`;
-};
+// const toPublicUploadUrl = (filePath) => {
+//     if (!filePath) return '';
+//     if (/^https?:\/\//i.test(filePath)) return filePath;
+//     const normalized = filePath.startsWith('/') ? filePath : `/${filePath}`;
+//     return `${backendOrigin}${normalized}`;
+// };
 
 const isImageFile = (filePath) => /\.(jpg|jpeg|png|gif|webp|bmp|svg)$/i.test(String(filePath || ''));
 
@@ -154,13 +158,192 @@ const TABS = [
     { key: 'pending', label: 'Pending' },
     { key: 'approved', label: 'Approved' },
     { key: 'rejected', label: 'Rejected' },
-    { key: 'returned', label: 'Returned' }
+    { key: 'returned', label: 'Returned' },
+    { key: 'cancelled', label: 'Cancelled' },
 ];
+
+const buildApprovalFlowSteps = (req, approvalSettings = []) => {
+	const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
+	const creatorRole = (req.requester?.role || '').toUpperCase();
+	const creatorDept = (req.requester?.department || '').toLowerCase();
+	const creatorIsAccounts = creatorDept === 'accounts' || creatorDept === 'finance';
+
+	const isRejected = req.status === 'rejected';
+	const isReturned = req.status === 'returned';
+	const isCancelled = req.status === 'cancelled';
+
+	const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+	const returnerName = req.returner ? `${req.returner.firstName} ${req.returner.lastName}` : (req.ceoApproval?.approverName || req.financeApproval?.approverName || req.managerApproval?.approverName || 'Approver');
+
+	const actionName = isRejected ? rejecterName : returnerName;
+	const actionReason = req.rejected_comments || req.return_comments || req.approvalComments || 'No reason provided';
+
+	const fmtDate = (d) => {
+		if (!d) return null;
+		const parsed = new Date(d);
+		if (Number.isNaN(parsed.getTime())) return String(d);
+		return parsed.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+	};
+
+	const actionDate = fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at);
+
+	const createdNode = {
+		label: 'Request Created',
+		name: creatorName,
+		date: fmtDate(req.createdAt || req.created_at),
+		done: true,
+		active: false,
+		status: 'done',
+		color: '#10b981',
+		reason: null
+	};
+
+	const managerNode = {
+		id: 'manager',
+		label: 'Manager Approval',
+		name: req.managerApproval?.approverName || null,
+		date: fmtDate(req.managerApproval?.date),
+		done: !!req.managerApproval,
+		active: req.status === 'pending_manager',
+		status: req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting'),
+		color: req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const priceNode = {
+		id: 'price',
+		label: 'Price Check',
+		name: req.financeApproval?.approverName || null,
+		date: fmtDate(req.financeApproval?.date),
+		done: !!req.financeApproval,
+		active: req.status === 'price_checking',
+		status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : 'waiting'),
+		color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ceoNode = {
+		id: 'ceo',
+		label: 'CEO Approval',
+		name: req.ceoApproval?.approverName || null,
+		date: fmtDate(req.ceoApproval?.date),
+		done: !!req.ceoApproval,
+		active: req.status === 'pending_ceo',
+		status: req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : 'waiting'),
+		color: req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af'),
+		reason: null
+	};
+
+	const ticketNode = {
+		id: 'ticket',
+		label: 'Ticket Booked',
+		name: ['approved', 'confirmed'].includes(req.status) ? (req.financeApproval?.approverName || 'Finance') : null,
+		date: ['approved', 'confirmed'].includes(req.status) ? fmtDate(req.updatedAt || req.updated_at) : null,
+		done: ['approved', 'confirmed'].includes(req.status),
+		active: req.status === 'pending_ticket_send',
+		status: ['approved', 'confirmed'].includes(req.status) ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : 'waiting'),
+		color: ['approved', 'confirmed'].includes(req.status) ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
+		reason: null
+	};
+
+    // Determine if CEO approval is required using admin settings
+    const moduleSetting = (approvalSettings || []).find(s => String(s.module || '').toLowerCase() === 'accommodation');
+    const amountForDecision = Number(req.totalAmount) || 0;
+    const compareByOp = (op, a, b) => {
+        const A = Number(a || 0);
+        const B = Number(b || 0);
+        switch (op) {
+            case 'gt': return A > B;
+            case 'gte': return A >= B;
+            case 'eq': return A === B;
+            case 'lte': return A <= B;
+            case 'lt': return A < B;
+            default: return A >= B;
+        }
+    };
+    const shouldRequireCeo = moduleSetting ? (Boolean(moduleSetting.ceoApprovalEnabled) && compareByOp(moduleSetting.ceoComparison || 'gte', amountForDecision, moduleSetting.ceoAmountThreshold || 0)) : true;
+
+    let flow = [createdNode];
+
+    if (creatorRole === 'STAFF' && !creatorIsAccounts) {
+        flow.push(priceNode, managerNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'MANAGER' && !creatorIsAccounts) {
+        flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorRole === 'CEO') {
+		flow.push(ticketNode);
+	} else if (creatorRole === 'ADMIN') {
+        flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole !== 'MANAGER') {
+        flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else if (creatorIsAccounts && creatorRole === 'MANAGER') {
+        flow.push(priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	} else {
+        flow.push(managerNode, priceNode, ...(shouldRequireCeo ? [ceoNode] : []), ticketNode);
+	}
+
+	if (isRejected || isReturned) {
+		const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
+		const rejectionColor = isRejected ? '#dc2626' : '#d97706';
+		let cutIdx = -1;
+		if (req.status === 'pending_manager') {
+			cutIdx = flow.findIndex(n => n.id === 'manager');
+		} else if (req.status === 'price_checking') {
+			cutIdx = flow.findIndex(n => n.id === 'price');
+		} else if (req.status === 'pending_ceo') {
+			cutIdx = flow.findIndex(n => n.id === 'ceo');
+		} else if (req.status === 'pending_ticket_send') {
+			cutIdx = flow.findIndex(n => n.id === 'ticket');
+		}
+		if (cutIdx === -1) {
+			cutIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		}
+		if (cutIdx !== -1) {
+			flow[cutIdx] = {
+				...flow[cutIdx],
+				label: `${flow[cutIdx].label} — ${rejectionActionLabel}`,
+				name: actionName,
+				date: actionDate,
+				reason: actionReason,
+				done: false,
+				active: false,
+				status: isRejected ? 'rejected' : 'returned',
+				isError: true,
+				color: rejectionColor
+			};
+			flow = flow.slice(0, cutIdx + 1);
+		}
+	}
+
+	if (isCancelled) {
+		const activeIdx = flow.findIndex((n, idx) => idx > 0 && !n.done);
+		const cancelStep = {
+			label: 'Request Cancelled',
+			name: creatorName,
+			date: fmtDate(req.cancelledAt),
+			reason: req.cancelReason || 'No reason provided',
+			done: false,
+			active: false,
+			status: 'cancelled',
+			isError: true,
+			color: '#dc2626'
+		};
+		if (activeIdx !== -1) {
+			flow[activeIdx] = cancelStep;
+			flow = flow.slice(0, activeIdx + 1);
+		} else {
+			flow.push(cancelStep);
+		}
+	}
+
+	return flow;
+};
 
 // --- Row Component for Collapsible Table --------------------------------------
 
-const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleApprove, setReasonModal, handleShareTicket }) => {
+const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handleCancelReq, handleApprove, setReasonModal, handleShareTicket, approvalSettings }) => {
     const [open, setOpen] = useState(false);
+    const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
     const requestCode = req.requestCode || `ACM-${req.id}`;
 
     const canAct = (
@@ -181,6 +364,13 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                 </IconButton>
             </Tooltip>
 
+            {/* Flow Icon — desktop only */}
+            <Tooltip title="Flow">
+                <IconButton size="small" onClick={() => setOpen((prev) => !prev)} sx={{ display: { xs: 'none', md: 'inline-flex' } }}>
+                    <FlowIcon sx={{ fontSize: 18 }} />
+                </IconButton>
+            </Tooltip>
+
             {((user?.id === req.userId && !['approved', 'confirmed', 'rejected'].includes(req.status)) ||
                 ((user?.department?.toLowerCase() === 'accounts' || user?.department?.toLowerCase() === 'finance') && (req.status === 'rejected' || req.status === 'returned'))) && (
                     <Tooltip title="Edit">
@@ -190,7 +380,7 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                     </Tooltip>
                 )}
 
-            {canAct && !(isFinanceStaff && req.status === 'pending_finance') && (
+            {/* {canAct && !(isFinanceStaff && req.status === 'pending_finance') && (
                 <>
                     <Tooltip title="Return">
                         <IconButton size="small" onClick={() => setReasonModal({ open: true, type: 'RETURN', id: req.id })} sx={{ color: '#f59e0b', '&:hover': { color: '#d97706' } }}>
@@ -198,7 +388,7 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                         </IconButton>
                     </Tooltip>
                 </>
-            )}
+            )} */}
 
             {canSendTicket && (
                 <Tooltip title="Upload & Send Booking">
@@ -216,35 +406,54 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                 </Tooltip>
             )}
 
+            {user?.id === req.userId && !['APPROVED', 'REJECTED', 'CANCELLED'].includes(String(req.status).toUpperCase()) && (
+                <Tooltip title="Cancel Request">
+                    <IconButton size="small" onClick={() => handleCancelReq(req)} sx={{ color: '#f59e0b', '&:hover': { color: '#ffa200' } }}>
+                        <CancelIcon sx={{ fontSize: 18 }} />
+                    </IconButton>
+                </Tooltip>
+            )}
+
             {(user?.role === 'CEO' || user?.role === 'ADMIN') && (
                 <Tooltip title="Delete">
                     <IconButton size="small" onClick={() => handleAskDelete(req)} sx={{ color: '#9ca3af', '&:hover': { color: '#ef4444' } }}>
                         <DeleteIcon sx={{ fontSize: 18 }} />
                     </IconButton>
                 </Tooltip>
+
             )}
         </Stack>
     );
+
+    const isRejected = req.status === 'rejected';
+    const isReturned = req.status === 'returned';
+    const isCancelled = req.status === 'cancelled';
+    const flowSteps = buildApprovalFlowSteps(req, approvalSettings);
 
     return (
         <React.Fragment>
             <TableRow hover sx={{ '& > *': { borderBottom: 'unset' } }}>
                 <TableCell sx={{ fontSize: 13 }}>{index + 1}</TableCell>
                 <TableCell sx={{ fontWeight: 700, color: '#1d4ed8', fontSize: 13 }}>{requestCode}</TableCell>
-                <TableCell sx={{ maxWidth: { xs: 120, md: 220 }, fontSize: 13 }}>
+                <TableCell sx={{ maxWidth: { xs: 120, md: 220 }, fontSize: 13, display: isIphoneCompact ? 'none' : 'table-cell' }}>
                     <Typography noWrap sx={{ fontSize: 13 }}>{req.tripPurpose}</Typography>
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>{req.from || '-'} → {req.to || '-'}</TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13, whiteSpace: 'nowrap' }}>
+                {/* Route — hidden at mid-range, shown at 1900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>{req.from || '-'} → {req.to || '-'}</TableCell>
+                {/* Dates — hidden at mid-range, shown at 1900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontSize: 13, whiteSpace: 'nowrap' }}>
                     {formatDateDisplay(req.startDate)} - {formatDateDisplay(req.endDate)}
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                {/* Priority — hidden at mid-range, shown at 1900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' } }}>
                     <Chip size="small" label={req.priority} sx={{ ...getPriorityColor(req.priority), fontWeight: 700, fontSize: 12, height: 24 }} />
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, fontSize: 13 }}>
+                {/* Amount — main column: always visible at 900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, fontSize: 13 }}>
                     {formatCurrency(req.totalAmount)}
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                {/* Status — main column: always visible at 900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'table-cell' : 'table-cell' }}>
                     <Chip
                         size="small"
                         label={formatStatusLabel(req.status)}
@@ -257,30 +466,110 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                         }}
                     />
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
+                {/* Created By — main column: always visible at 900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontSize: 13 }}>
                     {req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'N/A'}
                 </TableCell>
-                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                {/* Actions — hidden at mid-range, shown at 1900px+ */}
+                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' } }}>
                     {actions}
                 </TableCell>
 
-                <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 40 }}>
+                {/* Toggle button: visible on mobile AND mid-range (900–1899px) */}
+                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'table-cell', md: 'none' }, width: 40 }}>
                     <IconButton size="small" onClick={() => setOpen(!open)}>
                         {open ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                     </IconButton>
                 </TableCell>
             </TableRow>
 
+            {/* Expandable Desktop / Mid-range Approval Flow Row */}
+            <TableRow sx={{ display: isMidRange ? 'table-row' : { xs: 'none', md: 'table-row' } }}>
+                <TableCell colSpan={11} sx={{ p: 0, border: 0, bgcolor: open ? '#f8fafc' : 'inherit' }}>
+                    <Collapse in={open} timeout="auto" unmountOnExit>
+                        <Box sx={{ px: 4, py: 2, borderTop: '1px solid #e2e8f0', bgcolor: '#f8fafc' }}>
+                            {/* Purpose — only in expand for isIphoneCompact */}
+
+                            {/* Mid-range only: show hidden column details (Route, Dates, Priority, Actions) */}
+                            {isMidRange && (
+                                <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 3, mb: 2, pb: 2, borderBottom: '1px solid #e2e8f0' }}>
+                                    <Box>
+                                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Route</Typography>
+                                        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{req.from || '-'} → {req.to || '-'}</Typography>
+                                    </Box>
+                                    <Box>
+                                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Dates</Typography>
+                                        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{formatDateDisplay(req.startDate)} - {formatDateDisplay(req.endDate)}</Typography>
+                                    </Box>
+                                    <Box>
+                                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Priority</Typography>
+                                        <Chip size="small" label={req.priority} sx={{ ...getPriorityColor(req.priority), fontWeight: 700, fontSize: 12, height: 24 }} />
+                                    </Box>
+                                    <Box sx={{ ml: 'auto' }}>
+                                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', mb: 0.3 }}>Actions</Typography>
+                                        {actions}
+                                    </Box>
+                                </Box>
+                            )}
+
+                            <Typography sx={{ fontWeight: 800, fontSize: 13, color: '#334155', mb: 1 }}>Approval Flow</Typography>
+                            <Box sx={{ width: '100%', py: 2, overflowX: 'auto' }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, minWidth: 'max-content', mx: 'auto' }}>
+                                    {flowSteps.map((step, idx) => (
+                                        <React.Fragment key={idx}>
+                                            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 120 }}>
+                                                <Box sx={{
+                                                    width: 36, height: 36, borderRadius: '50%',
+                                                    bgcolor: step.status === 'done' ? '#2563eb' : (step.status === 'cancelled' || step.status === 'rejected' ? '#dc2626' : (step.status === 'active' ? '#fff' : '#e5e7eb')),
+                                                    color: step.status === 'done' ? '#fff' : (step.status === 'cancelled' || step.status === 'rejected' ? '#fff' : (step.status === 'active' ? '#2563eb' : '#64748b')),
+                                                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 18, mb: 1,
+                                                    border: step.status === 'active' ? '3px solid #2563eb' : '3px solid transparent',
+                                                    boxShadow: step.status === 'active' ? '0 0 0 2px #c7d2fe' : 'none',
+                                                    transition: 'all 0.2s',
+                                                }}>
+                                                    {step.status === 'done' ? (
+                                                        <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                            <circle cx="11" cy="11" r="11" fill="#2563eb" />
+                                                            <path d="M7 11.5L10 14.5L15 9.5" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                                        </svg>
+                                                    ) : (
+                                                        <span>{idx + 1}</span>
+                                                    )}
+                                                </Box>
+                                                <Typography sx={{ fontWeight: 800, fontSize: 13, color: step.status === 'cancelled' ? '#dc2626' : '#2563eb', mb: 0.5, textAlign: 'center' }}>{step.label}</Typography>                                                <Typography sx={{ fontSize: 12, color: '#64748b', fontWeight: 700, textAlign: 'center' }}>{step.name || '-'}</Typography>
+                                                <Typography sx={{ fontSize: 11, color: '#9ca3af', textAlign: 'center' }}>{step.date || '-'}</Typography>
+                                            </Box>
+                                            {idx < flowSteps.length - 1 && (
+                                                <Box sx={{ flex: 1, height: 2, bgcolor: '#e5e7eb', mx: 2 }} />
+                                            )}
+                                        </React.Fragment>
+                                    ))}
+                                </Box>
+                            </Box>
+                        </Box>
+                    </Collapse>
+                </TableCell>
+            </TableRow>
+
+            {/* Expandable Mobile Content */}
             <TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
                 <TableCell style={{ paddingBottom: 0, paddingTop: 0, borderBottom: open ? '1px solid #e2e8f0' : 'none' }} colSpan={11}>
                     <Collapse in={open} timeout="auto" unmountOnExit>
                         <Box sx={{ margin: 1, py: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {isIphoneCompact && (
+                                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Purpose</Typography>
+                                    <Typography sx={{ fontSize: 13, fontWeight: 600, maxWidth: '60%', textAlign: 'right' }}>
+                                        {req.tripPurpose || '-'}
+                                    </Typography>
+                                </Box>
+                            )}
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Created By</Typography>
                                 <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'N/A'}</Typography>
                             </Box>
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Route</Typography>
+                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Location</Typography>
                                 <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{req.from || '-'} → {req.to || '-'}</Typography>
                             </Box>
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -288,12 +577,40 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
                                 <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{formatDateDisplay(req.startDate)} - {formatDateDisplay(req.endDate)}</Typography>
                             </Box>
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Priority</Typography>
+                                <Chip size="small" label={req.priority} sx={{ ...getPriorityColor(req.priority), fontWeight: 700, fontSize: 12, height: 24 }} />
+                            </Box>
+                            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Amount</Typography>
                                 <Typography sx={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>{formatCurrency(req.totalAmount)}</Typography>
+                            </Box>
+                            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Status</Typography>
+                                <Chip size="small" label={formatStatusLabel(req.status)} sx={{ ...getStatusChipSx(req.status), fontWeight: 700, fontSize: 12, height: 24, '& .MuiChip-label': { px: 1 } }} />
                             </Box>
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1 }}>
                                 <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase' }}>Actions</Typography>
                                 {actions}
+                            </Box>
+                            {/* Mobile Approval Flow */}
+                            <Box sx={{ mt: 1 }}>
+                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#5A6A85', textTransform: 'uppercase', display: 'block', mb: 1 }}>Approval Flow</Typography>
+                                <Stepper orientation="vertical" sx={{ '& .MuiStepLabel-label': { fontSize: 11, fontWeight: 700 } }}>
+                                    {flowSteps.map((step, stepIndex) => (
+                                        <Step key={`mob-flow-${step.label}-${stepIndex}`} active={step.status === 'active'} completed={step.status === 'done'}>
+                                            <StepLabel>
+                                                {step.label}
+                                                {step.name && <Typography sx={{ fontSize: 10, color: '#64748b' }}>{step.name}</Typography>}
+                                                {step.date && <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{step.date}</Typography>}
+                                            </StepLabel>
+                                        </Step>
+                                    ))}
+                                </Stepper>
+                                {(isRejected || isReturned || isCancelled) && (req.approvalComments || req.cancelReason) && (
+                                    <Alert sx={{ mt: 1 }} severity={isRejected || isCancelled ? 'error' : 'warning'}>
+                                        {isCancelled ? req.cancelReason : req.approvalComments}
+                                    </Alert>
+                                )}
                             </Box>
                         </Box>
                     </Collapse>
@@ -308,6 +625,9 @@ const Row = ({ req, index, user, handleView, handleEdit, handleAskDelete, handle
 const AccommodationReqDetail = () => {
     const navigate = useNavigate();
     const { user } = useSelector((state) => state.auth);
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isMidRange = useMediaQuery('(min-width: 900px) and (max-width: 1899px)');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
     const [activeTab, setActiveTab] = useState('all');
     const [search, setSearch] = useState('');
@@ -320,6 +640,7 @@ const AccommodationReqDetail = () => {
     const rowsPerPage = 5;
 
     const [availableUsers, setAvailableUsers] = useState([]);
+    const [approvalSettings, setApprovalSettings] = useState([]);
 
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
     const [requests, setRequests] = useState([]);
@@ -327,7 +648,11 @@ const AccommodationReqDetail = () => {
     const [selectedRequest, setSelectedRequest] = useState(null);
     const [viewOpen, setViewOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
+    const [cancelOpen, setCancelOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isCanceling, setIsCanceling] = useState(false);
+
+    const [cancelReason, setCancelReason] = useState('');
 
     // Workflow state
     const [reasonModal, setReasonModal] = useState({ open: false, type: '', id: null });
@@ -337,12 +662,19 @@ const AccommodationReqDetail = () => {
     const [ticketFile, setTicketFile] = useState({});
     const [ticketDesc, setTicketDesc] = useState({});
     const [ticketAmounts, setTicketAmounts] = useState({});
+    const [mmtDialogError, setMmtDialogError] = useState('');
     const [priceCheckData, setPriceCheckData] = useState(null); // { accomLines: [], totalAmount: 0 }
 
     // Analytics State
     const [analyticsData, setAnalyticsData] = useState(null);
     const [analyticsLoading, setAnalyticsLoading] = useState(false);
     const [pieUserFilter, setPieUserFilter] = useState('all');
+
+    const selectedDateRange = useMemo(() => ({
+        startDate: fromDate || new Date(),
+        endDate: toDate || fromDate || new Date(),
+        key: 'selection'
+    }), [fromDate, toDate]);
 
     const trendChartData = useMemo(() => {
         if (!analyticsData?.monthlyUserTrend) return [];
@@ -378,6 +710,18 @@ const AccommodationReqDetail = () => {
         }
         return Array.from(users).sort();
     }, [analyticsData]);
+
+    useEffect(() => {
+        if (!ticketModal.open) {
+            setMmtDialogError('');
+        }
+    }, [ticketModal.open]);
+
+    useEffect(() => {
+        if (!viewOpen) {
+            setMmtDialogError('');
+        }
+    }, [viewOpen]);
 
     const pieChartData = useMemo(() => {
         if (!analyticsData?.statusDistribution) return [];
@@ -510,6 +854,11 @@ const AccommodationReqDetail = () => {
                 if (analyticsRes.data.success) {
                     setAnalyticsData(analyticsRes.data.data);
                 }
+                // Fetch approval flow settings
+                try {
+                    const settingsRes = await approvalFlowSettingsAPI.getSettings().catch(() => null);
+                    if (settingsRes?.data?.success) setApprovalSettings(settingsRes.data.data || []);
+                } catch (e) {}
             } catch (error) {
                 console.error('Error fetching data:', error);
             } finally {
@@ -532,6 +881,7 @@ const AccommodationReqDetail = () => {
         approved: requests.filter((r) => r.status === 'approved' || r.status === 'confirmed').length,
         rejected: requests.filter((r) => r.status === 'rejected').length,
         returned: requests.filter((r) => r.status === 'returned').length,
+        cancelled: requests.filter((r) => r.status === 'cancelled').length,
     }), [requests]);
 
     const filteredRequests = useMemo(() => {
@@ -539,7 +889,9 @@ const AccommodationReqDetail = () => {
             const matchesTab = activeTab === 'all' ||
                 (activeTab === 'pending' && String(req.status).includes('pending')) ||
                 (activeTab === 'approved' && (req.status === 'approved' || req.status === 'confirmed')) ||
-                (activeTab === 'rejected' && req.status === 'rejected') || (activeTab === 'returned' && req.status === 'returned');
+                (activeTab === 'rejected' && req.status === 'rejected') || (activeTab === 'returned' && req.status === 'returned') ||
+                (activeTab === 'cancelled' && req.status === 'cancelled');
+
 
             const q = search.toLowerCase();
             const trNumber = String(req.requestCode || req.id || '').toLowerCase();
@@ -613,7 +965,12 @@ const AccommodationReqDetail = () => {
     const handleAskDelete = (request) => {
         setSelectedRequest(request);
         setDeleteOpen(true);
-    };
+    }; 
+
+    const handleCancelReq = (request) => {
+        setCancelOpen(true);
+        setSelectedRequest(request);
+    }
 
     const handleApprove = async (id, currentStatus) => {
         const dept = (user?.department || '').toLowerCase();
@@ -684,6 +1041,19 @@ const AccommodationReqDetail = () => {
     const handlePriceCheck = async () => {
         if (!selectedRequest || !priceCheckData) return;
 
+        // Validate that every accommodation line has Amount (Cost/Day) and Location filled in
+        for (let i = 0; i < priceCheckData.accomLines.length; i++) {
+            const line = priceCheckData.accomLines[i];
+            if (!line.costPerDay || parseFloat(line.costPerDay) <= 0) {
+                setSnackbar({ open: true, message: `Line ${i + 1}: Amount (Cost/Day) is required and must be greater than 0.`, severity: 'warning' });
+                return;
+            }
+            if (!line.location || String(line.location).trim() === '') {
+                setSnackbar({ open: true, message: `Line ${i + 1}: Location is required.`, severity: 'warning' });
+                return;
+            }
+        }
+
         setIsProcessing(true);
         try {
             await accommodationRequestAPI.priceCheck(selectedRequest.id, {
@@ -712,6 +1082,7 @@ const AccommodationReqDetail = () => {
             setSnackbar({ open: true, message: 'File and description are required', severity: 'warning' });
             return;
         }
+        setMmtDialogError('');
         setIsProcessing(true);
         const formData = new FormData();
         // Append multiple files
@@ -725,13 +1096,19 @@ const AccommodationReqDetail = () => {
 
         try {
             await accommodationRequestAPI.sendTicket(ticketModal.id, formData);
+            setMmtDialogError('');
             setSnackbar({ open: true, message: 'Booking proof uploaded successfully!', severity: 'success' });
             setTicketModal({ open: false, id: null, index: null });
             setTicketFile(null);
             setTicketDesc('');
             fetchRequests();
         } catch (err) {
-            setSnackbar({ open: true, message: 'Error uploading booking proof', severity: 'error' });
+            const apiMessage = err?.response?.data?.message || '';
+            const apiCode = err?.response?.data?.code;
+            if (apiCode === 'MMT_INSUFFICIENT_BALANCE' || /makemytrip account balance is insufficient/i.test(apiMessage)) {
+                setMmtDialogError(apiMessage);
+            }
+            setSnackbar({ open: true, message: err.response?.data?.message || 'Error uploading booking proof', severity: 'error' });
         } finally {
             setIsProcessing(false);
         }
@@ -749,11 +1126,11 @@ const AccommodationReqDetail = () => {
         const tickets = lines
             .map(line => line.ticketDetailsPath)
             .filter(path => !!path)
-            .map(path => toPublicUploadUrl(path));
+            .map(path => `${API_BASE}/${path}`);
 
         // Fallback to main field if no line tickets
         if (tickets.length === 0 && shareRequest.accImageDetail) {
-            tickets.push(toPublicUploadUrl(shareRequest.accImageDetail));
+            tickets.push(`${API_BASE}/${shareRequest.accImageDetail}`);
         }
 
         if (tickets.length === 0) {
@@ -785,8 +1162,21 @@ const AccommodationReqDetail = () => {
             } catch (e) { console.warn(e); }
         }
 
-        const links = tickets.map((url, i) => `Proof ${i + 1}: ${url}`).join('\n');
-        const message = `Booking Proofs for ${shareRequest.requestCode}:\n${links}`;
+        const lines2 = parseAccomLines(shareRequest.accomLines);
+        const hotelNameSummary = [...new Set(lines2.map(l => l.hotel_name).filter(Boolean))].join(', ') || '-';
+        const locationSummary = [...new Set(lines2.map(l => l.location).filter(Boolean))].join(', ') || '-';
+        const checkInSummary = lines2.map(l => formatDateDisplay(l.checkIn)).filter(Boolean).join(', ') || '-';
+        const checkOutSummary = lines2.map(l => formatDateDisplay(l.checkOut)).filter(Boolean).join(', ') || '-';
+
+        const proofLinks = tickets.map((url, i) => `Proof ${i + 1}: ${url}`).join('\n');
+        let message = `*Accommodation Request - ${shareRequest.requestCode}*\n`;
+        message += `Purpose: ${shareRequest.purpose || '-'}\n`;
+        message += `Hotel name: ${hotelNameSummary || '-'}\n`;
+        message += `Location: ${locationSummary}\n`;
+        message += `Check-in: ${checkInSummary}\n`;
+        message += `Check-out: ${checkOutSummary}\n`;
+        message += `Total Amount: ${formatCurrency(shareRequest.totalAmount)}\n`;
+        message += `\nBooking Proofs:\n${proofLinks}`;
         window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`, '_blank');
         setAnchorElShare(null);
     };
@@ -797,10 +1187,10 @@ const AccommodationReqDetail = () => {
         const tickets = lines
             .map(line => line.ticketDetailsPath)
             .filter(path => !!path)
-            .map(path => toPublicUploadUrl(path));
+            .map(path => `${API_BASE}/${path}`);
 
         if (tickets.length === 0 && shareRequest.accImageDetail) {
-            tickets.push(toPublicUploadUrl(shareRequest.accImageDetail));
+            tickets.push(`${API_BASE}/${shareRequest.accImageDetail}`);
         }
 
         if (tickets.length === 0) {
@@ -809,9 +1199,14 @@ const AccommodationReqDetail = () => {
             return;
         }
 
+        const emailLines = parseAccomLines(shareRequest.accomLines);
+        const emailHotelNameSummary = [...new Set(emailLines.map(l => l.hotel_name).filter(Boolean))].join(', ') || '-';
+        const emailLocation = [...new Set(emailLines.map(l => l.location).filter(Boolean))].join(', ') || '-';
+        const emailCheckIn = emailLines.map(l => formatDateDisplay(l.checkIn)).filter(Boolean).join(', ') || '-';
+        const emailCheckOut = emailLines.map(l => formatDateDisplay(l.checkOut)).filter(Boolean).join(', ') || '-';
         const links = tickets.map((url, i) => `Proof ${i + 1}: ${url}`).join('\n');
         const subject = `Accommodation Booking Proofs - ${shareRequest.requestCode}`;
-        const body = `Hi,\n\nPlease find the booking details for request ${shareRequest.requestCode} here:\n\n${links}\n\nRegards.`;
+        const body = `Hi,\n\nPlease find the accommodation booking details for request ${shareRequest.requestCode}:\n\nPurpose: ${shareRequest.purpose || '-'}\nHotel Name: ${emailHotelNameSummary}\nLocation: ${emailLocation}\nCheck-in: ${emailCheckIn}\nCheck-out: ${emailCheckOut}\nTotal Amount: ${formatCurrency(shareRequest.totalAmount)}\n\nBooking Proofs:\n${links}\n\nRegards.`;
         window.open(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
         setAnchorElShare(null);
     };
@@ -896,7 +1291,7 @@ const AccommodationReqDetail = () => {
             doc.text(`Description: ${req.ticketDescription || 'N/A'}`, 40, currentY);
             currentY += 20;
 
-            const ticketUrl = toPublicUploadUrl(req.accImageDetail);
+            const ticketUrl = `${API_BASE}/${req.accImageDetail}`;
             doc.setTextColor(0, 0, 255);
             doc.text('Click here to view original Booking Proof Document', 40, currentY);
             doc.link(40, currentY - 10, 250, 15, { url: ticketUrl });
@@ -915,6 +1310,30 @@ const AccommodationReqDetail = () => {
         }
 
         doc.save(`${req.requestCode || 'ACM_Request'}.pdf`);
+    };
+
+    const handleConfirmCancel = async () => {
+        console.log('Canceling request with reason:', cancelReason);
+        if (!selectedRequest?.id) {
+            console.log('Bailing out — no selectedRequest.id!'); // add this
+            return;
+        }
+        if (!cancelReason.trim()) {
+            setSnackbar({ open: true, message: 'Please enter a reason for cancellation', severity: 'warning' });
+            return;
+        }
+        setIsCanceling(true);
+        try {
+            await accommodationRequestAPI.cancelRequest(selectedRequest.id, cancelReason.trim());
+            setSnackbar({ open: true, message: 'Request cancelled successfully', severity: 'success' });
+            setCancelOpen(false);
+            setCancelReason('');
+            fetchRequests();
+        } catch (error) {
+            setSnackbar({ open: true, message: error.response?.data?.message || 'Failed to cancel request', severity: 'error' });
+        } finally {
+            setIsCanceling(false);
+        }
     };
 
     const handleConfirmDelete = async () => {
@@ -943,13 +1362,15 @@ const AccommodationReqDetail = () => {
                 </Box>
 
                 {/* Tabs */}
-                <Stack direction="row" spacing={1} sx={{ mb: 3, borderBottom: '1px solid #e2e8f0', pb: 0.5, overflowX: 'auto' }}>
-                    {TABS.map(t => (
-                        <Button key={t.key} onClick={() => setActiveTab(t.key)} sx={{ textTransform: 'none', fontWeight: activeTab === t.key ? 800 : 500, color: activeTab === t.key ? '#1d4ed8' : '#64748b', borderBottom: activeTab === t.key ? '3px solid #1d4ed8' : 'none', borderRadius: 0, px: 2 }}>
-                            {t.label} ({tabCounts[t.key]})
-                        </Button>
-                    ))}
-                </Stack>
+                <Box sx={{ borderBottom: '1px solid #e2e8f0', mb: 3, pb: isUltraCompact ? 1 : 0.5, overflowX: 'auto' }}>
+                    <Stack direction="row" spacing={isUltraCompact ? 0 : 1} sx={{ flexWrap: isUltraCompact ? 'wrap' : 'nowrap', gap: isUltraCompact ? 0.5 : 0 }}>
+                        {TABS.map(t => (
+                            <Button key={t.key} onClick={() => setActiveTab(t.key)} sx={{ textTransform: 'none', fontWeight: activeTab === t.key ? 800 : 500, fontSize: isUltraCompact ? 11 : 14, color: activeTab === t.key ? '#1d4ed8' : '#64748b', borderBottom: activeTab === t.key ? '3px solid #1d4ed8' : 'none', borderRadius: 0, px: isUltraCompact ? 1 : 2, minWidth: 'unset' }}>
+                                {t.label} ({tabCounts[t.key]})
+                            </Button>
+                        ))}
+                    </Stack>
+                </Box>
 
                 <Grid container spacing={2} sx={{ mb: 3 }} alignItems="center">
                     <Grid item xs={12} md={3}>
@@ -984,81 +1405,92 @@ const AccommodationReqDetail = () => {
                     </Grid>
 
                     <Grid item xs={12} md={3.5}>
-                        <LocalizationProvider dateAdapter={AdapterDateFns}>
-                            <Box
-                                onClick={(e) => setAnchorElDate(e.currentTarget)}
-                                sx={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 1,
-                                    p: '8.5px 14px',
-                                    border: '1px solid #e2e8f0',
-                                    borderRadius: 2,
-                                    cursor: 'pointer',
-                                    bgcolor: '#fff',
-                                    '&:hover': { borderColor: '#1d4ed8' },
-                                    minHeight: 40
-                                }}
-                            >
-                                <CalendarIcon sx={{ color: '#0085db', fontSize: 20 }} />
-                                <Box sx={{ flex: 1 }}>
-                                    <Typography variant="caption" sx={{ display: 'block', color: '#64748b', fontSize: 10, fontWeight: 700, mt: -0.5 }}>
-                                        STAY PERIOD
-                                    </Typography>
-                                    <Typography sx={{ fontSize: 13, fontWeight: 600, color: (fromDate || toDate) ? '#1e293b' : '#94a3b8' }}>
-                                        {fromDate && toDate
-                                            ? `${format(fromDate, 'MM/dd/yyyy')} — ${format(toDate, 'MM/dd/yyyy')}`
-                                            : fromDate
-                                                ? `${format(fromDate, 'MM/dd/yyyy')} — ...`
-                                                : 'Select Stay Date Range'}
-                                    </Typography>
-                                </Box>
-                                {(fromDate || toDate) && (
-                                    <IconButton
-                                        size="small"
-                                        onClick={(e) => { e.stopPropagation(); setFromDate(null); setToDate(null); }}
-                                        sx={{ p: 0.5 }}
-                                    >
-                                        <CloseIcon sx={{ fontSize: 16 }} />
-                                    </IconButton>
-                                )}
+                        <Box
+                            onClick={(e) => setAnchorElDate(e.currentTarget)}
+                            sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                                p: '8.5px 14px',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: 2,
+                                cursor: 'pointer',
+                                bgcolor: '#fff',
+                                '&:hover': { borderColor: '#1d4ed8' },
+                                minHeight: 40
+                            }}
+                        >
+                            <CalendarIcon sx={{ color: '#0085db', fontSize: 20 }} />
+                            <Box sx={{ flex: 1 }}>
+                                <Typography variant="caption" sx={{ display: 'block', color: '#64748b', fontSize: 10, fontWeight: 700, mt: -0.5 }}>
+                                    STAY PERIOD
+                                </Typography>
+                                <Typography sx={{ fontSize: 13, fontWeight: 600, color: (fromDate || toDate) ? '#1e293b' : '#94a3b8' }}>
+                                    {fromDate && toDate
+                                        ? `${format(fromDate, 'MM/dd/yyyy')} — ${format(toDate, 'MM/dd/yyyy')}`
+                                        : fromDate
+                                            ? `${format(fromDate, 'MM/dd/yyyy')} — ...`
+                                            : 'Select Stay Date Range'}
+                                </Typography>
                             </Box>
+                            {(fromDate || toDate) && (
+                                <IconButton
+                                    size="small"
+                                    onClick={(e) => { e.stopPropagation(); setFromDate(null); setToDate(null); }}
+                                    sx={{ p: 0.5 }}
+                                >
+                                    <CloseIcon sx={{ fontSize: 16 }} />
+                                </IconButton>
+                            )}
+                        </Box>
 
-                            <MuiPopover
-                                open={Boolean(anchorElDate)}
-                                anchorEl={anchorElDate}
-                                onClose={() => setAnchorElDate(null)}
-                                anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-                                transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-                                PaperProps={{ sx: { p: 2, borderRadius: 3, mt: 1, boxShadow: '0 10px 40px rgba(0,0,0,0.1)' } }}
-                            >
-                                <Stack spacing={2}>
-                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1d4ed8' }}>Select Period</Typography>
-                                    <Stack direction="row" spacing={2}>
-                                        <DatePicker
-                                            label="From"
-                                            value={fromDate}
-                                            onChange={(val) => setFromDate(val)}
-                                            slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
-                                        />
-                                        <DatePicker
-                                            label="To"
-                                            value={toDate}
-                                            onChange={(val) => setToDate(val)}
-                                            slotProps={{ textField: { size: 'small', sx: { '& .MuiOutlinedInput-root': { borderRadius: 2 } } } }}
-                                        />
-                                    </Stack>
+                        <MuiPopover
+                            open={Boolean(anchorElDate)}
+                            anchorEl={anchorElDate}
+                            onClose={() => setAnchorElDate(null)}
+                            anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                            transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+                            PaperProps={{ sx: { borderRadius: 3, mt: 1, boxShadow: '0 10px 40px rgba(0,0,0,0.1)', overflow: 'hidden' } }}
+                        >
+                            <Box sx={{ p: 1 }}>
+                                <DateRange
+                                    onChange={(ranges) => {
+                                        const selection = ranges.selection;
+                                        setFromDate(selection.startDate || null);
+                                        setToDate(selection.endDate || null);
+                                    }}
+                                    moveRangeOnFirstSelection={false}
+                                    ranges={[selectedDateRange]}
+                                    showDateDisplay={false}
+                                    direction="horizontal"
+                                    months={1}
+                                    editableDateInputs={false}
+                                    rangeColors={['#4f46e5']}
+                                    staticRanges={[]}
+                                    inputRanges={[]}
+                                />
+
+                                <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ px: 1.5, pb: 1.5 }}>
+                                    <Button
+                                        variant="outlined"
+                                        size="small"
+                                        onClick={() => {
+                                            setFromDate(null);
+                                            setToDate(null);
+                                        }}
+                                    >
+                                        Reset
+                                    </Button>
                                     <Button
                                         variant="contained"
-                                        fullWidth
+                                        size="small"
                                         onClick={() => setAnchorElDate(null)}
-                                        sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 700 }}
                                     >
-                                        Apply Range
+                                        Done
                                     </Button>
                                 </Stack>
-                            </MuiPopover>
-                        </LocalizationProvider>
+                            </Box>
+                        </MuiPopover>
                     </Grid>
                 </Grid>
 
@@ -1069,15 +1501,20 @@ const AccommodationReqDetail = () => {
                             <TableRow>
                                 <TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>S.NO</TableCell>
                                 <TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>ACC NO.</TableCell>
-                                <TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>PURPOSE</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ROUTE</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>DATES</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>PRIORITY</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>AMOUNT</TableCell>
+                                <TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12, display: isIphoneCompact ? 'none' : 'table-cell' }}>PURPOSE</TableCell>
+                                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ROUTE</TableCell>
+                                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>DATES</TableCell>
+                                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>PRIORITY</TableCell>
+                                {/* Amount — main col at mid-range */}
+                                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>AMOUNT</TableCell>
+                                {/* Status — main col at mid-range */}
                                 <TableCell sx={{ fontWeight: 700, color: '#fff', fontSize: 12 }}>STATUS</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>CREATED BY</TableCell>
-                                <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ACTIONS</TableCell>
-                                <TableCell sx={{ display: { xs: 'table-cell', md: 'none' } }} />
+                                {/* Created By — main col at mid-range */}
+                                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>CREATED BY</TableCell>
+                                {/* Actions — hidden at mid-range */}
+                                <TableCell sx={{ display: isMidRange ? 'none' : { xs: 'none', md: 'table-cell' }, fontWeight: 700, color: '#fff', fontSize: 12 }}>ACTIONS</TableCell>
+                                {/* Expand toggle — visible at mobile AND mid-range */}
+                                <TableCell sx={{ display: isMidRange ? 'table-cell' : { xs: 'table-cell', md: 'none' } }} />
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -1086,7 +1523,7 @@ const AccommodationReqDetail = () => {
                             ) : filteredRequests.length === 0 ? (
                                 <TableRow><TableCell colSpan={11} align="center" sx={{ py: 8, color: '#94a3b8' }}>No requests found</TableCell></TableRow>
                             ) : (
-                                paginatedRequests.map((req, idx) => <Row key={req.id} req={req} index={(page - 1) * rowsPerPage + idx} user={user} handleView={handleView} handleEdit={handleEdit} handleAskDelete={handleAskDelete} handleApprove={handleApprove} setReasonModal={setReasonModal} handleShareTicket={handleShareTicket} />)
+                                paginatedRequests.map((req, idx) => <Row key={req.id} req={req} index={(page - 1) * rowsPerPage + idx} user={user} handleView={handleView} handleEdit={handleEdit} handleAskDelete={handleAskDelete} handleCancelReq={handleCancelReq} handleApprove={handleApprove} setReasonModal={setReasonModal} handleShareTicket={handleShareTicket} />)
                             )}
                         </TableBody>
                     </Table>
@@ -1095,12 +1532,13 @@ const AccommodationReqDetail = () => {
                 {/* Custom Pagination Footer */}
                 {!loading && filteredRequests.length > 0 && (
                     <Box sx={{
-                        px: 3,
+                        px: isUltraCompact ? 1.5 : 3,
                         py: 2,
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        borderTop: '1px solid #e2e8f0',
+                        justifyContent: isUltraCompact ? 'center' : 'space-between',
+                        flexDirection: isUltraCompact ? 'column' : 'row',
+                        gap: isUltraCompact ? 1.5 : 0,
                         bgcolor: '#fff',
                         borderRadius: '0 0 12px 12px',
                         border: '1px solid #e2e8f0',
@@ -1215,6 +1653,10 @@ const AccommodationReqDetail = () => {
                                                 <Typography sx={{ fontWeight: 700, fontSize: 12, color: '#1d4ed8', mb: 1, textTransform: 'uppercase' }}>{idx + 1} — Accommodation Line</Typography>
                                                 <Grid container spacing={2}>
                                                     <Grid item xs={12} sm={6} md={3}>
+                                                        <Typography variant="caption" color="text.secondary">Hotel Name</Typography>
+                                                        <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{line.hotel_name}</Typography>
+                                                    </Grid>
+                                                    <Grid item xs={12} sm={6} md={3}>
                                                         <Typography variant="caption" color="text.secondary">Location</Typography>
                                                         {priceCheckData ? (
                                                             <TextField
@@ -1282,7 +1724,7 @@ const AccommodationReqDetail = () => {
                                                                             title={
                                                                                 <Box
                                                                                     component="img"
-                                                                                    src={toPublicUploadUrl(path)}
+                                                                                    src={`${API_BASE}/${path}`}
                                                                                     alt="Proof Preview"
                                                                                     sx={{ width: 360, maxWidth: '60vw', borderRadius: 1 }}
                                                                                 />
@@ -1290,7 +1732,7 @@ const AccommodationReqDetail = () => {
                                                                         >
                                                                             <Box
                                                                                 component="img"
-                                                                                src={toPublicUploadUrl(path)}
+                                                                                src={`${API_BASE}/${path}`}
                                                                                 alt="Proof"
                                                                                 sx={{
                                                                                     height: 80,
@@ -1299,11 +1741,11 @@ const AccommodationReqDetail = () => {
                                                                                     borderRadius: 1.5,
                                                                                     cursor: 'zoom-in'
                                                                                 }}
-                                                                                onClick={() => window.open(toPublicUploadUrl(path), '_blank')}
+                                                                                onClick={() => window.open(`${API_BASE}/${path}`, '_blank')}
                                                                             />
                                                                         </Tooltip>
                                                                     ) : (
-                                                                        <Button variant="outlined" size="small" href={toPublicUploadUrl(path)} target="_blank" sx={{ textTransform: 'none', fontSize: 12 }}>
+                                                                        <Button variant="outlined" size="small" href={`${API_BASE}/${path}`} target="_blank" sx={{ textTransform: 'none', fontSize: 12 }}>
                                                                             Doc {pIdx + 1}
                                                                         </Button>
                                                                     )}
@@ -1332,7 +1774,7 @@ const AccommodationReqDetail = () => {
                                                     <Box sx={{ mt: 1.5 }}>
                                                         <Typography variant="caption" color="text.secondary">Request Reference Image</Typography>
                                                         <Box sx={{ mt: 0.5 }}>
-                                                            <img src={toPublicUploadUrl(line.image)} alt="Line" style={{ height: 100, borderRadius: 8, border: '1px solid #e2e8f0', cursor: 'zoom-in' }} onClick={() => window.open(toPublicUploadUrl(line.image), '_blank')} />
+                                                            <img src={`${API_BASE}/${line.image}`} alt="Line" style={{ height: 100, borderRadius: 8, border: '1px solid #e2e8f0', cursor: 'zoom-in' }} onClick={() => window.open(`${API_BASE}/${line.image}`, '_blank')} />
                                                         </Box>
                                                     </Box>
                                                 )}
@@ -1343,12 +1785,14 @@ const AccommodationReqDetail = () => {
 
                                 {/* ── Approval Timeline (Vertical Stepper) ── */}
                                 {(() => {
+
                                     const req = selectedRequest;
                                     const creatorName = req.requester ? `${req.requester.firstName} ${req.requester.lastName}` : 'Unknown';
                                     const fmtDate = (d) => d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
 
                                     const isRejected = req.status === 'rejected';
                                     const isReturned = req.status === 'returned';
+                                    const isCancelled = req.status === 'cancelled';
 
                                     // Dedicated fields for rejection/return history
                                     const rejecterName = req.rejecter ? `${req.rejecter.firstName} ${req.rejecter.lastName}` : (req.ceoApproval?.approverName || 'Approver');
@@ -1360,59 +1804,23 @@ const AccommodationReqDetail = () => {
                                     const rejectionActionLabel = isRejected ? 'Rejected' : 'Returned';
                                     const rejectionColor = isRejected ? '#dc2626' : '#d97706';
 
-                                    const steps = [
-                                        {
-                                            label: 'Request Created',
-                                            name: creatorName,
-                                            date: fmtDate(req.createdAt || req.created_at),
-                                            status: 'done',
-                                            color: '#10b981',
-                                        },
-                                        {
-                                            label: rejectedAtManager ? `Manager — ${rejectionActionLabel}` : 'Manager Approval',
-                                            name: rejectedAtManager ? (isRejected ? rejecterName : returnerName) : (req.managerApproval?.approverName || null),
-                                            date: rejectedAtManager ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.managerApproval?.date),
-                                            status: rejectedAtManager ? (isRejected ? 'rejected' : 'returned') : (req.managerApproval ? 'done' : (req.status === 'pending_manager' ? 'active' : 'waiting')),
-                                            color: rejectedAtManager ? rejectionColor : (req.managerApproval ? '#10b981' : (req.status === 'pending_manager' ? '#f59e0b' : '#9ca3af')),
-                                            reason: rejectedAtManager ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-                                        },
-                                        {
-                                            label: rejectedAtCeo ? `CEO — ${rejectionActionLabel}` : 'CEO Approval',
-                                            name: rejectedAtCeo ? (isRejected ? rejecterName : returnerName) : (req.ceoApproval?.approverName || null),
-                                            date: rejectedAtCeo ? fmtDate(req.rejected_at || req.returned_at || req.updatedAt || req.updated_at) : fmtDate(req.ceoApproval?.date),
-                                            status: rejectedAtCeo ? (isRejected ? 'rejected' : 'returned') : (req.ceoApproval ? 'done' : (req.status === 'pending_ceo' ? 'active' : (req.managerApproval ? 'waiting' : 'hidden'))),
-                                            color: rejectedAtCeo ? rejectionColor : (req.ceoApproval ? '#10b981' : (req.status === 'pending_ceo' ? '#f59e0b' : '#9ca3af')),
-                                            reason: rejectedAtCeo ? (req.rejected_comments || req.return_comments || req.approvalComments) : null,
-                                        },
-                                        {
-                                            label: 'Finance Price Check',
-                                            name: req.financeApproval?.approverName || null,
-                                            date: fmtDate(req.financeApproval?.date),
-                                            status: req.financeApproval ? 'done' : (req.status === 'price_checking' ? 'active' : ((isRejected || isReturned) ? 'hidden' : (req.ceoApproval ? 'waiting' : 'hidden'))),
-                                            color: req.financeApproval ? '#10b981' : (req.status === 'price_checking' ? '#f59e0b' : '#9ca3af'),
-                                        },
-                                        {
-                                            label: 'Booking Proof Sent & Approved',
-                                            name: (req.status === 'approved' || req.status === 'confirmed') ? (req.financeApproval?.approverName || 'Finance Staff') : null,
-                                            date: (req.status === 'approved' || req.status === 'confirmed') ? fmtDate(req.updatedAt || req.updated_at) : null,
-                                            status: (req.status === 'approved' || req.status === 'confirmed') ? 'done' : (req.status === 'pending_ticket_send' ? 'active' : ((isRejected || isReturned) ? 'hidden' : 'waiting')),
-                                            color: (req.status === 'approved' || req.status === 'confirmed') ? '#10b981' : (req.status === 'pending_ticket_send' ? '#6366f1' : '#9ca3af'),
-                                        },
-                                    ];
+                                        const steps = buildApprovalFlowSteps(req, approvalSettings);
 
                                     return (
                                         <Box sx={{ border: '1px solid #e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
                                             <Box sx={{ px: 2, py: 1, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                                 <Typography sx={{ fontWeight: 700, fontSize: 13, color: '#374151' }}>Approval Progress</Typography>
-                                                {(isRejected || isReturned) && (
-                                                    <Chip size="small" label={isRejected ? 'Rejected' : 'Returned'} sx={{ bgcolor: isRejected ? '#fef2f2' : '#fffbeb', color: isRejected ? '#dc2626' : '#d97706', fontWeight: 700, fontSize: 11 }} />
+                                                {(isRejected || isReturned || isCancelled) && (
+                                                    <Chip size="small" label={isRejected ? 'Rejected' : isReturned ? 'Returned' : 'Cancelled'} sx={{ bgcolor: isRejected ? '#fef2f2' : isReturned ? '#fffbeb' : '#fef2f2', color: isRejected ? '#dc2626' : isReturned ? '#d97706' : '#dc2626', fontWeight: 700, fontSize: 11 }} />
                                                 )}
                                             </Box>
                                             <Box sx={{ p: 2 }}>
-                                                {(isRejected || isReturned) && req.approvalComments && (
-                                                    <Box sx={{ mb: 2, p: 1.5, bgcolor: isRejected ? '#fef2f2' : '#fffbeb', borderRadius: 1.5, border: `1px solid ${isRejected ? '#fca5a5' : '#fde68a'}` }}>
-                                                        <Typography variant="caption" sx={{ fontWeight: 700, color: isRejected ? '#dc2626' : '#d97706' }}>{isRejected ? 'Rejection' : 'Return'} Reason:</Typography>
-                                                        <Typography sx={{ fontSize: 12, mt: 0.3 }}>{req.approvalComments}</Typography>
+                                                {(isRejected || isReturned || isCancelled) && (req.approvalComments || req.cancelReason) && (
+                                                    <Box sx={{ mb: 2, p: 1.5, bgcolor: (isRejected || isCancelled) ? '#fef2f2' : '#fffbeb', borderRadius: 1.5, border: `1px solid ${(isRejected || isCancelled) ? '#fca5a5' : '#fde68a'}` }}>
+                                                        <Typography variant="caption" sx={{ fontWeight: 700, color: (isRejected || isCancelled) ? '#dc2626' : '#d97706' }}>
+                                                            {isRejected ? 'Rejection' : isCancelled ? 'Cancellation' : 'Return'} Reason:
+                                                        </Typography>
+                                                        <Typography sx={{ fontSize: 12, mt: 0.3 }}>{isCancelled ? req.cancelReason : req.approvalComments}</Typography>
                                                     </Box>
                                                 )}
                                                 <Stepper orientation="vertical" sx={{ '& .MuiStepConnector-line': { minHeight: 16 } }}>
@@ -1432,11 +1840,12 @@ const AccommodationReqDetail = () => {
                                                                     {step.status === 'active' && <Chip label="Pending" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
                                                                     {step.status === 'rejected' && <Chip label="Rejected Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
                                                                     {step.status === 'returned' && <Chip label="Returned Here" size="small" sx={{ bgcolor: '#fffbeb', color: '#d97706', fontWeight: 700, fontSize: 10, height: 18 }} />}
+                                                                    {step.status === 'cancelled' && <Chip label="Cancelled Here" size="small" sx={{ bgcolor: '#fef2f2', color: '#dc2626', fontWeight: 700, fontSize: 10, height: 18 }} />}
                                                                 </Box>
                                                                 {step.name && <Typography variant="caption" sx={{ color: '#6b7280', display: 'block' }}>{step.name}</Typography>}
                                                                 {step.date && <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: 10 }}>{step.date}</Typography>}
                                                                 {step.reason && (
-                                                                    <Box sx={{ mt: 0.5, p: 1, bgcolor: step.status === 'rejected' ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${step.status === 'rejected' ? '#fca5a5' : '#fde68a'}` }}>
+                                                                    <Box sx={{ mt: 0.5, p: 1, bgcolor: (step.status === 'rejected' || step.status === 'cancelled') ? '#fef2f2' : '#fffbeb', borderRadius: 1, border: `1px solid ${(step.status === 'rejected' || step.status === 'cancelled') ? '#fca5a5' : '#fde68a'}` }}>
                                                                         <Typography sx={{ fontSize: 11, color: step.color, fontWeight: 600 }}>Reason: {step.reason}</Typography>
                                                                     </Box>
                                                                 )}
@@ -1456,6 +1865,11 @@ const AccommodationReqDetail = () => {
 
                                     return (
                                         <Box sx={{ p: 2.5, border: '1px solid #6366f1', borderRadius: 3, bgcolor: '#f5f3ff' }}>
+                                            {mmtDialogError && (
+                                                <Alert severity="error" sx={{ mb: 2 }}>
+                                                    {mmtDialogError}
+                                                </Alert>
+                                            )}
                                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
                                                 <Typography sx={{ fontWeight: 800, fontSize: 14, color: '#4338ca' }}>Upload Final Booking Proofs (Stay-Wise)</Typography>
                                                 <Chip
@@ -1614,7 +2028,7 @@ const AccommodationReqDetail = () => {
                                                     <Button
                                                         variant="contained"
                                                         startIcon={<VisibilityIcon />}
-                                                        onClick={() => window.open(toPublicUploadUrl(selectedRequest.accImageDetail.split(',')[0]), '_blank')}
+                                                        onClick={() => window.open(`${API_BASE}/${selectedRequest.accImageDetail.split(',')[0]}`, '_blank')}
                                                         sx={{ bgcolor: '#10b981', '&:hover': { bgcolor: '#059669' }, textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
                                                     >
                                                         Open Booked Ticket (PDF)
@@ -1688,14 +2102,21 @@ const AccommodationReqDetail = () => {
                                             formData.append('updatedAmounts', JSON.stringify(ticketAmounts));
 
                                             setIsProcessing(true);
+                                            setMmtDialogError('');
                                             try {
                                                 await accommodationRequestAPI.sendTicket(selectedRequest.id, formData);
+                                                setMmtDialogError('');
                                                 setSnackbar({ open: true, message: 'All proofs uploaded and request approved!', severity: 'success' });
                                                 setTicketFile({});
                                                 setTicketDesc({});
                                                 setViewOpen(false);
                                                 fetchRequests();
                                             } catch (err) {
+                                                const apiMessage = err?.response?.data?.message || '';
+                                                const apiCode = err?.response?.data?.code;
+                                                if (apiCode === 'MMT_INSUFFICIENT_BALANCE' || /makemytrip account balance is insufficient/i.test(apiMessage)) {
+                                                    setMmtDialogError(apiMessage);
+                                                }
                                                 setSnackbar({ open: true, message: err.response?.data?.message || 'Error uploading proofs', severity: 'error' });
                                             } finally {
                                                 setIsProcessing(false);
@@ -1750,6 +2171,11 @@ const AccommodationReqDetail = () => {
                     <DialogTitle sx={{ fontWeight: 700 }}>Upload Booking Proof</DialogTitle>
                     <DialogContent dividers>
                         <Stack spacing={3} sx={{ py: 1 }}>
+                            {mmtDialogError && (
+                                <Alert severity="error">
+                                    {mmtDialogError}
+                                </Alert>
+                            )}
                             <Box>
                                 <Typography variant="caption" sx={{ fontWeight: 700, color: '#64748b', mb: 1, display: 'block' }}>
                                     UPLOAD CONFIRMATION FILE (IMAGE OR PDF)
@@ -2031,10 +2457,49 @@ const AccommodationReqDetail = () => {
                     </DialogActions>
                 </Dialog >
 
+                <Dialog
+                    open={cancelOpen}
+                    onClose={() => { setCancelOpen(false); setCancelReason(''); }}
+                    maxWidth="xs"
+                    fullWidth
+                >
+                    <DialogTitle>Cancel Advance Request</DialogTitle>
+                    <DialogContent>
+                        <Typography sx={{ mb: 2 }}>
+                            Are you sure you want to cancel this request
+                            {selectedRequest?.requestCode ? ` (${selectedRequest.requestCode})` : ''}?
+                        </Typography>
+                        <TextField
+                            label="Reason for cancellation"
+                            placeholder="Please explain why you're cancelling this request..."
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            fullWidth
+                            multiline
+                            rows={3}
+                            required
+                            autoFocus
+                        />
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => { setCancelOpen(false); setCancelReason(''); }} disabled={isCanceling}>
+                            Keep Request
+                        </Button>
+                        <Button
+                            color="error"
+                            variant="contained"
+                            onClick={handleConfirmCancel}
+                            disabled={isCanceling || !cancelReason.trim()}
+                        >
+                            {isCanceling ? 'Canceling...' : 'Cancel Request'}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+
                 {/* Delete Dialog */}
                 < Dialog open={deleteOpen} onClose={() => setDeleteOpen(false)}>
                     <DialogTitle>Delete Request?</DialogTitle>
-                    <DialogContent><Typography>This action cannot be undone.</Typography></DialogContent>
+                    <DialogContent><Typography>Are you sure you want to delete this request?</Typography></DialogContent>
                     <DialogActions>
                         <Button onClick={() => setDeleteOpen(false)}>Cancel</Button>
                         <Button variant="contained" color="error" onClick={handleConfirmDelete}>Delete</Button>

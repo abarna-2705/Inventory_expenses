@@ -38,6 +38,7 @@ import {
     Pagination,
     MenuItem,
     Select,
+    Menu,
 } from '@mui/material';
 import {
     Edit as EditIcon,
@@ -52,6 +53,7 @@ import {
     PlayArrow as PlayIcon,
     GraphicEq as VoiceNoteIcon,
     Search as SearchIcon,
+    Sort as SortIcon,
     KeyboardArrowDown as KeyboardArrowDownIcon,
     KeyboardArrowUp as KeyboardArrowUpIcon,
 } from '@mui/icons-material';
@@ -72,15 +74,19 @@ import {
     approvePurchaseOrder,
     rejectPurchaseOrder
 } from '../store/slices/procurementSlice';
+import { procurementAPI } from '../services/api';
 import "react-quill/dist/quill.snow.css";
 import POpendingDetails from './POpendingDetails';
 import PurchaseOrderApproval from './PurchaseOrderApproval';
 import RejectedPO from './RejectedPO';
 import NinjaLogo from '../assets/images/Ninja_media_logo.png';
+import POanalytics from './POanalytics';
 
 const POapprovalDetails = () => {
     const [statusFilter, setStatusFilter] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
+    const [itemNameFilter, setItemNameFilter] = useState('');
+    const [supplierFilter, setSupplierFilter] = useState('');
     const [actionError, setActionError] = useState(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [selectedOrders, setSelectedOrders] = useState(null);
@@ -88,8 +94,23 @@ const POapprovalDetails = () => {
     const [page, setPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortOrder, setSortOrder] = useState('desc');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => setSortBy(field);
+    const handleOrderSelect = (order) => setSortOrder(order);
+
+    const [deletePoDialogOpen, setDeletePoDialogOpen] = useState(false);
+    const [poToDelete, setPoToDelete] = useState(null);
+
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isPOTableCompact = useMediaQuery('(max-width:370px)');
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
 
     const [actionSuccess, setActionSuccess] = useState(null);
     const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
@@ -104,6 +125,18 @@ const POapprovalDetails = () => {
     const handleCloseSnackbar = (event, reason) => {
         if (reason === 'clickaway') return;
         setSnackbar(prev => ({ ...prev, open: false }));
+    };
+
+    const formatDialogDate = (value) => {
+        if (!value) return 'N/A';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return 'N/A';
+
+        const day = String(date.getDate()).padStart(2, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const year = date.getFullYear();
+
+        return `${day}-${month}-${year}`;
     };
 
     const {
@@ -142,7 +175,7 @@ const POapprovalDetails = () => {
                 return purchaseOrders.filter(po => ['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED'].includes(po.status)).length;
             case 'Rejected':
                 return purchaseOrders.filter(po => po.status === 'REJECTED').length;
-            case 'Received':
+            case 'Issued PO':
                 return purchaseOrders.filter(po => ['PRODUCT', 'PRODUCT_RECEIVED', 'PRODUCT DELIVERED', 'RECEIVED'].includes(po.status)).length;
             default:
                 return 0;
@@ -164,7 +197,7 @@ const POapprovalDetails = () => {
     const visiblePurchaseOrders = React.useMemo(() => {
         let result = purchaseOrders.filter((po) => !hiddenStatuses.includes(po.status));
 
-        if (statusFilter === 'Received') {
+        if (statusFilter === 'Issued PO') {
             result = purchaseOrders.filter((po) => {
                 const s = po.status || '';
                 return s === 'PRODUCT' || s === 'PRODUCT_RECEIVED' || s === 'PRODUCT DELIVERED' || s === 'RECEIVED';
@@ -179,13 +212,55 @@ const POapprovalDetails = () => {
             });
         }
 
-        return result;
-    }, [purchaseOrders, searchQuery, statusFilter]);
+        if (itemNameFilter) {
+            result = result.filter((po) =>
+                Array.isArray(po.items) &&
+                po.items.some((item) =>
+                    (item.itemDescription || '').toLowerCase().includes(itemNameFilter.toLowerCase())
+                )
+            );
+        }
+
+        if (supplierFilter) {
+            result = result.filter((po) =>
+                (po.supplier?.name || '').toLowerCase() === supplierFilter.toLowerCase()
+            );
+        }
+
+        const sorted = [...result].sort((a, b) => {
+            let valA, valB;
+            switch (sortBy) {
+                case 'status':
+                    valA = a.status || '';
+                    valB = b.status || '';
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'requestedBy':
+                    valA = `${a.requester?.firstName || ''} ${a.requester?.lastName || ''}`.trim();
+                    valB = `${b.requester?.firstName || ''} ${b.requester?.lastName || ''}`.trim();
+                    return sortOrder === 'asc'
+                        ? valA.localeCompare(valB)
+                        : valB.localeCompare(valA);
+                case 'approvalLevel':
+                    valA = (a.approvals || []).length;
+                    valB = (b.approvals || []).length;
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+                case 'createdAt':
+                default:
+                    valA = new Date(a.createdAt || 0).getTime();
+                    valB = new Date(b.createdAt || 0).getTime();
+                    return sortOrder === 'asc' ? valA - valB : valB - valA;
+            }
+        });
+
+        return sorted;
+    }, [purchaseOrders, searchQuery, statusFilter, itemNameFilter, supplierFilter, sortBy, sortOrder]);
 
     // Reset page when filter or search changes
     React.useEffect(() => {
         setPage(1);
-    }, [statusFilter, searchQuery]);
+    }, [statusFilter, searchQuery, itemNameFilter, supplierFilter]);
 
     const paginatedOrders = React.useMemo(() => {
         return visiblePurchaseOrders.slice((page - 1) * itemsPerPage, page * itemsPerPage);
@@ -274,6 +349,48 @@ const POapprovalDetails = () => {
         return isCreator || isCEO;
     };
 
+    const handleDeletePO = async (po) => {
+        if (!po?.id) return;
+
+        try {
+            const response = await procurementAPI.deletePurchaseOrder(po.id);
+            setSnackbar({
+                open: true,
+                message: response?.data?.message || 'Purchase order deleted successfully',
+                severity: 'success'
+            });
+
+            if (selectedOrders?.id === po.id) {
+                handleCloseDetails();
+            }
+
+            dispatch(fetchPurchaseOrders());
+        } catch (deleteError) {
+            const errorMessage =
+                deleteError?.response?.data?.message ||
+                deleteError?.message ||
+                'Failed to delete purchase order';
+
+            setSnackbar({
+                open: true,
+                message: errorMessage,
+                severity: 'error'
+            });
+        }
+    };
+
+    const handleAskDeletePO = (po) => {
+        setPoToDelete(po);
+        setDeletePoDialogOpen(true);
+    };
+
+    const handleConfirmDeletePO = async () => {
+        if (!poToDelete) return;
+        await handleDeletePO(poToDelete);
+        setDeletePoDialogOpen(false);
+        setPoToDelete(null);
+    };
+
     const handleOpenPO = (poId) => {
         navigate(`/po-design-open/${poId}`);
     }
@@ -332,8 +449,37 @@ const POapprovalDetails = () => {
 
     const items = selectedOrders?.items || [];
 
+    const parseDynamicFields = (dynamicFields) => {
+        if (!dynamicFields) return {};
+        if (typeof dynamicFields === 'object') return dynamicFields;
+        if (typeof dynamicFields === 'string') {
+            try {
+                const parsed = JSON.parse(dynamicFields);
+                return parsed && typeof parsed === 'object' ? parsed : {};
+            } catch {
+                return {};
+            }
+        }
+        return {};
+    };
+
+    const resolveTaxValue = (item, keys = []) => {
+        const parsedDynamicFields = parseDynamicFields(item?.dynamicFields);
+        for (const key of keys) {
+            if (item?.[key] !== undefined && item?.[key] !== null && item?.[key] !== '') {
+                const value = Number(item[key]);
+                if (Number.isFinite(value)) return value;
+            }
+            if (parsedDynamicFields?.[key] !== undefined && parsedDynamicFields?.[key] !== null && parsedDynamicFields?.[key] !== '') {
+                const value = Number(parsedDynamicFields[key]);
+                if (Number.isFinite(value)) return value;
+            }
+        }
+        return 0;
+    };
+
     const showIGST = items.some(
-        (item) => Number(item?.dynamicFields?.IGST || 0) > 0
+        (item) => resolveTaxValue(item, ['igstAmount', 'igst', 'IGST']) > 0
     );
 
     const showCGSTSGST = !showIGST;
@@ -375,7 +521,8 @@ const POapprovalDetails = () => {
                     mb: 3
                 }}
             >
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', flexDirection: { xs: 'column', md: 'row' }, gap: 2, justifyContent: 'space-between', alignItems: { md: 'center' } }}>
+                {/* Row 1: Status tabs + New Order button */}
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, justifyContent: 'space-between', alignItems: 'center' }}>
                     <Box
                         sx={{
                             display: 'flex',
@@ -392,7 +539,7 @@ const POapprovalDetails = () => {
                             width: { xs: '100%', md: 'auto' }
                         }}
                     >
-                        {['All', 'Pending', 'Approved', 'Rejected', 'Received'].map((status, index, arr) => {
+                        {['All', 'Pending', 'Approved', 'Rejected', 'Issued PO'].map((status, index, arr) => {
                             const isActive = statusFilter === status;
                             return (
                                 <Box
@@ -440,48 +587,158 @@ const POapprovalDetails = () => {
                             );
                         })}
                     </Box>
+                    <Button
+                        variant='contained'
+                        startIcon={<AddIcon />}
+                        onClick={handleNewOrdersClick}
+                        sx={{
+                            backgroundColor: '#0085db',
+                            whiteSpace: 'nowrap',
+                            width: { xs: '100%', sm: 'auto' },
+                            '&:hover': { backgroundColor: '#006bbd' }
+                        }}
+                    >
+                        New Order
+                    </Button>
+                </Box>
+
+                {/* Row 2: Filter fields */}
+                <Box sx={{
+                    display: 'flex',
+                    flexDirection: { xs: 'column', sm: 'row' },
+                    gap: 2,
+                    alignItems: 'center',
+                    mt: 2,
+                    width: '100%'
+                }}>
+                    {/* Search — Full width on mobile */}
+                    <TextField
+                        size="small"
+                        placeholder="Search by PO Number..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        InputProps={{
+                            startAdornment: (
+                                <InputAdornment position="start">
+                                    <SearchIcon fontSize="small" sx={{ color: 'text.secondary' }} />
+                                </InputAdornment>
+                            ),
+                        }}
+                        sx={{
+                            width: { xs: '100%', sm: 'auto' },  // ✅ full width on mobile
+                            flex: { xs: 'unset', sm: 1 },
+                            minWidth: { xs: '100%', sm: '200px' },
+                            '& .MuiOutlinedInput-root': {
+                                borderRadius: '8px',
+                                backgroundColor: 'white',
+                            }
+                        }}
+                    />
+
+                    {/* All Items + All Suppliers — Same row on mobile */}
                     <Box sx={{
                         display: 'flex',
-                        flexDirection: { xs: 'column', sm: 'row' },
+                        flexDirection: 'row',   // ✅ always row
                         gap: 2,
-                        alignItems: 'center',
-                        width: { xs: '100%', md: 'auto' }
+                        width: { xs: '100%', sm: 'auto' },
+                        flex: { xs: 'unset', sm: 2 },
                     }}>
-                        <TextField
+                        <Select
                             size="small"
-                            placeholder="Search by PO Number..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon fontSize="small" sx={{ color: 'text.secondary' }} />
-                                    </InputAdornment>
-                                ),
-                            }}
+                            displayEmpty
+                            value={itemNameFilter}
+                            onChange={(e) => setItemNameFilter(e.target.value)}
                             sx={{
-                                minWidth: { xs: '100%', sm: '250px' },
-                                '& .MuiOutlinedInput-root': {
-                                    borderRadius: '8px',
-                                    backgroundColor: 'white',
-                                }
-                            }}
-                        />
-                        <Button
-                            variant='contained'
-                            startIcon={<AddIcon />}
-                            onClick={handleNewOrdersClick}
-                            fullWidth={window.innerWidth < 600} // This is not reactive, let's use sx
-                            sx={{
-                                backgroundColor: '#0085db',
-                                whiteSpace: 'nowrap',
-                                width: { xs: '100%', sm: 'auto' },
-                                '&:hover': { backgroundColor: '#006bbd' }
+                                flex: 1,
+                                minWidth: { xs: '0', sm: '200px' },
+                                borderRadius: '8px',
+                                backgroundColor: 'white',
+                                fontSize: { xs: '14px', sm: '18px' }
                             }}
                         >
-                            New Order
-                        </Button>
+                            <MenuItem value="">All Items</MenuItem>
+                            {Array.from(
+                                new Set(
+                                    purchaseOrders
+                                        .flatMap((po) => (Array.isArray(po.items) ? po.items : []))
+                                        .map((item) => (item.itemDescription || '').trim())
+                                        .filter(Boolean)
+                                )
+                            ).sort().map((name) => (
+                                <MenuItem key={name} value={name}>{name}</MenuItem>
+                            ))}
+                        </Select>
+
+                        <Select
+                            size="small"
+                            displayEmpty
+                            value={supplierFilter}
+                            onChange={(e) => setSupplierFilter(e.target.value)}
+                            sx={{
+                                flex: 1,
+                                minWidth: { xs: '0', sm: '200px' },
+                                borderRadius: '8px',
+                                backgroundColor: 'white',
+                                fontSize: { xs: '14px', sm: '18px' }
+                            }}
+                        >
+                            <MenuItem value="">All Suppliers</MenuItem>
+                            {Array.from(
+                                new Set(
+                                    purchaseOrders
+                                        .map((po) => (po.supplier?.name || '').trim())
+                                        .filter(Boolean)
+                                )
+                            ).sort().map((name) => (
+                                <MenuItem key={name} value={name}>{name}</MenuItem>
+                            ))}
+                        </Select>
                     </Box>
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        startIcon={<SortIcon fontSize="small" />}
+                        onClick={handleSortMenuOpen}
+                        sx={{
+                            whiteSpace: 'nowrap',
+                            borderColor: '#cbd5e1',
+                            color: '#334155',
+                            bgcolor: 'white',
+                            textTransform: 'none',
+                            borderRadius: '8px'
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Menu
+                        anchorEl={sortAnchorEl}
+                        open={Boolean(sortAnchorEl)}
+                        onClose={handleSortMenuClose}
+                    >
+                        <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                            Sort By
+                        </Typography>
+                        {[
+                            { key: 'createdAt', label: 'Date Created' },
+                            { key: 'status', label: 'Status' },
+                            { key: 'requestedBy', label: 'Requested By (User)' },
+                            { key: 'approvalLevel', label: 'Approval Level (Progress)' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                        <Divider />
+                        {[
+                            { key: 'asc', label: 'Ascending' },
+                            { key: 'desc', label: 'Descending' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleOrderSelect(opt.key)}>
+                                {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                    </Menu>
                 </Box>
             </Paper>
 
@@ -518,23 +775,45 @@ const POapprovalDetails = () => {
                         </Box>
                     ) : (
                         <>
-                            <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderColor: 'divider', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
-                                <Table sx={{ minWidth: { xs: 300, md: 800 } }}>
+                            <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderColor: 'divider', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
+                                <Table sx={{ minWidth: { lg: 800 } }}>  {/* ← remove md minWidth */}
                                     <TableHead>
                                         <TableRow>
+                                            {/* S.No — always */}
                                             <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, px: { xs: 1, md: 2 }, fontSize: { xs: '11px', md: '13px' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>S.No</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>PR Number</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, px: { xs: 1, md: 2 }, fontSize: { xs: '11px', md: '13px' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>PO.No & Dept</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Order Date</TableCell>
+
+                                            {/* PR Number — tablet+ */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', sm: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>PR Number</TableCell>
+
+                                            {/* PO.No & Dept — always */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { sm: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>PO.No & Dept</TableCell>
+
+                                            {/* Order Date — desktop only */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Order Date</TableCell>
+
+                                            {/* Status — always */}
                                             <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, px: { xs: 1, md: 2 }, fontSize: { xs: '11px', md: '13px' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Status</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Order To (Supplier)</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Ordered By</TableCell>
-                                            <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Items</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Total Amount</TableCell>
-                                            <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', md: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Actions</TableCell>
-                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', py: 2.5, display: { xs: 'table-cell', md: 'none' }, borderBottom: 'none', width: 40 }}></TableCell>
+
+                                            {/* Order To (Supplier) — tablet+ */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', sm: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Order To (Supplier)</TableCell>
+
+                                            {/* Ordered By — desktop only */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Ordered By</TableCell>
+
+                                            {/* Items — desktop only */}
+                                            <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Items</TableCell>
+
+                                            {/* Total Amount — always */}
+                                            <TableCell sx={{ display: isPOTableCompact ? 'none' : 'table-cell', bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, textTransform: 'uppercase', fontSize: { xs: '11px', md: '13px' }, letterSpacing: '0.05em', borderBottom: 'none' }}>Total Amount</TableCell>
+
+                                            {/* Actions — desktop only */}
+                                            <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, display: { xs: 'none', lg: 'table-cell' }, textTransform: 'uppercase', fontSize: '13px', letterSpacing: '0.05em', borderBottom: 'none' }}>Actions</TableCell>
+
+                                            {/* Expand toggle — mobile & tablet */}
+                                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', py: 2.5, display: { xs: 'table-cell', lg: 'none' }, borderBottom: 'none', width: 40 }} />
                                         </TableRow>
                                     </TableHead>
+
                                     <TableBody>
                                         {paginatedOrders.map((po, index) => {
                                             const poNum = po.poNumber || po.orderNumber || `PO-${String(po.id).padStart(4, '0')}`;
@@ -546,8 +825,18 @@ const POapprovalDetails = () => {
                                             return (
                                                 <React.Fragment key={po.id}>
                                                     <TableRow hover sx={isNewPO ? { bgcolor: '#fff7ed', '&:hover': { bgcolor: '#ffedd5' } } : {}}>
-                                                        <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
-                                                        <TableCell sx={{ fontWeight: 500, color: '#475569', display: { xs: 'none', md: 'table-cell' } }}>{prNum}</TableCell>
+
+                                                        {/* S.No — always */}
+                                                        <TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                                            {(page - 1) * itemsPerPage + index + 1}
+                                                        </TableCell>
+
+                                                        {/* PR Number — tablet+ */}
+                                                        <TableCell sx={{ fontWeight: 500, color: '#475569', display: { xs: 'none', sm: 'table-cell' } }}>
+                                                            {prNum}
+                                                        </TableCell>
+
+                                                        {/* PO.No & Dept — always */}
                                                         <TableCell sx={{ px: { xs: 1, md: 2 } }}>
                                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                                                 <Box>
@@ -555,42 +844,36 @@ const POapprovalDetails = () => {
                                                                     <Typography variant="caption" sx={{ color: '#64748b', fontSize: { xs: '0.65rem', md: '0.75rem' } }}>{po.department || 'Procurement'}</Typography>
                                                                 </Box>
                                                                 {isNewPO && (
-                                                                    <Chip
-                                                                        label="NEW"
-                                                                        size="small"
-                                                                        sx={{
-                                                                            fontWeight: 800,
-                                                                            fontSize: '0.5rem',
-                                                                            height: '16px',
-                                                                            bgcolor: '#f97316',
-                                                                            color: '#fff',
-                                                                            borderRadius: '4px'
-                                                                        }}
-                                                                    />
+                                                                    <Chip label="NEW" size="small" sx={{ fontWeight: 800, fontSize: '0.5rem', height: '16px', bgcolor: '#f97316', color: '#fff', borderRadius: '4px' }} />
                                                                 )}
                                                             </Box>
                                                         </TableCell>
-                                                        <TableCell sx={{ fontWeight: 500, color: '#475569', display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                        {/* Order Date — desktop only */}
+                                                        <TableCell sx={{ fontWeight: 500, color: '#475569', display: { xs: 'none', lg: 'table-cell' } }}>
                                                             {formatDate(po.orderDate)}
                                                         </TableCell>
+
+                                                        {/* Status — always */}
                                                         <TableCell sx={{ px: { xs: 1, md: 2 } }}>
                                                             <Chip
-                                                                label={po.status?.toUpperCase()}
-                                                                size="small"
+                                                                label={po.status?.toUpperCase()} size="small"
                                                                 sx={{
-                                                                    fontWeight: 800,
-                                                                    fontSize: '0.6rem',
-                                                                    height: '20px',
+                                                                    fontWeight: 800, fontSize: '0.6rem', height: '20px',
                                                                     bgcolor: po.status === 'APPROVED' ? '#dcfce7' : po.status === 'REJECTED' ? '#fee2e2' : '#fef9c3',
                                                                     color: po.status === 'APPROVED' ? '#166534' : po.status === 'REJECTED' ? '#991b1b' : '#854d0e',
                                                                     borderRadius: '4px',
                                                                 }}
                                                             />
                                                         </TableCell>
-                                                        <TableCell sx={{ fontWeight: 600, color: '#334155', display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                        {/* Order To (Supplier) — tablet+ */}
+                                                        <TableCell sx={{ fontWeight: 600, color: '#334155', display: { xs: 'none', sm: 'table-cell' } }}>
                                                             {po.supplier?.name || 'N/A'}
                                                         </TableCell>
-                                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                        {/* Ordered By — desktop only */}
+                                                        <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                                                 <Avatar sx={{ width: 24, height: 24, fontSize: '0.65rem', bgcolor: '#0085db' }}>
                                                                     {getInitials(po.orderedBy?.businessName || 'S')}
@@ -600,21 +883,26 @@ const POapprovalDetails = () => {
                                                                 </Typography>
                                                             </Box>
                                                         </TableCell>
-                                                        <TableCell align="center" sx={{ fontWeight: 700, color: '#0085db', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+
+                                                        {/* Items — desktop only */}
+                                                        <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 700, color: '#0085db', fontSize: '0.875rem' }}>
                                                             {po.items?.length || 0}
                                                         </TableCell>
-                                                        <TableCell sx={{ fontWeight: 700, color: '#10b981', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+
+                                                        {/* Total Amount — always */}
+                                                        <TableCell sx={{ display: isPOTableCompact ? 'none' : 'table-cell', fontWeight: 700, color: '#10b981', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
                                                             {formatCurrency(totalAmount)}
                                                         </TableCell>
-                                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+
+                                                        {/* Actions — desktop only */}
+                                                        <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                                                             <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
                                                                 <Tooltip title="View Details">
                                                                     <IconButton size="small" color="primary" onClick={() => handleViewDetails(po)}>
                                                                         <VisibilityIcon sx={{ fontSize: 18 }} />
                                                                     </IconButton>
                                                                 </Tooltip>
-
-                                                                {canUpdatePO(po) && statusFilter !== 'Received' && (
+                                                                {canUpdatePO(po) && statusFilter !== 'Issued PO' && (
                                                                     <>
                                                                         <Tooltip title="Update/Edit">
                                                                             <IconButton size="small" sx={{ color: '#0085db' }} onClick={() => navigate(`/update_po/${po.id}`)}>
@@ -622,23 +910,17 @@ const POapprovalDetails = () => {
                                                                             </IconButton>
                                                                         </Tooltip>
                                                                         <Tooltip title="Delete">
-                                                                            <IconButton size="small" color="error" onClick={() => {
-                                                                                if (window.confirm('Are you sure you want to delete this PO?')) {
-                                                                                    setSnackbar({ open: true, message: 'Delete functionality to be implemented.', severity: 'error' });
-                                                                                }
-                                                                            }}>
+                                                                            <IconButton size="small" color="error" onClick={() => handleDeletePO(po.id)}>
                                                                                 <DeleteIcon sx={{ fontSize: 18 }} />
                                                                             </IconButton>
                                                                         </Tooltip>
                                                                     </>
                                                                 )}
-
                                                                 <Tooltip title="Open PO Design">
                                                                     <IconButton size="small" sx={{ color: '#475569' }} onClick={() => handleOpenPO(po.id)}>
                                                                         <DescriptionIcon sx={{ fontSize: 18 }} />
                                                                     </IconButton>
                                                                 </Tooltip>
-
                                                                 {canUserTakeAction(po) && (
                                                                     <>
                                                                         <Tooltip title="Approve">
@@ -655,30 +937,50 @@ const POapprovalDetails = () => {
                                                                 )}
                                                             </Stack>
                                                         </TableCell>
-                                                        <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                                                        {/* Expand toggle — mobile & tablet */}
+                                                        <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                                                             <IconButton size="small" onClick={() => setExpandedPoId(isExpanded ? null : po.id)}>
                                                                 {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                                                             </IconButton>
                                                         </TableCell>
+
                                                     </TableRow>
+
+                                                    {/* Expanded row — mobile & tablet */}
                                                     <TableRow>
                                                         <TableCell style={{ paddingBottom: 0, paddingTop: 0, maxWidth: 0 }} colSpan={11}>
                                                             <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                                <Box sx={{ display: { xs: 'block', md: 'none' }, p: 2, bgcolor: '#f1f5f9', borderRadius: '8px', mt: 1, mb: 1, border: '1px solid #e2e8f0' }}>
+                                                                <Box sx={{ display: { xs: 'block', lg: 'none' }, p: 2, bgcolor: '#f1f5f9', borderRadius: '8px', mt: 1, mb: 1, border: '1px solid #e2e8f0' }}>
                                                                     <Grid container spacing={2}>
-                                                                        <Grid item xs={6}>
-                                                                            <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
-                                                                            <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>{prNum}</Typography>
-                                                                        </Grid>
-                                                                        <Grid item xs={6}>
+
+                                                                        {/* Order Date — both mobile & tablet */}
+                                                                        <Grid item xs={6} sm={4}>
                                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Order Date</Typography>
                                                                             <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>{formatDate(po.orderDate)}</Typography>
                                                                         </Grid>
-                                                                        <Grid item xs={12}>
+
+                                                                        {isPOTableCompact && (
+                                                                            <Grid item xs={6} sm={4}>
+                                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Total Amount</Typography>
+                                                                                <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#10b981' }}>{formatCurrency(totalAmount)}</Typography>
+                                                                            </Grid>
+                                                                        )}
+
+                                                                        {/* PR Number — mobile only (tablet shows in main row) */}
+                                                                        <Grid item xs={6} sm={4} sx={{ display: { sm: 'none' } }}>
+                                                                            <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>PR Number</Typography>
+                                                                            <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>{prNum}</Typography>
+                                                                        </Grid>
+
+                                                                        {/* Supplier — mobile only (tablet shows in main row) */}
+                                                                        <Grid item xs={12} sm={4} sx={{ display: { sm: 'none' } }}>
                                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Supplier Name</Typography>
                                                                             <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e40af' }}>{po.supplier?.name || 'N/A'}</Typography>
                                                                         </Grid>
-                                                                        <Grid item xs={12}>
+
+                                                                        {/* Ordered By — both mobile & tablet */}
+                                                                        <Grid item xs={12} sm={4}>
                                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Ordered By</Typography>
                                                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                                                                                 <Avatar sx={{ width: 22, height: 22, fontSize: '0.6rem', bgcolor: '#0085db' }}>
@@ -689,15 +991,22 @@ const POapprovalDetails = () => {
                                                                                 </Typography>
                                                                             </Box>
                                                                         </Grid>
+
+                                                                        {/* Items — both mobile & tablet */}
+                                                                        <Grid item xs={6} sm={4}>
+                                                                            <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Items</Typography>
+                                                                            <Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#0085db' }}>{po.items?.length || 0}</Typography>
+                                                                        </Grid>
+
+                                                                        {/* Actions */}
                                                                         <Grid item xs={12}>
                                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 800, textTransform: 'uppercase' }}>Actions</Typography>
                                                                             <Stack direction="row" spacing={1} flexWrap="wrap">
                                                                                 <Button size="small" variant="outlined" sx={{ textTransform: 'none', borderColor: '#0085db', color: '#0085db' }} onClick={() => handleViewDetails(po)} startIcon={<VisibilityIcon sx={{ fontSize: 14 }} />}>View</Button>
-                                                                                {canUpdatePO(po) && statusFilter !== 'Received' && (
+                                                                                {canUpdatePO(po) && statusFilter !== 'Issued PO' && (
                                                                                     <Button size="small" variant="outlined" sx={{ color: '#0085db', borderColor: '#0085db', textTransform: 'none' }} onClick={() => navigate(`/update_po/${po.id}`)} startIcon={<EditIcon sx={{ fontSize: 14 }} />}>Edit</Button>
                                                                                 )}
                                                                                 <Button size="small" variant="outlined" sx={{ color: '#475569', borderColor: '#475569', textTransform: 'none' }} onClick={() => handleOpenPO(po.id)} startIcon={<DescriptionIcon sx={{ fontSize: 14 }} />}>Design</Button>
-
                                                                                 {canUserTakeAction(po) && (
                                                                                     <>
                                                                                         <Button size="small" variant="contained" color="success" onClick={() => handleStatusUpdate(po.id, 'approve')} startIcon={<ApproveIcon sx={{ fontSize: 14 }} />} sx={{ textTransform: 'none', bgcolor: '#10b981' }}>Approve</Button>
@@ -711,6 +1020,7 @@ const POapprovalDetails = () => {
                                                             </Collapse>
                                                         </TableCell>
                                                     </TableRow>
+
                                                 </React.Fragment>
                                             );
                                         })}
@@ -720,6 +1030,8 @@ const POapprovalDetails = () => {
                             <Box sx={{
                                 p: 2,
                                 display: 'flex',
+                                flexDirection: { xs: isUltraCompact ? 'column' : 'row', sm: 'row' },
+                                gap: isUltraCompact ? 2 : 0,
                                 justifyContent: 'space-between',
                                 alignItems: 'center',
                                 bgcolor: 'white',
@@ -753,6 +1065,9 @@ const POapprovalDetails = () => {
 
                     )
                     }
+
+                    <POanalytics />
+
                     <Dialog open={detailsOpen} onClose={handleCloseDetails} maxWidth="md" fullWidth>
                         <DialogTitle>
                             Purchase Orders Details - {selectedOrders?.poNumber || `PR-${selectedOrders?.id}`}
@@ -785,7 +1100,7 @@ const POapprovalDetails = () => {
                                                 <Typography variant="body2" color="textSecondary">
                                                     <strong>Ordered Date:</strong>
                                                 </Typography>
-                                                <Typography variant="body1">{selectedOrders.orderDate}</Typography>
+                                                <Typography variant="body1">{formatDialogDate(selectedOrders.orderDate)}</Typography>
                                             </Grid>
                                             <Grid item xs={12} sm={6}>
                                                 <Typography variant="body2" color="textSecondary">
@@ -996,6 +1311,9 @@ const POapprovalDetails = () => {
                                                                 : `${API_BASE}/${String(imageRaw).replace(/^\/+/, '')}`)
                                                             : null;
                                                         const isExpanded = !!expandedItemRows[idx];
+                                                        const cgstValue = resolveTaxValue(item, ['cgstAmount', 'cgst', 'CGST']);
+                                                        const sgstValue = resolveTaxValue(item, ['sgstAmount', 'sgst', 'SGST']);
+                                                        const igstValue = resolveTaxValue(item, ['igstAmount', 'igst', 'IGST']);
                                                         const expandedColSpan = 5;
 
                                                         return (
@@ -1052,11 +1370,11 @@ const POapprovalDetails = () => {
                                                                                         <>
                                                                                             <Grid item xs={6} sm={3}>
                                                                                                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>CGST</Typography>
-                                                                                                <Typography variant="body2">{formatCurrency(item.cgstAmount || 0)}</Typography>
+                                                                                                <Typography variant="body2">{formatCurrency(cgstValue)}</Typography>
                                                                                             </Grid>
                                                                                             <Grid item xs={6} sm={3}>
                                                                                                 <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>SGST</Typography>
-                                                                                                <Typography variant="body2">{formatCurrency(item.sgstAmount || 0)}</Typography>
+                                                                                                <Typography variant="body2">{formatCurrency(sgstValue)}</Typography>
                                                                                             </Grid>
                                                                                         </>
                                                                                     )}
@@ -1064,7 +1382,7 @@ const POapprovalDetails = () => {
                                                                                     {showIGST && (
                                                                                         <Grid item xs={6} sm={3}>
                                                                                             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>IGST</Typography>
-                                                                                            <Typography variant="body2">{formatCurrency(item.igstAmount || 0)}</Typography>
+                                                                                            <Typography variant="body2">{formatCurrency(igstValue)}</Typography>
                                                                                         </Grid>
                                                                                     )}
 
@@ -1225,6 +1543,20 @@ const POapprovalDetails = () => {
                             <Button onClick={handleCloseDetails}>Close</Button>
                         </DialogActions>
                     </Dialog>
+
+                    <Dialog open={deletePoDialogOpen} onClose={() => setDeletePoDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+                        <DialogTitle sx={{ fontWeight: 700 }}>Delete Purchase Order</DialogTitle>
+                        <DialogContent>
+                            <Typography>
+                                Delete <strong>{poToDelete?.poNumber || `PO-${poToDelete?.id}`}</strong>? This action cannot be undone.
+                            </Typography>
+                        </DialogContent>
+                        <DialogActions sx={{ p: 2 }}>
+                            <Button onClick={() => setDeletePoDialogOpen(false)}>Cancel</Button>
+                            <Button variant="contained" color="error" onClick={handleConfirmDeletePO}>Delete</Button>
+                        </DialogActions>
+                    </Dialog>
+
                 </>
             )}
 

@@ -29,7 +29,8 @@ import {
   TableRow,
   TextField,
   Tooltip,
-  Typography,Collapse
+  Typography, Collapse,
+  useMediaQuery
 } from '@mui/material';
 import Autocomplete from '@mui/material/Autocomplete';
 import { alpha } from '@mui/material/styles';
@@ -45,6 +46,12 @@ const ROLE_OPTIONS = [
   { value: 'STAFF', label: 'Staff' }
 ];
 
+const MODULE_PERMISSION_OPTIONS = [
+  { value: 'INVENTORY', label: 'Inventory' },
+  { value: 'EXPENSES', label: 'Expenses' },
+  { value: 'BOTH', label: 'Inventory & Expenses' },
+];
+
 const STATUS_FILTERS = [
   { value: 'active', label: 'Active' },
   { value: 'inactive', label: 'Inactive' },
@@ -58,7 +65,8 @@ const initialFormState = {
   email: '',
   username: '',
   password: '',
-  role: 'staff',
+  role: 'STAFF',
+  modulePermission: 'INVENTORY',
   department: '',
   location: '',
   managerType: '',
@@ -132,16 +140,16 @@ const CustomResetIcon = ({ size = 24, color = "currentColor", ...props }) => (
   </svg>
 );
 
-const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
+const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f', isUltraCompact = false }) => {
   return (
     <Card
       elevation={0}
       sx={{
         height: '100%',
-        minHeight: '160px',
+        minHeight: isUltraCompact ? '100px' : '160px',
         bgcolor: '#0085db',
         color: 'white',
-        borderRadius: '24px',
+        borderRadius: isUltraCompact ? '14px' : '24px',
         position: 'relative',
         overflow: 'hidden',
         transition: 'all 0.3s ease',
@@ -157,46 +165,122 @@ const StatCard = ({ title, value, icon, cornerPatternColor = '#ffae1f' }) => {
           position: 'absolute',
           top: 0,
           right: 0,
-          width: '110px',
-          height: '110px',
+          width: isUltraCompact ? '60px' : '110px',
+          height: isUltraCompact ? '60px' : '110px',
           pointerEvents: 'none',
         }}
       >
-        <svg width="110" height="110" viewBox="0 0 110 110" fill="none" style={{ position: 'absolute', top: -10, right: -10, opacity: 0.15 }}>
+        <svg width={isUltraCompact ? 60 : 110} height={isUltraCompact ? 60 : 110} viewBox="0 0 110 110" fill="none" style={{ position: 'absolute', top: -10, right: -10, opacity: 0.15 }}>
           <path d="M110 0C110 0 90 5 70 30C50 55 50 85 70 100C90 115 110 110 110 110V0Z" fill="white" />
         </svg>
-        <svg width="90" height="100" viewBox="0 0 90 100" fill="none" style={{ position: 'absolute', top: 0, right: 0 }}>
+        <svg width={isUltraCompact ? 50 : 90} height={isUltraCompact ? 55 : 100} viewBox="0 0 90 100" fill="none" style={{ position: 'absolute', top: 0, right: 0 }}>
           <path d="M90 0C90 0 75 0 60 15C45 30 45 60 60 80C75 100 90 100 90 100V0Z" fill={cornerPatternColor} />
           <path d="M90 0C90 0 80 5 70 20C60 35 60 55 70 70C80 85 90 85 90 85V0Z" fill="white" opacity="0.1" />
         </svg>
       </Box>
 
-      <CardContent sx={{ position: 'relative', zIndex: 1, p: '24px', height: '100%', display: 'flex', flexDirection: 'column' }}>
-        <Box
-          sx={{
-            width: 40,
-            height: 40,
-            borderRadius: '10px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            bgcolor: 'transparent',
-            border: '2px solid rgba(255,255,255,0.6)',
-            mb: 3,
-            '& svg': { fontSize: 22, color: 'white' }
-          }}
-        >
-          {icon}
-        </Box>
+      <CardContent sx={{
+        position: 'relative',
+        zIndex: 1,
+        p: isUltraCompact ? '10px !important' : '24px',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: isUltraCompact ? 'center' : 'flex-start',
+      }}>
 
-        <Box sx={{ mt: 'auto' }}>
-          <Typography sx={{ fontWeight: 700, fontSize: '28px', lineHeight: 1, mb: 0.5, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-            {value}
-          </Typography>
-          <Typography variant="body2" sx={{ opacity: 0.9, fontWeight: 500, fontSize: '14px', fontFamily: "'Plus Jakarta Sans', sans-serif", textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            {title}
-          </Typography>
-        </Box>
+        {isUltraCompact ? (
+          // ✅ UltraCompact Layout: Icon + Number in row, Title below
+          <>
+            <Box sx={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 1,
+              mb: 0.8,
+            }}>
+              {/* Icon */}
+              <Box sx={{
+                width: 28,
+                height: 28,
+                borderRadius: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                bgcolor: 'transparent',
+                border: '2px solid rgba(255,255,255,0.6)',
+                flexShrink: 0,
+                '& svg': { fontSize: 15, color: 'white' }
+              }}>
+                {icon}
+              </Box>
+
+              {/* Number */}
+              <Typography sx={{
+                fontWeight: 700,
+                fontSize: '20px',
+                lineHeight: 1,
+                fontFamily: "'Plus Jakarta Sans', sans-serif"
+              }}>
+                {value}
+              </Typography>
+            </Box>
+
+            {/* Title below */}
+            <Typography variant="body2" sx={{
+              opacity: 0.9,
+              fontWeight: 600,
+              fontSize: '9px',
+              fontFamily: "'Plus Jakarta Sans', sans-serif",
+              textTransform: 'uppercase',
+              letterSpacing: '0.03em'
+            }}>
+              {title}
+            </Typography>
+          </>
+
+        ) : (
+          // ✅ Normal Layout: original design
+          <>
+            <Box sx={{
+              width: 40,
+              height: 40,
+              borderRadius: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              bgcolor: 'transparent',
+              border: '2px solid rgba(255,255,255,0.6)',
+              mb: 3,
+              '& svg': { fontSize: 22, color: 'white' }
+            }}>
+              {icon}
+            </Box>
+
+            <Box sx={{ mt: 'auto' }}>
+              <Typography sx={{
+                fontWeight: 700,
+                fontSize: '28px',
+                lineHeight: 1,
+                mb: 0.5,
+                fontFamily: "'Plus Jakarta Sans', sans-serif"
+              }}>
+                {value}
+              </Typography>
+              <Typography variant="body2" sx={{
+                opacity: 0.9,
+                fontWeight: 600,
+                fontSize: '14px',
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                textTransform: 'uppercase',
+                letterSpacing: '0.03em'
+              }}>
+                {title}
+              </Typography>
+            </Box>
+          </>
+        )}
+
       </CardContent>
     </Card>
   );
@@ -223,6 +307,7 @@ const UserManagement = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [resetError, setResetError] = useState(null);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+  const isUltraCompact = useMediaQuery('(max-width:400px)');
 
   const handleSnackbarClose = (event, reason) => {
     if (reason === 'clickaway') return;
@@ -235,10 +320,21 @@ const UserManagement = () => {
     }
   }, [error]);
 
-  
+
   const [managerOptions, setManagerOptions] = useState([]);
   const [openDropdown, setOpenDropdown] = useState(null); // 'role', 'department', 'status', 'managerType', 'managerId'
   const [searchTerms, setSearchTerms] = useState({ role: '', department: '', status: '', managerType: '', managerId: '' });
+
+  const [sortBy, setSortBy] = useState('name');
+  const [sortOrder, setSortOrder] = useState('asc');
+
+  const SORT_OPTIONS = [
+    { value: 'name', label: 'Name' },
+    { value: 'role', label: 'Role' },
+    { value: 'department', label: 'Department' },
+    { value: 'status', label: 'Status' },
+    { value: 'lastLogin', label: 'Last Login' },
+  ];
 
   // Styles for Tailwind Dropdowns
   const dropdownPanelStyle = "absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-[8px] shadow-2xl z-[100] overflow-hidden";
@@ -255,6 +351,7 @@ const UserManagement = () => {
   const currentUserDepartment = currentUser?.department || '';
   const isCEO = currentUser?.role === "CEO";
   const isStaff = currentUser?.role === 'STAFF';
+  const isManager = currentUser?.role === 'MANAGER';
 
   const loadUsers = useCallback(() => {
     const params = {
@@ -263,20 +360,18 @@ const UserManagement = () => {
       status: filters.status || 'all',
     };
 
-    if (filters.search) {
-      params.search = filters.search;
-    }
+    if (filters.search) params.search = filters.search;
+    if (filters.role) params.role = filters.role;
 
-    if (filters.role) {
-      params.role = filters.role;
-    }
-
-    if (filters.department) {
+    // Managers are always scoped to their own department; only admin/CEO can pick freely
+    if (isManager) {
+      params.department = currentUserDepartment;
+    } else if (filters.department) {
       params.department = filters.department;
     }
 
     dispatch(fetchUsers(params));
-  }, [dispatch, page, rowsPerPage, filters]);
+  }, [dispatch, page, rowsPerPage, filters, isManager, currentUserDepartment]);
 
   useEffect(() => {
     loadUsers();
@@ -323,6 +418,10 @@ const UserManagement = () => {
     dispatch(setFilters({ department: event.target.value }));
     setPage(0);
   };
+
+  useEffect(() => {
+    setPage(0);
+  }, [sortBy, sortOrder]);
 
   const handleChangePage = (event, newPage) => {
     setPage(newPage);
@@ -420,10 +519,12 @@ const UserManagement = () => {
         email: user.email || '',
         username: user.username || '',
         password: '',
-        role: user.role || 'staff',
+        role: user.role || 'STAFF',
+        modulePermission: user.role === 'CEO' ? 'BOTH' : (user.modulePermission || 'INVENTORY'),
         department: user.department || '',
         phone: user.phone || '',
         isActive: Boolean(user.isActive),
+        managerType: user.managerType || '',
         managerId: user.managerId || user.manager?.id || '',
       });
       if (isAdmin) {
@@ -509,9 +610,27 @@ const UserManagement = () => {
 
         if (isAdmin) {
           payload.role = formData.role;
+          payload.modulePermission = formData.role === 'CEO' ? 'BOTH' : formData.modulePermission;
           payload.isActive = formData.isActive ? true : false;
           payload.managerId = formData.managerId ? Number(formData.managerId) : null;
         }
+
+        const isBeingActivated = editingUser.isActive === false && formData.isActive === true;
+
+        if (
+          isAdmin &&
+          isBeingActivated &&
+          formData.role !== 'CEO' &&
+          formData.modulePermission === 'INVENTORY'
+        ) {
+          setSnackbar({
+            open: true,
+            message:
+              "This user’s module permission is set to Inventory by default. Should it be changed?",
+            severity: 'warning',
+          });
+        }
+
 
         const updatedUser = await dispatch(updateUser({ id: editingUser.id, data: payload })).unwrap();
         // If editing own profile, keep auth state in sync so sidebar reflects changes
@@ -526,6 +645,7 @@ const UserManagement = () => {
           firstName: formData.firstName.trim(),
           lastName: formData.lastName.trim(),
           role: formData.role,
+          modulePermission: formData.role === 'CEO' ? 'BOTH' : formData.modulePermission,
           location: formData.location || null,
           managerType: formData.managerType || null,
           managerId: formData.managerId ? Number(formData.managerId) : null,
@@ -544,46 +664,57 @@ const UserManagement = () => {
     }
   };
 
-  const handleDeactivateUser = async (userId) => {
-    const target = users.find((item) => item.id === userId);
-    if (!target) {
-      return;
-    }
+  const [confirmDialog, setConfirmDialog] = useState({
+    open: false,
+    type: '', // 'deactivate' | 'permanentDelete'
+    user: null
+  });
+  const [actionProcessing, setActionProcessing] = useState(false);
 
+  const handleDeactivateUser = (userId) => {
+    const target = users.find((item) => item.id === userId || item._id === userId);
+    if (!target) return;
     if (target.id === currentUser?.id) {
       setFormError('You cannot deactivate your own account.');
       return;
     }
-
-    const confirmDeactivate = window.confirm('Deactivate this user? They will no longer be able to sign in.');
-    if (!confirmDeactivate) {
-      return;
-    }
-
-    try {
-      await dispatch(deactivateUser(userId)).unwrap();
-      await refreshAfterMutation();
-    } catch (err) {
-      setFormError(typeof err === 'string' ? err : 'Failed to deactivate user.');
-    }
+    setConfirmDialog({ open: true, type: 'deactivate', user: target });
   };
 
-  const handlePermanentDeleteUser = async (userId) => {
-    const target = users.find((item) => item.id === userId);
+  const handlePermanentDeleteUser = (userId) => {
+    const target = users.find((item) => item.id === userId || item._id === userId);
     if (!target) return;
     if (target.id === currentUser?.id) {
       setFormError('You cannot permanently delete your own account.');
       return;
     }
-    const confirmDelete = window.confirm(`PERMANENTLY DELETE "${target.firstName} ${target.lastName}"?\n\nThis will remove the user from the database and CANNOT be undone.`);
-    if (!confirmDelete) return;
+    setConfirmDialog({ open: true, type: 'permanentDelete', user: target });
+  };
+
+  const handleConfirmAction = async () => {
+    const { type, user } = confirmDialog;
+    if (!user) return;
+    setActionProcessing(true);
     try {
-      await dispatch(permanentDeleteUser(userId)).unwrap();
+      if (type === 'deactivate') {
+        await dispatch(deactivateUser(user.id)).unwrap();
+        setSnackbar({ open: true, message: 'User deactivated successfully', severity: 'success' });
+      } else if (type === 'permanentDelete') {
+        await dispatch(permanentDeleteUser(user.id)).unwrap();
+        setSnackbar({ open: true, message: 'User permanently deleted', severity: 'success' });
+      }
       await refreshAfterMutation();
     } catch (err) {
-      const msg = typeof err === 'string' ? err : 'Failed to permanently delete user.';
+      const msg = typeof err === 'string' ? err : 'Failed to complete action.';
       setSnackbar({ open: true, message: msg, severity: 'error' });
+    } finally {
+      setActionProcessing(false);
+      setConfirmDialog({ open: false, type: '', user: null });
     }
+  };
+
+  const handleCancelAction = () => {
+    setConfirmDialog({ open: false, type: '', user: null });
   };
 
   const handleResetPassword = async () => {
@@ -633,7 +764,53 @@ const UserManagement = () => {
     }
   };
 
-  const usersList = useMemo(() => (Array.isArray(users) ? users : []), [users]);
+  const usersList = useMemo(() => {
+    const arr = Array.isArray(users) ? [...users] : [];
+    arr.sort((a, b) => {
+      let valA, valB;
+      switch (sortBy) {
+        case 'role':
+          valA = (a.role || '').toLowerCase();
+          valB = (b.role || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'department':
+          valA = (a.department || '').toLowerCase();
+          valB = (b.department || '').toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+        case 'status': {
+          const rank = (u) => (!u.isApproved ? 0 : u.isActive ? 2 : 1);
+          valA = rank(a);
+          valB = rank(b);
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        }
+        case 'lastLogin':
+          valA = a.lastLogin ? new Date(a.lastLogin).getTime() : 0;
+          valB = b.lastLogin ? new Date(b.lastLogin).getTime() : 0;
+          return sortOrder === 'asc' ? valA - valB : valB - valA;
+        case 'name':
+        default:
+          valA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+          valB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+          return sortOrder === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      }
+    });
+    return arr;
+  }, [users, sortBy, sortOrder]);
+
+  const visibleUsers = useMemo(() => {
+    if (isStaff) {
+      return usersList.filter((user) => user.id === currentUser?.id);
+    }
+    if (isManager) {
+      return usersList.filter(
+        (user) =>
+          user.id === currentUser?.id ||
+          (user.department && user.department === currentUserDepartment)
+      );
+    }
+    // ADMIN / CEO see everyone
+    return usersList;
+  }, [usersList, isStaff, isManager, currentUser?.id, currentUserDepartment]);
 
   const ceoProfile = useMemo(() => (
     usersList.find((user) => {
@@ -659,7 +836,7 @@ const UserManagement = () => {
   }, [dialogOpen, editingUser, departments, filters.department, currentUserDepartment, formData.department]);
 
   const statusSummary = useMemo(() => (
-    usersList.reduce(
+    visibleUsers.reduce(
       (acc, user) => {
         acc.total += 1;
         if (user.approvalStatus === 'pending') {
@@ -673,9 +850,9 @@ const UserManagement = () => {
       },
       { total: 0, active: 0, pending: 0, inactive: 0 }
     )
-  ), [usersList]);
+  ), [visibleUsers]);
 
-  const totalUsers = pagination?.totalUsers ?? statusSummary.total;
+  const totalUsers = isStaff ? statusSummary.total : pagination?.totalUsers ?? statusSummary.total;
 
   const metricCards = useMemo(() => ([
     {
@@ -691,7 +868,7 @@ const UserManagement = () => {
     {
       label: 'Pending Approval',
       value: statusSummary.pending,
-      accent: '#ea580c',
+      accent: '#0085db',
     },
     {
       label: 'Inactive',
@@ -703,19 +880,19 @@ const UserManagement = () => {
   return (
     <Box sx={{ p: { xs: 2, lg: 4 }, minHeight: '100vh', backgroundColor: 'transparent' }}>
       {/* Header Section */}
-      <Box sx={{ 
-        display: 'flex', 
+      <Box sx={{
+        display: 'flex',
         flexDirection: { xs: 'column', md: 'row' },
-        justifyContent: 'space-between', 
+        justifyContent: 'space-between',
         alignItems: { xs: 'flex-start', md: 'center' },
         mb: 6,
         gap: 3
       }}>
-        <Box sx={{ 
-          display: 'flex', 
+        <Box sx={{
+          display: 'flex',
           flexDirection: { xs: 'column', sm: 'row' },
-          alignItems: { xs: 'flex-start', sm: 'center' }, 
-          gap: { xs: 2, sm: 2.5 } 
+          alignItems: { xs: 'flex-start', sm: 'center' },
+          gap: { xs: 2, sm: 2.5 }
         }}>
           <Box
             component="img"
@@ -732,11 +909,11 @@ const UserManagement = () => {
             }}
           />
           <Box>
-            <Typography variant="h4" sx={{ 
-              fontWeight: 700, 
-              color: '#2A3547', 
-              lineHeight: 1.2, 
-              textTransform: 'uppercase', 
+            <Typography variant="h4" sx={{
+              fontWeight: 700,
+              color: '#2A3547',
+              lineHeight: 1.2,
+              textTransform: 'uppercase',
               fontFamily: "'Plus Jakarta Sans', sans-serif",
               fontSize: { xs: '1.5rem', sm: '1.8rem', md: '2.125rem' }
             }}>
@@ -826,12 +1003,13 @@ const UserManagement = () => {
       )}
       {/* Metric Cards Section */}
       <Box sx={{ mb: 6 }}>
-        <Grid container spacing={3}>
+        <Grid container spacing={isUltraCompact ? 1 : 3}>
           {metricCards.map((card, index) => (
-            <Grid item xs={6} sm={6} lg={3} key={card.label}>
+            <Grid item xs={6} sm={6} md={4} lg={3} key={card.label}>
               <StatCard
                 title={card.label}
                 value={card.value}
+                isUltraCompact={isUltraCompact}
                 icon={
                   index === 0 ? <PlusIcon /> :
                     index === 1 ? <CheckCircleIcon /> :
@@ -1022,6 +1200,56 @@ const UserManagement = () => {
                 </div>
               )}
             </div>
+
+            <div className="relative flex-1 min-w-[140px] sm:w-[170px] sm:flex-none custom-dropdown">
+              <button
+                type="button"
+                onClick={() => setOpenDropdown(openDropdown === 'sort-by' ? null : 'sort-by')}
+                className={dropdownTriggerStyle}
+              >
+                <span className="text-gray-800 font-medium">
+                  Sort: {SORT_OPTIONS.find(s => s.value === sortBy)?.label}
+                </span>
+                <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'sort-by' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+              {openDropdown === 'sort-by' && (
+                <div className={dropdownPanelStyle}>
+                  <div className="max-h-40 overflow-y-auto py-1">
+                    {SORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={dropdownItemStyle}
+                        onClick={() => {
+                          setSortBy(opt.value);
+                          setOpenDropdown(null);
+                        }}
+                      >
+                        {sortBy === opt.value ? '✓ ' : ''}{opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="border-t border-gray-100 max-h-40 overflow-y-auto py-1">
+                    <button
+                      type="button"
+                      className={dropdownItemStyle}
+                      onClick={() => { setSortOrder('asc'); setOpenDropdown(null); }}
+                    >
+                      {sortOrder === 'asc' ? '✓ ' : ''}Ascending
+                    </button>
+                    <button
+                      type="button"
+                      className={dropdownItemStyle}
+                      onClick={() => { setSortOrder('desc'); setOpenDropdown(null); }}
+                    >
+                      {sortOrder === 'desc' ? '✓ ' : ''}Descending
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </Stack>
         </Stack>
       </Paper>
@@ -1031,13 +1259,24 @@ const UserManagement = () => {
         elevation={0}
         sx={{
           borderRadius: '16px',
-          overflowX: 'auto',
+          overflowX: 'hidden',
           border: '1px solid rgba(145, 158, 171, 0.2)',
           boxShadow: '0 4px 20px rgba(0,0,0,0.05)',
           backgroundColor: 'white'
         }}
       >
-        <Table size="small" sx={{ minWidth: { xs: 300, md: 1500 } }}>
+        <Table
+          size="small"
+          sx={{
+            width: '100%',
+            tableLayout: 'fixed',
+            '& .MuiTableCell-root': {
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap'
+            }
+          }}
+        >
           <TableHead sx={{
             '& .MuiTableCell-head': {
               backgroundColor: '#0085db !important',
@@ -1052,38 +1291,36 @@ const UserManagement = () => {
             }
           }}>
             <TableRow sx={{ backgroundColor: '#0085db !important' }}>
-              <TableCell sx={{ borderTopLeftRadius: '16px', width: { xs: 50, md: 80 } }}>S.NO</TableCell>
-              <TableCell sx={{ minWidth: { xs: 120, md: 200 } }}>NAME</TableCell>
-              <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>EMAIL</TableCell>
-              <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>USERNAME</TableCell>
-              <TableCell>ROLE</TableCell>
-              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>REPORTING MANAGER</TableCell>
-              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>DEPARTMENT</TableCell>
-              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>PHONE</TableCell>
-              <TableCell>STATUS</TableCell>
-              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>LAST LOGIN</TableCell>
-              <TableCell align="right" sx={{ borderTopRightRadius: { xs: 0, md: '16px' }, display: { xs: 'none', md: 'table-cell' } }}>ACTIONS</TableCell>
-              <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 40, borderTopRightRadius: '16px' }}></TableCell>
+              <TableCell sx={{ borderTopLeftRadius: '16px', width: 56 }}>S.NO</TableCell>
+              <TableCell sx={{ width: { xs: '34%', md: '18%' } }}>NAME</TableCell>
+              <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, width: '22%' }}>EMAIL</TableCell>
+              <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, width: '12%' }}>USERNAME</TableCell>
+              <TableCell sx={{ width: { xs: '22%', md: '10%' } }}>ROLE</TableCell>
+              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, width: '16%' }}>REPORTING MANAGER</TableCell>
+              <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, width: '14%' }}>DEPARTMENT</TableCell>
+              <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, width: '10%' }}>PHONE</TableCell>
+              <TableCell sx={{ width: { xs: '24%', md: '10%' } }}>STATUS</TableCell>
+              <TableCell sx={{ width: 44, borderTopRightRadius: '16px' }}></TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading && usersList.length === 0 && (
+            {loading && visibleUsers.length === 0 && (
               <TableRow>
-                <TableCell colSpan={11} align="center" sx={{ py: 6 }}>
+                <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                   Loading users...
                 </TableCell>
               </TableRow>
             )}
 
-            {!loading && usersList.length === 0 && (
+            {!loading && visibleUsers.length === 0 && (
               <TableRow>
-                <TableCell colSpan={11} align="center" sx={{ py: 6 }}>
+                <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                   No users found.
                 </TableCell>
               </TableRow>
             )}
 
-            {usersList.map((user, index) => {
+            {visibleUsers.map((user, index) => {
               const isSelf = user.id === currentUser?.id;
               const isExpanded = expandedId === user.id;
               const roleLabel = ROLE_OPTIONS.find((role) => role.value === user.role)?.label || user.role;
@@ -1112,14 +1349,14 @@ const UserManagement = () => {
                   >
                     <TableCell sx={{ fontSize: { xs: '12px', md: '14px' } }}>{index + 1}</TableCell>
                     <TableCell sx={{ fontWeight: 600, color: '#1a202c', fontSize: { xs: '13px', md: '14px' } }}>{`${user.firstName || ''} ${user.lastName || ''}`.trim()}</TableCell>
-                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{user.email}</TableCell>
-                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>{user.username}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }} title={user.email}>{user.email}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }} title={user.username}>{user.username}</TableCell>
                     <TableCell sx={{ fontSize: { xs: '12px', md: '14px' } }}>{roleLabel}</TableCell>
-                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
+                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }} title={user.manager ? `${user.manager.firstName} ${user.manager.lastName}`.trim() : undefined}>
                       {user.manager ? `${user.manager.firstName} ${user.manager.lastName}`.trim() : '—'}
                     </TableCell>
-                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>{user.department || '—'}</TableCell>
-                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>{user.phone || '—'}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }} title={user.department}>{user.department || '—'}</TableCell>
+                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }} title={user.phone}>{user.phone || '—'}</TableCell>
                     <TableCell>
                       <Chip
                         label={statusLabel}
@@ -1128,109 +1365,159 @@ const UserManagement = () => {
                         sx={{ fontWeight: 600, textTransform: 'uppercase', fontSize: '10px', height: '20px' }}
                       />
                     </TableCell>
-                    <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>{user.lastLogin ? new Date(user.lastLogin).toLocaleString() : '—'}</TableCell>
-                    <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                      <Stack direction="row" spacing={1} justifyContent="flex-end">
-                        {/* Edit Tooltip */}
-                        {!isStaff && (
-                          <Tooltip title="Edit User">
-                            <IconButton
-                              size="small"
-                              onClick={() => openDialog(user)}
-                              disabled={!isAdmin && currentUser?.role !== 'MANAGER'}
-                              sx={{
-                                color: '#0085db',
-                                backgroundColor: 'rgba(0, 133, 219, 0.08)',
-                                '&:hover': { backgroundColor: 'rgba(0, 133, 219, 0.15)' }
-                              }}
-                            >
-                              <CustomEditIcon size={18} />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-
-                        {isCEO && (
-                          <Tooltip title="Reset Password">
-                            <IconButton
-                              size="small"
-                              onClick={() => openResetDialog(user)}
-                              disabled={resettingUserId === user.id}
-                              sx={{
-                                color: '#7c3aed',
-                                backgroundColor: 'rgba(124, 58, 237, 0.08)',
-                                '&:hover': { backgroundColor: 'rgba(124, 58, 237, 0.15)' }
-                              }}
-                            >
-                              <CustomResetIcon size={18} />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-
-                        {isCEO && (
-                          <Tooltip title={user.isActive ? "Deactivate User" : "Already Inactive"}>
-                            <IconButton
-                              size="small"
-                              onClick={() => handleDeactivateUser(user.id)}
-                              disabled={!user.isActive || isSelf}
-                              sx={{
-                                color: '#ef4444',
-                                backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                                '&:hover': { backgroundColor: 'rgba(239, 68, 68, 0.15)' }
-                              }}
-                            >
-                              <CustomDeleteIcon size={18} />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-
-                        {isCEO && (
-                          <Tooltip title="Permanent Delete">
-                            <IconButton
-                              size="small"
-                              onClick={() => handlePermanentDeleteUser(user.id)}
-                              disabled={isSelf}
-                              sx={{
-                                color: '#b91c1c',
-                                backgroundColor: 'rgba(185, 28, 28, 0.08)',
-                                '&:hover': { backgroundColor: 'rgba(185, 28, 28, 0.20)' }
-                              }}
-                            >
-                              <CustomPermanentDeleteIcon size={18} />
-                            </IconButton>
-                          </Tooltip>
-                        )}
-                      </Stack>
-                    </TableCell>
-                    <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+                    <TableCell sx={{ px: 1 }}>
                       <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : user.id)}>
                         {isExpanded ? <KeyboardArrowDownIcon /> : <KeyboardArrowUpIcon />}
                       </IconButton>
                     </TableCell>
                   </TableRow>
                   <TableRow>
-                    <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={12}>
+                    <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={10}>
                       <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                        <Box sx={{ p: 2, bgcolor: '#f8fafc', display: { xs: 'block', md: 'none' }, borderBottom: '1px solid #e2e8f0' }}>
+                        <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                           <Grid container spacing={2}>
-                            <Grid item xs={12}>
-                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>EMAIL</Typography>
-                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.email}</Typography>
+                            <Grid
+                              item
+                              xs={12}
+                              sx={{
+                                display: {
+                                  xs: 'block',
+                                  md: 'none'
+                                }
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: '#5A6A85',
+                                  display: 'block',
+                                  mb: 0.5
+                                }}
+                              >
+                                EMAIL
+                              </Typography>
+
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                {user.email}
+                              </Typography>
                             </Grid>
-                            <Grid item xs={6}>
-                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>USERNAME</Typography>
-                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.username}</Typography>
+
+                            <Grid
+                              item
+                              xs={6}
+                              sx={{
+                                display: {
+                                  xs: 'block',
+                                  md: 'none'
+                                }
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: '#5A6A85',
+                                  display: 'block',
+                                  mb: 0.5
+                                }}
+                              >
+                                USERNAME
+                              </Typography>
+
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                {user.username}
+                              </Typography>
                             </Grid>
-                            <Grid item xs={6}>
-                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>PHONE</Typography>
-                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.phone || '—'}</Typography>
+                            <Grid
+                              item
+                              xs={6}
+                              sx={{
+                                display: {
+                                  xs: 'block',
+                                  md: 'block',
+                                  lg: 'none'
+                                }
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: '#5A6A85',
+                                  display: 'block',
+                                  mb: 0.5
+                                }}
+                              >
+                                PHONE
+                              </Typography>
+
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                {user.phone || '—'}
+                              </Typography>
                             </Grid>
-                            <Grid item xs={6}>
-                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>DEPARTMENT</Typography>
-                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.department || '—'}</Typography>
+                            <Grid
+                              item
+                              xs={6}
+                              sx={{
+                                display: {
+                                  xs: 'block',
+                                  md: 'none'
+                                }
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: '#5A6A85',
+                                  display: 'block',
+                                  mb: 0.5
+                                }}
+                              >
+                                DEPARTMENT
+                              </Typography>
+
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                {user.department || '—'}
+                              </Typography>
                             </Grid>
-                            <Grid item xs={6}>
+                            <Grid item xs={6} sx={{ display: { xs: 'block', md: 'none' } }}>
                               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>MANAGER</Typography>
                               <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.manager ? `${user.manager.firstName} ${user.manager.lastName}`.trim() : '—'}</Typography>
+                            </Grid>
+                            <Grid
+                              item
+                              xs={6}
+                              sx={{
+                                display: {
+                                  xs: 'block',
+                                  md: 'block',
+                                  lg: 'none'
+                                }
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: '#5A6A85',
+                                  display: 'block',
+                                  mb: 0.5
+                                }}
+                              >
+                                REPORTING MANAGER
+                              </Typography>
+
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                {user.manager
+                                  ? `${user.manager.firstName} ${user.manager.lastName}`.trim()
+                                  : '—'}
+                              </Typography>
+                            </Grid>
+                            <Grid item xs={12} md={6}>
+                              <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>LAST LOGIN</Typography>
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{user.lastLogin ? new Date(user.lastLogin).toLocaleString() : '—'}</Typography>
                             </Grid>
                             <Grid item xs={12}>
                               <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 1 }}>ACTIONS</Typography>
@@ -1281,13 +1568,13 @@ const UserManagement = () => {
             </select>
           </Box>
           <span style={{ fontSize: 14, color: '#475569' }}>
-            {page * rowsPerPage + 1}–{Math.min((page + 1) * rowsPerPage, pagination.totalUsers ?? usersList.length)} of {pagination.totalUsers ?? usersList.length}
+            {page * rowsPerPage + 1}–{Math.min((page + 1) * rowsPerPage, pagination.totalUsers ?? visibleUsers.length)} of {pagination.totalUsers ?? visibleUsers.length}
           </span>
           <Box sx={{ display: 'flex', gap: 0.5 }}>
             <IconButton size="small" onClick={(e) => handleChangePage(e, page - 1)} disabled={page === 0}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6" /></svg>
             </IconButton>
-            <IconButton size="small" onClick={(e) => handleChangePage(e, page + 1)} disabled={(page + 1) * rowsPerPage >= (pagination.totalUsers ?? usersList.length)}>
+            <IconButton size="small" onClick={(e) => handleChangePage(e, page + 1)} disabled={(page + 1) * rowsPerPage >= (pagination.totalUsers ?? visibleUsers.length)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
             </IconButton>
           </Box>
@@ -1430,7 +1717,13 @@ const UserManagement = () => {
                           type="button"
                           className={dropdownItemStyle}
                           onClick={() => {
-                            setFormData((prev) => ({ ...prev, role: role.value }));
+                            setFormData((prev) => ({
+                              ...prev,
+                              role: role.value,
+                              modulePermission: role.value === 'CEO' ? 'BOTH' : prev.modulePermission,
+                              managerType: '',
+                              managerId: ''
+                            }));
                             setOpenDropdown(null);
                           }}
                         >
@@ -1441,6 +1734,30 @@ const UserManagement = () => {
                   </div>
                 )}
               </div>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Module Permission *</Typography>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                value={formData.role === 'CEO' ? 'BOTH' : formData.modulePermission}
+                onChange={(event) => setFormData((prev) => ({ ...prev, modulePermission: event.target.value }))}
+                disabled={formData.role === 'CEO'}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    borderRadius: '8px',
+                    backgroundColor: '#F8FAFC',
+                    '& fieldset': { borderColor: 'rgba(0,0,0,0.2)' }
+                  }
+                }}
+              >
+                {MODULE_PERMISSION_OPTIONS.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
             {formData.role !== "CEO" && formData.role !== "ADMIN" && (
               <>
@@ -1497,73 +1814,91 @@ const UserManagement = () => {
               </>
             )}
 
-            {formData.role === 'MANAGER' && (
-              <></>
+            {(formData.role === 'MANAGER' || formData.role === 'STAFF') && (
+              <Grid item xs={12} sm={6}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Manager Type</Typography>
+                <TextField
+                  select
+                  fullWidth
+                  value={formData.managerType}
+                  onChange={(event) => {
+                    const nextType = event.target.value;
+                    setFormData((prev) => ({
+                      ...prev,
+                      managerType: nextType,
+                      managerId: ''
+                    }));
+                    if (formData.role === 'STAFF' && nextType) {
+                      fetchManagers(nextType);
+                    }
+                  }}
+                  size="small"
+                  variant="outlined"
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px', bgcolor: '#fff', '& fieldset': { borderColor: '#E0E5F2' }, '&:hover fieldset': { borderColor: '#4fc3f7' } } }}
+                >
+                  {MANAGER_TYPE_OPTIONS.map((type) => (
+                    <MenuItem key={type.value} value={type.value}>
+                      {type.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
             )}
 
-            {formData.role === 'STAFF' && (
-              <>
-                {/* Manager Name */}
-                {formData.managerType && (
-                  <>
-                    <Grid item xs={12} sm={6}>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Manager Name</Typography>
-                      <div className="relative w-full custom-dropdown">
-                        <button
-                          type="button"
-                          disabled={!isAdmin && Boolean(editingUser)}
-                          onClick={() => setOpenDropdown(openDropdown === 'managerId' ? null : 'managerId')}
-                          className={`${dropdownTriggerStyle} ${(!isAdmin && Boolean(editingUser)) ? 'bg-gray-50 opacity-60 cursor-not-allowed' : ''}`}
-                        >
-                          <span className={formData.managerId ? 'text-gray-800 font-medium' : 'text-gray-400'}>
-                            {managerOptions.find(m => m.id === formData.managerId)
-                              ? `${managerOptions.find(m => m.id === formData.managerId).firstName} ${managerOptions.find(m => m.id === formData.managerId).lastName}`
-                              : 'Select Manager'}
-                          </span>
-                          <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'managerId' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                          </svg>
-                        </button>
-                        {openDropdown === 'managerId' && (
-                          <div className={dropdownPanelStyle}>
-                            <div className="p-2 border-b border-gray-100">
-                              <input
-                                autoFocus
-                                type="text"
-                                placeholder="Search manager..."
-                                value={searchTerms.managerId}
-                                onChange={(e) => setSearchTerms({ ...searchTerms, managerId: e.target.value })}
-                                className={dropdownSearchInputStyle}
-                              />
-                            </div>
-                            <div className="max-h-40 overflow-y-auto">
-                              {managerOptions.filter(m => `${m.firstName} ${m.lastName}`.toLowerCase().includes(searchTerms.managerId.toLowerCase())).map((manager) => (
-                                <button
-                                  key={manager.id}
-                                  type="button"
-                                  className={dropdownItemStyle}
-                                  onClick={() => {
-                                    setFormData(prev => ({ ...prev, managerId: manager.id }));
-                                    setOpenDropdown(null);
-                                    setSearchTerms({ ...searchTerms, managerId: '' });
-                                  }}
-                                >
-                                  {manager.firstName} {manager.lastName}
-                                </button>
-                              ))}
-                              {managerOptions.filter(m => `${m.firstName} ${m.lastName}`.toLowerCase().includes(searchTerms.managerId.toLowerCase())).length === 0 && (
-                                <div className="px-4 py-3 text-sm text-gray-400 italic">No managers found</div>
-                              )}
-                            </div>
-                          </div>
+            {formData.role === 'STAFF' && formData.managerType && (
+              <Grid item xs={12} sm={6}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#1A335E', mb: 0.8, display: 'block', fontSize: '0.85rem' }}>Manager Name</Typography>
+                <div className="relative w-full custom-dropdown">
+                  <button
+                    type="button"
+                    disabled={!isAdmin && Boolean(editingUser)}
+                    onClick={() => setOpenDropdown(openDropdown === 'managerId' ? null : 'managerId')}
+                    className={`${dropdownTriggerStyle} ${(!isAdmin && Boolean(editingUser)) ? 'bg-gray-50 opacity-60 cursor-not-allowed' : ''}`}
+                  >
+                    <span className={formData.managerId ? 'text-gray-800 font-medium' : 'text-gray-400'}>
+                      {managerOptions.find(m => String(m.id) === String(formData.managerId))
+                        ? `${managerOptions.find(m => String(m.id) === String(formData.managerId)).firstName} ${managerOptions.find(m => String(m.id) === String(formData.managerId)).lastName}`
+                        : 'Select Manager'}
+                    </span>
+                    <svg className={`w-4 h-4 text-gray-400 transition-transform ${openDropdown === 'managerId' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </button>
+                  {openDropdown === 'managerId' && (
+                    <div className={dropdownPanelStyle}>
+                      <div className="p-2 border-b border-gray-100">
+                        <input
+                          autoFocus
+                          type="text"
+                          placeholder="Search manager..."
+                          value={searchTerms.managerId}
+                          onChange={(e) => setSearchTerms({ ...searchTerms, managerId: e.target.value })}
+                          className={dropdownSearchInputStyle}
+                        />
+                      </div>
+                      <div className="max-h-40 overflow-y-auto">
+                        {managerOptions.filter(m => `${m.firstName} ${m.lastName}`.toLowerCase().includes(searchTerms.managerId.toLowerCase())).map((manager) => (
+                          <button
+                            key={manager.id}
+                            type="button"
+                            className={dropdownItemStyle}
+                            onClick={() => {
+                              setFormData(prev => ({ ...prev, managerId: manager.id }));
+                              setOpenDropdown(null);
+                              setSearchTerms({ ...searchTerms, managerId: '' });
+                            }}
+                          >
+                            {manager.firstName} {manager.lastName}
+                          </button>
+                        ))}
+                        {managerOptions.filter(m => `${m.firstName} ${m.lastName}`.toLowerCase().includes(searchTerms.managerId.toLowerCase())).length === 0 && (
+                          <div className="px-4 py-3 text-sm text-gray-400 italic">No managers found</div>
                         )}
                       </div>
-                    </Grid>
-
-                  </>
-
-                )}
-              </>
+                    </div>
+                  )}
+                </div>
+              </Grid>
             )}
             {!editingUser && (
               <Grid item xs={12}>
@@ -1818,6 +2153,48 @@ const UserManagement = () => {
             disabled={!resetTarget || resettingUserId === resetTarget.id}
           >
             {resettingUserId === resetTarget?.id ? 'Resetting…' : 'Reset Password'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Confirmation Dialog for Deactivate / Permanent Delete */}
+      <Dialog
+        open={confirmDialog.open}
+        onClose={handleCancelAction}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+          {confirmDialog.type === 'permanentDelete' ? 'Permanently Delete User?' : 'Deactivate User?'}
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            {confirmDialog.type === 'permanentDelete'
+              ? `Are you sure you want to PERMANENTLY delete "${confirmDialog.user?.firstName || ''} ${confirmDialog.user?.lastName || ''}"? This will remove the user from the database and CANNOT be undone.`
+              : `Are you sure you want to deactivate "${confirmDialog.user?.firstName || ''} ${confirmDialog.user?.lastName || ''}"? They will no longer be able to sign in.`}
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <Button
+            onClick={handleCancelAction}
+            disabled={actionProcessing}
+            sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmAction}
+            disabled={actionProcessing}
+            sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+          >
+            {actionProcessing
+              ? 'Processing...'
+              : confirmDialog.type === 'permanentDelete'
+                ? 'Permanently Delete'
+                : 'Deactivate'}
           </Button>
         </DialogActions>
       </Dialog>

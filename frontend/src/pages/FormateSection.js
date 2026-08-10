@@ -14,6 +14,7 @@ import {
     TableRow,
     TableCell,
     TableHead,
+    Collapse,
     Snackbar,
     Alert
 } from "@mui/material";
@@ -27,6 +28,8 @@ import {
     DialogActions
 } from "@mui/material";
 import { Visibility, VisibilityOff, Add, Close as CloseIcon } from "@mui/icons-material";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import api from "../services/api";
 import DeleteIcon from "@mui/icons-material/Delete";
 import {
@@ -60,6 +63,8 @@ function FormateSection({
     const [applyRate, setApplyRate] = useState(false);
     const [customSymbol, setCustomSymbol] = useState("");
     const [currencySymbol, setCurrencySymbol] = useState("₹");
+    const [deleteColumnDialogOpen, setDeleteColumnDialogOpen] = useState(false);
+    const [columnToDelete, setColumnToDelete] = useState(null);
 
     const [open, setOpen] = useState(false);
     const [columns, setColumns] = useState(initialColumns || []);
@@ -67,6 +72,7 @@ function FormateSection({
 
     const [showSuccess, setShowSuccess] = useState(false);
     const [showError, setShowError] = useState(false);
+    const [expandedFormulaRows, setExpandedFormulaRows] = useState({});
 
     useEffect(() => {
         if (initialColumns && initialColumns.length > 0) {
@@ -118,31 +124,53 @@ function FormateSection({
         }
     };
 
-    const handleDeleteColumn = async (col, index) => {
-        if (!window.confirm("Delete this column permanently?")) return;
+    const handleDeleteColumn = (col, index) => {
+        setColumnToDelete({ col, index });
+        setDeleteColumnDialogOpen(true);
+    };
 
-        console.log(col);
-
+    const handleConfirmDeleteColumn = async () => {
+        if (!columnToDelete) return;
+        const { col, index } = columnToDelete;
         try {
             await api.delete(
                 `/purchaseOrderField/delete_column/${col.id}`
             );
-
-            // remove from UI
-            setColumns(prev =>
-                prev.filter((_, i) => i !== index)
-            );
+            setColumns(prev => prev.filter((_, i) => i !== index));
             fetchPurchaseRequestApprovers();
         } catch (err) {
             console.error(err);
             setShowError(true);
+        } finally {
+            setDeleteColumnDialogOpen(false);
+            setColumnToDelete(null);
         }
+    };
+
+    const handleCancelDeleteColumn = () => {
+        setDeleteColumnDialogOpen(false);
+        setColumnToDelete(null);
     };
 
     const handleColumnChange = (index, field, value) => {
         const updated = [...columns];
         updated[index][field] = value;
+
+        if (field === "column_type") {
+            setExpandedFormulaRows((prev) => ({
+                ...prev,
+                [index]: value === "Formula",
+            }));
+        }
+
         setColumns(updated);
+    };
+
+    const handleToggleFormulaRow = (index) => {
+        setExpandedFormulaRows((prev) => ({
+            ...prev,
+            [index]: !prev[index],
+        }));
     };
 
     const handleToggleHidden = async (index) => {
@@ -376,7 +404,7 @@ function FormateSection({
                     <Button
                         variant="outlined"
                         fullWidth
-                        sx={{ 
+                        sx={{
                             height: '42px',
                             minWidth: { md: "250px" },
                             fontSize: { xs: '0.75rem', sm: '0.875rem' }
@@ -387,8 +415,8 @@ function FormateSection({
                     </Button>
                 </Grid>
                 <Grid item xs={12} sm={6} md={3}>
-                    <Button 
-                        variant="outlined" 
+                    <Button
+                        variant="outlined"
                         fullWidth
                         sx={{
                             height: '42px',
@@ -397,7 +425,7 @@ function FormateSection({
                         }}
                         onClick={() => setOpen(true)}
                     >
-                        Edit Columns / Formulas 
+                        Edit Columns / Formulas
                     </Button>
                 </Grid>
             </Grid>
@@ -673,6 +701,27 @@ function FormateSection({
                 </DialogActions>
             </Dialog>
 
+            <Dialog
+                open={deleteColumnDialogOpen}
+                onClose={handleCancelDeleteColumn}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 700 }}>Delete Column</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Delete column <strong>"{columnToDelete?.col?.column_name || 'this column'}"</strong> permanently? This cannot be undone.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={handleCancelDeleteColumn}>Cancel</Button>
+                    <Button variant="contained" color="error" onClick={handleConfirmDeleteColumn}>
+                        Delete
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
             <Snackbar
                 open={showSuccess}
                 autoHideDuration={3000}
@@ -732,8 +781,9 @@ function FormateSection({
                                 <TableCell sx={{ fontWeight: 700 }}>Ref</TableCell>
                                 <TableCell>Column Name</TableCell>
                                 <TableCell>Type</TableCell>
-                                <TableCell>Formula (Excel style, e.g. A1*B1)</TableCell>
-                                <TableCell>Action</TableCell>
+                                <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>Formula (Excel style, e.g. A1*B1)</TableCell>
+                                <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>Action</TableCell>
+                                <TableCell sx={{ display: { xs: "table-cell", sm: "none" }, width: 40 }} />
                             </TableRow>
                         </TableHead>
 
@@ -744,60 +794,114 @@ function FormateSection({
                                     <TableCell sx={{ fontWeight: 700, color: "#6366f1" }}>{fc.ref}</TableCell>
                                     <TableCell sx={{ color: "text.secondary" }}>{fc.label}</TableCell>
                                     <TableCell sx={{ color: "text.secondary" }}>Fixed</TableCell>
-                                    <TableCell />
-                                    <TableCell />
+                                    <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }} />
+                                    <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }} />
+                                    <TableCell sx={{ display: { xs: "table-cell", sm: "none" } }} />
                                 </TableRow>
                             ))}
-                            {columns.map((col, index) => (
-                                <TableRow key={index}>
-                                    <TableCell sx={{ fontWeight: 700, color: "#6366f1", minWidth: 40 }}>
-                                        {getDynamicRef(index)}
-                                    </TableCell>
-                                    <TableCell>
-                                        <TextField
-                                            fullWidth
-                                            value={col.column_name}
-                                            onChange={(e) => handleColumnChange(index, "column_name", e.target.value)}
-                                        />
-                                    </TableCell>
+                            {columns.map((col, index) => {
+                                const isFormulaType = col.column_type === "Formula";
+                                const isExpanded = !!expandedFormulaRows[index] || isFormulaType;
 
-                                    <TableCell>
-                                        <CustomTailwindSelect
-                                            value={col.column_type}
-                                            options={[
-                                                { value: "Number", label: "Number" },
-                                                { value: "Currency", label: "Currency" },
-                                                { value: "Formula", label: "Formula" }
-                                            ]}
-                                            onChange={(e) => handleColumnChange(index, "column_type", e.target.value)}
-                                            maxHeight={200}
-                                        />
-                                    </TableCell>
+                                return (
+                                    <React.Fragment key={index}>
+                                        <TableRow>
+                                            <TableCell sx={{ fontWeight: 700, color: "#6366f1", minWidth: 40 }}>
+                                                {getDynamicRef(index)}
+                                            </TableCell>
+                                            <TableCell>
+                                                <TextField
+                                                    fullWidth
+                                                    value={col.column_name}
+                                                    onChange={(e) => handleColumnChange(index, "column_name", e.target.value)}
+                                                />
+                                            </TableCell>
 
-                                    <TableCell>
-                                        {col.column_type === "Formula" && (
-                                            <TextField
-                                                fullWidth
-                                                value={col.formula}
-                                                placeholder="e.g. A1*B1+D1  (A1=Qty, B1=Unit Price, C1=GST, D1=first custom col)"
-                                                onChange={(e) => handleColumnChange(index, "formula", e.target.value)}
-                                            />
-                                        )}
-                                    </TableCell>
+                                            <TableCell>
+                                                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                                    <Box sx={{ minWidth: 120, flex: 1 }}>
+                                                        <CustomTailwindSelect
+                                                            value={col.column_type}
+                                                            options={[
+                                                                { value: "Number", label: "Number" },
+                                                                { value: "Currency", label: "Currency" },
+                                                                { value: "Formula", label: "Formula" }
+                                                            ]}
+                                                            onChange={(e) => handleColumnChange(index, "column_type", e.target.value)}
+                                                            maxHeight={200}
+                                                        />
+                                                    </Box>
+                                                    <IconButton
+                                                        size="small"
+                                                        sx={{ display: { xs: "inline-flex", sm: "none" } }}
+                                                        onClick={() => handleToggleFormulaRow(index)}
+                                                    >
+                                                        {isExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+                                                    </IconButton>
+                                                </Box>
+                                            </TableCell>
 
-                                    <TableCell>
-                                        <IconButton onClick={() => handleToggleHidden(index)}>
-                                            {col.hidden_status ? <VisibilityOff /> : <Visibility />}
-                                        </IconButton>
-                                        <IconButton
-                                            color="error"
-                                            onClick={() => handleDeleteColumn(col, index)}
-                                        >
-                                            <DeleteIcon />
-                                        </IconButton>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
+                                            <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>
+                                                {isFormulaType && (
+                                                    <TextField
+                                                        fullWidth
+                                                        value={col.formula}
+                                                        placeholder="e.g. A1*B1+D1  (A1=Qty, B1=Unit Price, C1=GST, D1=first custom col)"
+                                                        onChange={(e) => handleColumnChange(index, "formula", e.target.value)}
+                                                    />
+                                                )}
+                                            </TableCell>
+
+                                            <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>
+                                                <IconButton onClick={() => handleToggleHidden(index)}>
+                                                    {col.hidden_status ? <VisibilityOff /> : <Visibility />}
+                                                </IconButton>
+                                                <IconButton
+                                                    color="error"
+                                                    onClick={() => handleDeleteColumn(col, index)}
+                                                >
+                                                    <DeleteIcon />
+                                                </IconButton>
+                                            </TableCell>
+
+                                            <TableCell sx={{ display: { xs: "table-cell", sm: "none" } }} />
+                                        </TableRow>
+
+                                        <TableRow sx={{ display: { xs: "table-row", sm: "none" } }}>
+                                            <TableCell colSpan={6} sx={{ py: 0, px: 1.5, borderBottom: "1px solid #e5e7eb" }}>
+                                                <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                                                    <Box sx={{ py: 1.5, display: "grid", gap: 1.5 }}>
+                                                        <Typography variant="caption" sx={{ fontWeight: 700, color: "#475569" }}>
+                                                            Formula (Excel style)
+                                                        </Typography>
+                                                        <TextField
+                                                            fullWidth
+                                                            size="small"
+                                                            disabled={!isFormulaType}
+                                                            value={col.formula || ""}
+                                                            placeholder={isFormulaType ? "e.g. A1*B1+D1" : "Choose Type = Formula to enter expression"}
+                                                            onChange={(e) => handleColumnChange(index, "formula", e.target.value)}
+                                                        />
+
+                                                        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
+                                                            <IconButton size="small" onClick={() => handleToggleHidden(index)}>
+                                                                {col.hidden_status ? <VisibilityOff /> : <Visibility />}
+                                                            </IconButton>
+                                                            <IconButton
+                                                                size="small"
+                                                                color="error"
+                                                                onClick={() => handleDeleteColumn(col, index)}
+                                                            >
+                                                                <DeleteIcon />
+                                                            </IconButton>
+                                                        </Box>
+                                                    </Box>
+                                                </Collapse>
+                                            </TableCell>
+                                        </TableRow>
+                                    </React.Fragment>
+                                );
+                            })}
                         </TableBody>
                     </Table>
                 </DialogContent>

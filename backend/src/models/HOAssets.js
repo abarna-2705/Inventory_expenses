@@ -52,6 +52,11 @@ const HOAssets = sequelize.define('HOAssets', {
         allowNull: true,
         field: 'sim_name'
     },
+    remarks: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'remarks'
+    },
     assets_document: {
         type: DataTypes.STRING(255),
         allowNull: true,
@@ -134,4 +139,4 @@ const HOAssets = sequelize.define('HOAssets', {
     updatedAt: 'updated_at'
 });
 
-module.exports = HOAssets;
+module.exports = HOAssets;

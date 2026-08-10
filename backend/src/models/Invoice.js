@@ -40,6 +40,18 @@ const Invoice = sequelize.define(
       onDelete: 'SET NULL',
       comment: 'Associated supplier'
     },
+    supplierName: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      field: 'supplier_name',
+      comment: 'Manually typed supplier name when no supplier_id (no PO case)'
+    },
+    invoiceAmount: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: true,
+      field: 'invoice_amount',
+      comment: 'Manually entered invoice amount when there is no linked PO'
+    },
     gstRate: {
       type: DataTypes.JSON,
       allowNull: true,

@@ -50,6 +50,12 @@ const NewUser = sequelize.define('NewUser', {
         type: DataTypes.ENUM('CEO', 'ADMIN', 'MANAGER', 'STAFF'),
         allowNull: false
     },
+    modulePermission: {
+        type: DataTypes.ENUM('INVENTORY', 'EXPENSES', 'BOTH'),
+        allowNull: false,
+        defaultValue: 'INVENTORY',
+        field: 'module_permission'
+    },
     department: {
         type: DataTypes.STRING(100),
         allowNull: true
@@ -115,6 +121,12 @@ const NewUser = sequelize.define('NewUser', {
         type: DataTypes.DATE,
         allowNull: true,
         field: 'last_login'
+    },
+    carryForwardBalance: {
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: true,
+        defaultValue: 0,
+        field: 'carry_forward_balance'
     }
 }, {
     tableName: 'new_users',

@@ -48,21 +48,21 @@ const Expense = sequelize.define('Expense', {
     },
 
     totalAmount: {
-        type: DataTypes.DECIMAL(12,2),
+        type: DataTypes.DECIMAL(12, 2),
         allowNull: false,
         defaultValue: 0,
         field: 'total_amount'
     },
 
     advancePaid: {
-        type: DataTypes.DECIMAL(12,2),
+        type: DataTypes.DECIMAL(12, 2),
         allowNull: true,
         defaultValue: 0,
         field: 'advance_paid'
     },
 
     balance: {
-        type: DataTypes.DECIMAL(12,2),
+        type: DataTypes.DECIMAL(12, 2),
         allowNull: true
     },
 
@@ -183,4 +183,4 @@ const Expense = sequelize.define('Expense', {
     updatedAt: 'updated_at'
 });
 
-module.exports = Expense;
+module.exports = Expense;

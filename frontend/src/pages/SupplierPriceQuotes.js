@@ -69,20 +69,36 @@ const SupplierPriceQuotes = () => {
         return matchesSearch;
     });
 
-    const handleDeleteQuote = async (id) => {
-        if (!window.confirm('Are you sure you want to delete this quote? This will allow you to see the PR again in the requests list.')) {
-            return;
-        }
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    const handleDeleteQuote = (id) => {
+        setPendingDeleteId(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteId) return;
+        setIsDeleting(true);
         try {
-            const response = await authAPI.deleteSupplierQuote(id);
+            const response = await authAPI.deleteSupplierQuote(pendingDeleteId);
             if (response.data.success) {
-                setQuotes(quotes.filter(q => q.id !== id));
-                alert('Quote deleted successfully');
+                setQuotes(quotes.filter(q => q.id !== pendingDeleteId));
             }
         } catch (err) {
             console.error('Error deleting quote:', err);
-            alert(err.response?.data?.message || 'Failed to delete quote');
+            setError(err.response?.data?.message || 'Failed to delete quote');
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteId(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteId(null);
     };
 
     const handleEditQuote = (quote) => {
@@ -319,6 +335,42 @@ const SupplierPriceQuotes = () => {
                 <DialogActions sx={{ px: 3, pb: 2 }}>
                     <Button onClick={() => setEditDialogOpen(false)} variant="outlined">Cancel</Button>
                     <Button onClick={handleUpdateQuote} variant="contained" color="primary">Update Quote</Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Delete Confirmation Dialog */}
+            <Dialog
+                open={deleteConfirmOpen}
+                onClose={handleCancelDelete}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    Delete Quote?
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                        Are you sure you want to delete this quote? This will allow you to see the PR again in the requests list.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDelete}
+                        disabled={isDeleting}
+                        sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        color="error"
+                        onClick={handleConfirmDelete}
+                        disabled={isDeleting}
+                        sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+                    >
+                        {isDeleting ? 'Deleting...' : 'Delete Quote'}
+                    </Button>
                 </DialogActions>
             </Dialog>
         </Box>

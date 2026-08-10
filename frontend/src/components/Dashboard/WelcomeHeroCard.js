@@ -1,7 +1,7 @@
 import React from 'react';
 import { useSelector } from 'react-redux';
 
-const WelcomeHeroCard = ({ username, onActionClick, todaySpend, performance }) => {
+const WelcomeHeroCard = ({ username, onActionClick, todaySpend, approvedTrips }) => {
   const { user } = useSelector((state) => state.auth);
   
   const getGreeting = () => {
@@ -40,8 +40,8 @@ const WelcomeHeroCard = ({ username, onActionClick, todaySpend, performance }) =
            </div>
            <div className="border-l border-eef0f8 h-10 self-center"></div>
            <div>
-              <p className="text-[26px] font-bold text-card-text">{performance}% <span className="text-sm text-[#00c853] font-bold">↑</span></p>
-              <p className="text-muted text-xs font-medium">Overall Performance</p>
+              <p className="text-[26px] font-bold text-card-text">{approvedTrips || 0}</p>
+              <p className="text-muted text-xs font-medium">Approved Trips</p>
            </div>
         </div>
         {/* <button 

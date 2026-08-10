@@ -16,7 +16,8 @@ import {
     Grid,
     Snackbar,
     Alert,
-    Button
+    Button,
+    useMediaQuery
 } from "@mui/material";
 import { useEffect, useState } from "react";
 import EditOutlinedIcon from "@mui/icons-material/Edit";
@@ -30,7 +31,7 @@ const OrderToCard = ({ onBusinessSelect, initialId, approvedSupplierName }) => {
     const [selectedSupplierId, setSelectedSupplierId] = useState("");
     const [selectedSupplier, setSelectedSupplier] = useState(null);
     const [supplierState, setSupplierState] = useState("");
-
+    const isIphoneCompact = useMediaQuery('(max-width:301px)');
     // NEW STATES for Add/Edit Supplier Dialog
     const [openAddDialog, setOpenAddDialog] = useState(false);
     const [dialogMode, setDialogMode] = useState("ADD"); // "ADD" or "EDIT"
@@ -332,14 +333,14 @@ const OrderToCard = ({ onBusinessSelect, initialId, approvedSupplierName }) => {
             {/* Display selected supplier details */}
             {selectedSupplier && (
                 <Box sx={{ mt: 2, textAlign: "left" }}>
-                    <DetailRow label="Supplier Name" value={selectedSupplier.name} />
+                    <DetailRow label="Supplier Name" value={selectedSupplier.name} column={isIphoneCompact}/>
                     <DetailRow
                         label="Address"
                         value={`${selectedSupplier.address || ''}, ${selectedSupplier.pincode || ''}, ${selectedSupplier.city || ''}, ${selectedSupplier.state || ''}, ${selectedSupplier.country || ''}`}
-                    />
-                    <DetailRow label="GSTIN" value={selectedSupplier.gstNumber || 'N/A'} />
-                    <DetailRow label="PAN" value={selectedSupplier.panNumber || 'N/A'} />
-                    <DetailRow label="State" value={selectedSupplier.state || 'N/A'} />
+                    column={isIphoneCompact} />
+                    <DetailRow label="GSTIN" value={selectedSupplier.gstNumber || 'N/A'} column={isIphoneCompact}/>
+                    <DetailRow label="PAN" value={selectedSupplier.panNumber || 'N/A'} column={isIphoneCompact}/>
+                    <DetailRow label="State" value={selectedSupplier.state || 'N/A'} column={isIphoneCompact}/>
                 </Box>
             )}
 
@@ -432,19 +433,21 @@ const OrderToCard = ({ onBusinessSelect, initialId, approvedSupplierName }) => {
 };
 
 
-const DetailRow = ({ label, value }) => {
-    return (
-        <Box sx={{ display: "flex", gap: 2, mb: 1 }}>
-            <Typography
-                sx={{ minWidth: 120 }}
-                color="text.secondary"
-                variant="body2"
-            >
-                {label}
-            </Typography>
-            <Typography variant="body2">{value}</Typography>
-        </Box>
-    );
-};
+const DetailRow = ({ label, value, column }) => (
+    <Box sx={{ 
+        display: 'flex', 
+        flexDirection: column ? 'column' : 'row',
+        alignItems: column ? 'flex-start' : 'center',
+        gap: column ? 0.3 : 0,
+        mb: 1 
+    }}>
+        <Typography sx={{ fontWeight: 700, minWidth: column ? 'unset' : '140px', color: '#64748b', fontSize: '13px' }}>
+            {label}
+        </Typography>
+        <Typography sx={{ color: '#1e293b', fontSize: '13px' }}>
+            {value}
+        </Typography>
+    </Box>
+);
 
 export default OrderToCard;

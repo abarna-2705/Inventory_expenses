@@ -49,16 +49,16 @@ const AccommodationRequest = sequelize.define('AccommodationRequest', {
         field: 'end_date',
     },
 
-    from:{
+    from: {
         type: DataTypes.STRING(150),
         allowNull: false,
-        field:'from_location',
+        field: 'from_location',
     },
 
-    to:{
+    to: {
         type: DataTypes.STRING(150),
         allowNull: false,
-        field:'to_location',
+        field: 'to_location',
     },
 
     accImageDetail: {
@@ -103,7 +103,8 @@ const AccommodationRequest = sequelize.define('AccommodationRequest', {
             'confirmed',
             'approved',
             'returned',
-            'rejected'
+            'rejected',
+            'cancelled'
         ),
         allowNull: false,
         defaultValue: 'draft',
@@ -151,7 +152,7 @@ const AccommodationRequest = sequelize.define('AccommodationRequest', {
         field: 'return_comments',
     },
 
-     returned_by: {
+    returned_by: {
         type: DataTypes.INTEGER,
         allowNull: true,
         field: 'returned_by',
@@ -163,22 +164,40 @@ const AccommodationRequest = sequelize.define('AccommodationRequest', {
         field: 'returned_at',
     },
 
-    rejected_by:{
+    rejected_by: {
         type: DataTypes.INTEGER,
         allowNull: true,
         field: 'rejected_by',
     },
 
-    rejected_at:{
+    rejected_at: {
         type: DataTypes.DATE,
         allowNull: true,
         field: 'rejected_at',
     },
 
-    rejected_comments:{
+    rejected_comments: {
         type: DataTypes.TEXT,
         allowNull: true,
         field: 'rejected_comments',
+    },
+
+    cancelReason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+        field: 'cancel_reason',
+    },
+
+    cancelledBy: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+        field: 'cancelled_by',
+    },
+
+    cancelledAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        field: 'cancelled_at',
     },
 
     originalData: {

@@ -22,7 +22,19 @@ const buildClient = () => {
 
 const normalizeNumber = (raw) => {
   if (!raw) return null;
-  const trimmed = String(raw).trim();
+  let trimmed = String(raw).trim();
+  // Remove any spaces or dashes
+  trimmed = trimmed.replace(/[\s-]/g, '');
+  
+  // If it's a 10-digit number, prepend +91 (India country code)
+  if (/^\d{10}$/.test(trimmed)) {
+    trimmed = `+91${trimmed}`;
+  } 
+  // If it's a 12-digit number starting with 91, prepend +
+  else if (/^\d{12}$/.test(trimmed) && trimmed.startsWith('91')) {
+    trimmed = `+${trimmed}`;
+  }
+  
   return trimmed ? (trimmed.startsWith('whatsapp:') ? trimmed : `whatsapp:${trimmed}`) : null;
 };
 

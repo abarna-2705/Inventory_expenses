@@ -14,6 +14,7 @@ export const useThemeMode = () => {
 
 export const ThemeProvider = ({ children }) => {
   const [mode, setMode] = useState('light');
+  const ultraCompactQuery = '@media (max-width:399.95px)';
 
   useEffect(() => {
     const savedMode = localStorage.getItem('theme-mode');
@@ -157,10 +158,26 @@ export const ThemeProvider = ({ children }) => {
         components: {
           MuiCssBaseline: {
             styleOverrides: {
+              html: {
+                WebkitTextSizeAdjust: '100%',
+                textSizeAdjust: '100%',
+              },
               body: {
                 backgroundColor: mode === 'light' ? '#F2F6FA' : '#0f172a',
                 minHeight: '100vh',
                 transition: 'background-color 0.3s ease',
+                [ultraCompactQuery]: {
+                  fontSize: '14px',
+                },
+              },
+            },
+          },
+          MuiTypography: {
+            styleOverrides: {
+              root: {
+                [ultraCompactQuery]: {
+                  lineHeight: 1.35,
+                },
               },
             },
           },
@@ -215,6 +232,12 @@ export const ThemeProvider = ({ children }) => {
                       ? '0 8px 16px rgba(15,23,42,0.15)'
                       : '0 8px 16px rgba(0,0,0,0.4)',
                 },
+                [ultraCompactQuery]: {
+                  minHeight: 36,
+                  padding: '8px 12px',
+                  fontSize: '0.78rem',
+                  borderRadius: 10,
+                },
               },
               contained: {
                 boxShadow:
@@ -255,6 +278,10 @@ export const ThemeProvider = ({ children }) => {
                   mode === 'light'
                     ? '1px solid rgba(15,23,42,0.08)'
                     : '1px solid rgba(241,245,249,0.08)',
+                [ultraCompactQuery]: {
+                  padding: '8px 6px',
+                  fontSize: '0.75rem',
+                },
               },
             },
           },
@@ -288,6 +315,13 @@ export const ThemeProvider = ({ children }) => {
                   '& .MuiInputBase-input': {
                     padding: '10px 14px',
                     fontWeight: 500,
+                  },
+                  [ultraCompactQuery]: {
+                    borderRadius: 10,
+                    '& .MuiInputBase-input': {
+                      padding: '8px 10px',
+                      fontSize: '0.82rem',
+                    },
                   },
                 },
               },

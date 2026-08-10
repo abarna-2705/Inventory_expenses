@@ -89,7 +89,7 @@ export const PAGINATION = {
 };
 
 // API endpoints base
-export const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
+export const API_BASE_URL = process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com';
 
 // Date formats
 export const DATE_FORMATS = {

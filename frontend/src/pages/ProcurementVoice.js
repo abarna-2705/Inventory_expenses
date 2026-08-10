@@ -50,7 +50,8 @@ import {
 	Collapse,
 	useMediaQuery,
 	useTheme,
-	Pagination
+	Pagination,
+	Menu
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -71,6 +72,8 @@ import GroupAddIcon from '@mui/icons-material/GroupAdd';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import SwapVertIcon from '@mui/icons-material/SwapVert';
+import CheckIcon from '@mui/icons-material/Check';
 import DescriptionIcon from '@mui/icons-material/Description';
 import SearchIcon from '@mui/icons-material/Search';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -95,6 +98,7 @@ import {
 } from '../store/slices/procurementSlice';
 import api, { procurementAPI } from '../services/api';
 import { formatCurrency, formatDate, formatStatusLabel, toTitleCase, normalizeWhitespace, formatPriorityLabel, getInitials, formatDateForInput } from '../utils/formatters';
+import { getDefaultQuoteEntryFromRequest } from '../utils/procurementQuoteUtils';
 import { getStatusColor, getPriorityColor } from '../utils/colors';
 import { DEPARTMENTS, PRIORITIES, WORKFLOW_STEPS, VOICE_NOTE } from '../utils/constants';
 import PurchaseOrder from './PurchaseOrder';
@@ -102,6 +106,7 @@ import POapprovalDetails from './POapprovalDetails';
 import WorkflowStatus from './WorkflowStatus';
 import { Visibility as ViewIcon } from '@mui/icons-material';
 import NinjaLogo from '../assets/images/Ninja_media_logo.png';
+import PRanalytics from './PRanalytics';
 
 // Use imported constants from utils/constants.js
 const workflowSteps = [
@@ -127,7 +132,8 @@ const defaultItem = {
 	imgUrl: '',
 	supplierEmail: '',
 	supplierName: '',
-	category: ''
+	category: '',
+	unit: ''
 };
 
 const initialFormState = {
@@ -455,6 +461,7 @@ const ProcurementWorkflow = () => {
 
 	const theme = useTheme();
 	const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+	const isTablet = useMediaQuery(theme.breakpoints.between('sm', 'lg'));
 
 	const [openPurchaseOrderDialog, setOpenPurchaseOrderDialog] = useState(false);
 
@@ -476,6 +483,16 @@ const ProcurementWorkflow = () => {
 	const [searchQuery, setSearchQuery] = useState('');
 	const [page, setPage] = useState(1);
 	const [itemsPerPage, setItemsPerPage] = useState(10);
+	const isUltraCompact = useMediaQuery('(max-width:400px)');
+	const isIphoneCompact = useMediaQuery('(max-width:301px)');
+	const [prSortBy, setPrSortBy] = useState('createdDate');
+	const [prSortOrder, setPrSortOrder] = useState('desc');
+	const [prSortMenuAnchor, setPrSortMenuAnchor] = useState(null);
+
+	const [permDeleteDialogOpen, setPermDeleteDialogOpen] = useState(false);
+	const [permDeleteId, setPermDeleteId] = useState(null);
+	const [deleteQuoteDialogOpen, setDeleteQuoteDialogOpen] = useState(false);
+	const [quoteToDelete, setQuoteToDelete] = useState(null);
 
 	const [snackbar, setSnackbar] = useState({
 		open: false,
@@ -562,9 +579,47 @@ const ProcurementWorkflow = () => {
 		setPage(1);
 	}, [statusFilter, selectedRequesterFilter, searchQuery]);
 
+	// AFTER
+	const getApprovalProgress = (request) => {
+		const approvals = request.approvals || [];
+		if (approvals.length === 0) return -1;
+		// Highest approvalLevel that has status APPROVED — PRs further along rank higher
+		const approvedLevels = approvals
+			.filter(a => (a.status || '').toUpperCase() === 'APPROVED')
+			.map(a => a.approvalLevel || 0);
+		return approvedLevels.length ? Math.max(...approvedLevels) : 0;
+	};
+
+	const sortedFilteredRequests = useMemo(() => {
+		const arr = [...filteredRequests];
+		const getVal = (req) => {
+			switch (prSortBy) {
+				case 'status':
+					return (req.status || '').toUpperCase();
+				case 'user':
+					return resolveUserName(req.requester || req.requestedBy || 'Unknown').toLowerCase();
+				case 'approvalLevel':
+					return getApprovalProgress(req);
+				default: // createdDate
+					return req.createdAt || req.created_at ? new Date(req.createdAt || req.created_at).getTime() : 0;
+			}
+		};
+		arr.sort((a, b) => {
+			const av = getVal(a), bv = getVal(b);
+			let cmp;
+			if (typeof av === 'number' && typeof bv === 'number') {
+				cmp = av - bv;
+			} else {
+				cmp = String(av).localeCompare(String(bv));
+			}
+			return prSortOrder === 'asc' ? cmp : -cmp;
+		});
+		return arr;
+	}, [filteredRequests, prSortBy, prSortOrder]);
+
 	const paginatedRequests = useMemo(() => {
-		return filteredRequests.slice((page - 1) * itemsPerPage, page * itemsPerPage);
-	}, [filteredRequests, page, itemsPerPage]);
+		return sortedFilteredRequests.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+	}, [sortedFilteredRequests, page, itemsPerPage]);
 
 	const location = useLocation();
 	const [dialogOpen, setDialogOpen] = useState(false);
@@ -681,6 +736,7 @@ const ProcurementWorkflow = () => {
 				supplierName: productForPR.supplierName || '',
 				category: productForPR.category || '',
 				purchaseImage: null,
+				unit: productForPR.unit || '',
 			}],
 		});
 
@@ -695,7 +751,7 @@ const ProcurementWorkflow = () => {
 
 	const dropdownPanelStyle = "absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-[8px] flex flex-col shadow-2xl z-[100] overflow-hidden";
 	const dropdownTriggerStyle = "w-full flex items-center justify-between px-3.5 py-3.5 border border-[#c4c4c4] hover:border-gray-800 rounded-[4px] bg-transparent text-gray-900 focus:outline-none focus:border-[#1976d2] focus:ring-1 focus:ring-[#1976d2] transition-all duration-100 h-[56px] shadow-sm";
-	const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm transition-all duration-75 hover:bg-orange-600 hover:text-white text-gray-700 font-medium";
+	const dropdownItemStyle = "w-full text-left px-4 py-2.5 text-sm transition-all duration-75 hover:bg-slate-100 hover:text-slate-900 text-gray-700 font-medium";
 
 	const handleOpenEditDialog = useCallback((request) => {
 		setIsEditMode(true);
@@ -990,7 +1046,7 @@ const ProcurementWorkflow = () => {
 
 					return [
 						q.quoteNumber || `Q${idx + 1}`,
-						q.supplierName || "-",
+						resolveQuoteSupplierName(q, selectedRequest) || "-",
 						`Rs. ${q.price}`,
 						managerStatus,
 						managerReasons || "-",
@@ -1323,21 +1379,21 @@ const ProcurementWorkflow = () => {
 			recognition.continuous = true;
 
 			recognition.onresult = (event) => {
-				let snippet = '';
-				for (let index = event.resultIndex; index < event.results.length; index += 1) {
+				let finalTranscript = '';
+				let interimTranscript = '';
+				for (let index = 0; index < event.results.length; index += 1) {
 					const result = event.results[index];
 					if (result && result[0]?.transcript) {
-						snippet += `${result[0].transcript} `;
+						if (result.isFinal) {
+							finalTranscript += result[0].transcript + ' ';
+						} else {
+							interimTranscript += result[0].transcript + ' ';
+						}
 					}
 				}
 
-				snippet = normalizeWhitespace(snippet);
-				if (snippet) {
-					setNoteTranscript((previous) => {
-						const combined = normalizeWhitespace(`${previous} ${snippet}`);
-						return combined;
-					});
-				}
+				const combined = normalizeWhitespace(finalTranscript + interimTranscript);
+				setNoteTranscript(combined);
 			};
 
 			recognition.onerror = () => {
@@ -1643,7 +1699,16 @@ const ProcurementWorkflow = () => {
 			return didUpdate ? next : prev;
 		});
 
-		return didUpdate;
+		const hasMatches = !!(
+			parsed.department ||
+			parsed.priority ||
+			parsed.justification ||
+			parsed.requiredDateRaw ||
+			parsed.globalGst ||
+			(parsed.items && parsed.items.length > 0) ||
+			(parsed.approversListRaw && parsed.approversListRaw.length > 0)
+		);
+		return hasMatches;
 	}, []);
 
 	const processVoiceTranscript = useCallback(
@@ -1653,7 +1718,7 @@ const ProcurementWorkflow = () => {
 				return;
 			}
 
-			setVoiceTranscript((prev) => (prev ? `${prev}\n${cleaned}` : cleaned));
+			setVoiceTranscript(cleaned);
 			setVoiceStatus((status) => (status === 'unsupported' ? status : 'processing'));
 
 			const parsed = parseVoiceCommand(cleaned);
@@ -1686,16 +1751,17 @@ const ProcurementWorkflow = () => {
 		recognition.continuous = true;
 
 		recognition.onresult = (event) => {
-			let finalResult = '';
-			for (let index = event.resultIndex; index < event.results.length; index += 1) {
+			let fullTranscript = '';
+			for (let index = 0; index < event.results.length; index += 1) {
 				const result = event.results[index];
-				if (result.isFinal) {
-					finalResult += result[0].transcript;
+				if (result && result.isFinal) {
+					fullTranscript += result[0].transcript + ' ';
 				}
 			}
 
-			if (finalResult) {
-				processVoiceTranscript(finalResult);
+			const cleaned = normalizeWhitespace(fullTranscript);
+			if (cleaned) {
+				processVoiceTranscript(cleaned);
 			}
 		};
 
@@ -1705,6 +1771,9 @@ const ProcurementWorkflow = () => {
 		};
 
 		recognition.onend = () => {
+			// Clear the ref so the next Start Listening creates a fresh recognition instance
+			// (stale ended instances cause onresult to never fire again)
+			recognitionRef.current = null;
 			setIsListening(false);
 			setVoiceStatus((status) => (status === 'unsupported' ? status : 'idle'));
 		};
@@ -1808,7 +1877,6 @@ const ProcurementWorkflow = () => {
 			setRecordingDurationMs(0);
 			noteTranscriptRef.current = '';
 			setNoteTranscript('');
-			startNoteTranscription();
 		};
 
 		recorder.ondataavailable = (event) => {
@@ -1858,7 +1926,11 @@ const ProcurementWorkflow = () => {
 				return;
 			}
 
-			const mimeType = recorder.mimeType || selectedMimeType || 'audio/webm';
+			const mimeType =
+				recorder.mimeType ||           // What the recorder actually used
+				recordedChunks[0]?.type ||     // Chunk's reported type
+				selectedMimeType ||
+				'audio/mp4';
 			const blob = new Blob(recordedChunks, { type: mimeType });
 
 			let audioContent;
@@ -1872,6 +1944,12 @@ const ProcurementWorkflow = () => {
 			}
 
 			const durationMs = recordingStartRef.current ? Date.now() - recordingStartRef.current : null;
+			if (durationMs && durationMs < 500) {
+				setRecordingError('Recording too short. Please hold and speak for at least 1 second.');
+				recordingStartRef.current = null;
+				setRecordingDurationMs(0);
+				return;
+			}
 			recordingStartRef.current = null;
 
 			const transcriptValue = normalizeWhitespace(noteTranscriptRef.current || '');
@@ -1899,7 +1977,8 @@ const ProcurementWorkflow = () => {
 		};
 
 		try {
-			recorder.start();
+			// Use 100ms timeslice so ondataavailable fires regularly and audio is captured even if stop() is delayed
+			recorder.start(100);
 		} catch (error) {
 			stream.getTracks().forEach((track) => track.stop());
 			mediaRecorderRef.current = null;
@@ -2139,6 +2218,7 @@ const ProcurementWorkflow = () => {
 				...q,
 				quoteNumber: q.quoteNumber || index + 1,
 				price: q.price || '',
+				supplierName: resolveQuoteSupplierName(q, request),
 				quote_remark: q.quote_remark || q.remark || '',
 				document: q.document || '',
 				file: q.file || q.document || null
@@ -2181,13 +2261,21 @@ const ProcurementWorkflow = () => {
 					}
 				}
 			} else {
-				setQuoteEntries([{ price: '', document: '', file: null, quote_remark: '' }]);
+				const defaultEntry = getDefaultQuoteEntryFromRequest(request);
+				setQuoteEntries([{
+					price: defaultEntry.price,
+					supplierName: defaultEntry.supplierName,
+					document: '',
+					file: null,
+					quote_remark: defaultEntry.quote_remark,
+					source: defaultEntry.source,
+				}]);
 				setSelectedQuote(null);
 			}
 
 		} catch (e) {
 			console.error("Failed to parse quotes", e);
-			setQuoteEntries([{ price: '', document: '', file: null, quote_remark: '' }]);
+			setQuoteEntries([{ price: '', supplierName: '', document: '', file: null, quote_remark: '' }]);
 			setSelectedQuote(null);
 		}
 
@@ -2196,16 +2284,17 @@ const ProcurementWorkflow = () => {
 		setQuoteDialogOpen(true);
 	};
 
-	const handleCloseQuoteDialog = () => {
+	const handleCloseQuoteDialog = (_event, reason) => {
+		if (reason === 'backdropClick' && isMobile) return;
 		setQuoteDialogOpen(false);
 		setSelectedRequestForQuote(null);
-		setQuoteEntries([{ price: '', document: '', file: null, quote_remark: '' }]);
+		setQuoteEntries([{ price: '', supplierName: '', document: '', file: null, quote_remark: '' }]);
 		setQuoteUploadSuccess(false);
 		setActionError(null);
 	};
 
 	const handleAddQuoteEntry = () => {
-		setQuoteEntries(prev => [...prev, { price: '', document: '', file: null, quote_remark: '' }]);
+		setQuoteEntries(prev => [...prev, { price: '', supplierName: '', document: '', file: null, quote_remark: '' }]);
 	};
 
 	const handleRemoveQuoteEntry = (index) => {
@@ -2222,6 +2311,15 @@ const ProcurementWorkflow = () => {
 		});
 	};
 
+	const resolveQuoteSupplierName = (quote, request) => (
+		quote?.supplierName ||
+		quote?.supplier_name ||
+		quote?.supplier ||
+		quote?.Supplier?.name ||
+		request?.supplierName ||
+		''
+	);
+
 	const handleCloseSuccessSnackbar = () => {
 		setQuoteUploadSuccess(false);
 	};
@@ -2235,7 +2333,8 @@ const ProcurementWorkflow = () => {
 				...q, // 🔥 Preserve all approval metadata (managerApprovedBy, etc.)
 				quoteNumber: q.quoteNumber || index + 1,
 				price: q.price || '',
-				quote_remark: q.quote_remark || '',
+				supplierName: resolveQuoteSupplierName(q, request),
+				quote_remark: q.quote_remark || q.remark || '',
 				// 🔥 If document is null, fallback to file
 				document: q.document || '',
 				file: q.file || null   // this is string path from DB
@@ -2419,6 +2518,42 @@ const ProcurementWorkflow = () => {
 		setActionError(null);
 	};
 
+	const getDisplayAmount = (request) => {
+		if (!request) return null;
+
+		const status = request.status;
+
+		if (status === 'SUBMITTED') {
+			return null; // Don't show amount
+		}
+
+		if (status === 'QUOTE_APPROVED') {
+			return request.finalApprovedAmount;
+		}
+
+		if (status === 'QUOTE_PENDING') {
+			// Find the latest approval that has a negotiated price, or fall back to the latest approved amount
+			const approvals = request.approvals || [];
+
+			// First try to find a negotiated price (from most recent to oldest)
+			const negotiated = [...approvals]
+				.reverse()
+				.find(a => a.negotiatedPrice !== null && a.negotiatedPrice !== undefined);
+
+			if (negotiated) return negotiated.negotiatedPrice;
+
+			// Fall back to quotePrice if available
+			if (request.quotePrice) return request.quotePrice;
+
+			return null; // No amount yet
+		}
+
+		// Default: show totalAmount if non-zero
+		const total = parseFloat(request.totalAmount);
+		return total > 0 ? request.totalAmount : null;
+	};
+
+
 	const handleCloseDeleteDialog = () => {
 		setDeleteDialogOpen(false);
 		setRequestToDelete(null);
@@ -2544,6 +2679,7 @@ const ProcurementWorkflow = () => {
 				supplierEmail: item.supplierEmail || '',
 				supplierName: item.supplierName || '',
 				category: item.category || '',
+				unit: item.unit || '',
 			}))
 			.filter((item) => item.itemName);
 
@@ -2559,6 +2695,18 @@ const ProcurementWorkflow = () => {
 
 		if (cleanedItems.some((item) => item.quantity <= 0)) {
 			setFormError('Quantities must be greater than zero.');
+			return;
+		}
+
+		// Check if quantity exceeds unit limit for any item
+		const limitViolation = cleanedItems.find((item) => {
+			if (item.unit === undefined || item.unit === null || item.unit === '') return false;
+			const limit = Number(item.unit);
+			const qty = Number(item.quantity);
+			return Number.isFinite(limit) && Number.isFinite(qty) && qty > limit;
+		});
+		if (limitViolation) {
+			setFormError(`This product have only ${limitViolation.unit} product`);
 			return;
 		}
 
@@ -2697,32 +2845,24 @@ const ProcurementWorkflow = () => {
 		}
 	};
 
-	const handlePermanentDelete = async (id) => {
-		const confirmDelete = window.confirm(
-			`Are you sure you want to delete this PR-${id
-				?.toString()
-				.padStart(4, '0')} ?`
-		);
-
-		if (!confirmDelete) return;
-
-		try {
-			await api.delete(`/procurement/purchase-requests/${id}/permanent-delete`);
-			setSnackbar({
-				open: true,
-				message: 'Purchase Request deleted permanently',
-				severity: 'success'
-			});
-			dispatch(fetchPurchaseRequests());
-		} catch (error) {
-			setSnackbar({
-				open: true,
-				message: error.response?.data?.message || 'Delete failed',
-				severity: 'error'
-			});
-		}
+	const handlePermanentDelete = (id) => {
+		setPermDeleteId(id);
+		setPermDeleteDialogOpen(true);
 	};
 
+	const handleConfirmPermanentDelete = async () => {
+		if (!permDeleteId) return;
+		try {
+			await api.delete(`/procurement/purchase-requests/${permDeleteId}/permanent-delete`);
+			setSnackbar({ open: true, message: 'Purchase Request permanently deleted', severity: 'success' });
+			dispatch(fetchPurchaseRequests());
+		} catch (error) {
+			setSnackbar({ open: true, message: error.response?.data?.message || 'Delete failed', severity: 'error' });
+		} finally {
+			setPermDeleteDialogOpen(false);
+			setPermDeleteId(null);
+		}
+	};
 
 	const handleDirectQuoteApprove = async (request, quoteNumber) => {
 		try {
@@ -2757,21 +2897,28 @@ const ProcurementWorkflow = () => {
 		dispatch(approveQuote({ prId, quoteNumber, price }));
 	};
 
-	const handleDeleteQuote = async (prId, quoteNumber) => {
-		if (!window.confirm('Are you sure you want to delete this quote?')) return;
+	const handleDeleteQuote = (prId, quoteNumber) => {
+		setQuoteToDelete({ prId, quoteNumber });
+		setDeleteQuoteDialogOpen(true);
+	};
 
+	const handleConfirmDeleteQuote = async () => {
+		if (!quoteToDelete) return;
 		try {
-			await dispatch(deleteQuote({ prId, quoteNumber })).unwrap();
+			await dispatch(deleteQuote(quoteToDelete)).unwrap();
 			dispatch(setSuccess('Quote rejected and deleted successfully.'));
 			await dispatch(fetchProcurementData()).unwrap();
 		} catch (err) {
 			dispatch(setError(err?.message || err || 'Failed to delete quote. Please try again.'));
+		} finally {
+			setDeleteQuoteDialogOpen(false);
+			setQuoteToDelete(null);
 		}
 	};
 
 
 	return (
-		<Box sx={{ p: 1.5 }}>
+		<Box sx={{ p: { xs: '0px', sm: '16px' } }}>
 			{loading ? <LinearProgress sx={{ mb: 2 }} /> : null}
 			{error ? (
 				<Alert severity='error' sx={{ mb: 2 }}>
@@ -2923,6 +3070,67 @@ const ProcurementWorkflow = () => {
 								}
 							}}
 						/>
+						<Box>
+							<Button
+								size="small"
+								onClick={(e) => setPrSortMenuAnchor(e.currentTarget)}
+								startIcon={<SwapVertIcon sx={{ fontSize: 18 }} />}
+								sx={{
+									textTransform: 'none',
+									fontWeight: 700,
+									color: '#1e293b',
+									backgroundColor: 'white',
+									border: '1px solid',
+									borderColor: 'divider',
+									borderRadius: '8px',
+									height: '40px',
+									px: 2,
+									whiteSpace: 'nowrap',
+									'&:hover': { backgroundColor: '#f8fafc', borderColor: '#0085db' }
+								}}
+							>
+								Sort
+							</Button>
+							<Menu
+								anchorEl={prSortMenuAnchor}
+								open={Boolean(prSortMenuAnchor)}
+								onClose={() => setPrSortMenuAnchor(null)}
+								PaperProps={{ sx: { borderRadius: '16px', minWidth: '240px', mt: 1, boxShadow: '0 10px 30px rgba(15,23,42,0.15)' } }}
+							>
+								<Typography sx={{ px: 2, pt: 1.5, pb: 0.5, fontSize: '11px', fontWeight: 800, color: '#94A3B8', letterSpacing: '0.08em' }}>
+									SORT BY
+								</Typography>
+								{[
+									{ key: 'createdDate', label: 'Date Created' },
+									{ key: 'status', label: 'Status' },
+									{ key: 'user', label: 'Requested By (User)' },
+									{ key: 'approvalLevel', label: 'Approval Level (Progress)' },
+								].map((opt) => (
+									<MenuItem
+										key={opt.key}
+										onClick={() => { setPrSortBy(opt.key); setPage(1); }}
+										sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+									>
+										{prSortBy === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+										<span style={{ marginLeft: prSortBy === opt.key ? 0 : 24 }}>{opt.label}</span>
+									</MenuItem>
+								))}
+								<Divider sx={{ my: 0.5 }} />
+								{[
+									{ key: 'asc', label: 'Ascending' },
+									{ key: 'desc', label: 'Descending' },
+								].map((opt) => (
+									<MenuItem
+										key={opt.key}
+										onClick={() => { setPrSortOrder(opt.key); setPage(1); }}
+										sx={{ fontWeight: 600, fontSize: '14px', color: '#1E293B', py: 1 }}
+									>
+										{prSortOrder === opt.key && <CheckIcon sx={{ fontSize: 16, color: '#0085db', mr: 1 }} />}
+										<span style={{ marginLeft: prSortOrder === opt.key ? 0 : 24 }}>{opt.label}</span>
+									</MenuItem>
+								))}
+							</Menu>
+						</Box>
 						<Button
 							variant='contained'
 							startIcon={<AddIcon />}
@@ -2966,18 +3174,51 @@ const ProcurementWorkflow = () => {
 			) : (
 				<>
 					<TableContainer component={Paper} elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '12px' }}>
-						<Table sx={{ minWidth: { xs: 300, md: 800 } }}>
+						<Table sx={{ minWidth: { lg: 800 } }}>
 							<TableHead sx={{ bgcolor: '#f8fafc' }}>
 								<TableRow>
-									<TableCell sx={{ width: { xs: '30px', md: '10%' }, fontWeight: 800, color: '#475569', py: 2, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>S.No</TableCell>
-									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>PR.No & Dept</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell', width: '10%' }, fontWeight: 800, color: '#475569' }}>Requested Date</TableCell>
-									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>Status</TableCell>
-									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>Items</TableCell>
-									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>Quote Price</TableCell>
-									<TableCell sx={{ display: { xs: 'none', md: 'table-cell', width: '10%' }, fontWeight: 800, color: '#475569' }}>Created By</TableCell>
-									<TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell', width: '10%' }, fontWeight: 800, color: '#475569' }}>Action</TableCell>
-									<TableCell sx={{ display: { xs: 'table-cell', md: 'none', width: '10%' }, px: { xs: 0, md: 2 } }}></TableCell>
+									{/* S.No — always */}
+									<TableCell sx={{ width: { xs: '30px', md: '10%' }, fontWeight: 800, color: '#475569', py: 2, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+										S.No
+									</TableCell>
+
+									{/* PR.No & Dept — always */}
+									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+										PR.No & Dept
+									</TableCell>
+
+									{/* Requested Date — desktop only */}
+									<TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 800, color: '#475569' }}>
+										Requested Date
+									</TableCell>
+
+									{/* Status — always */}
+									<TableCell sx={{ fontWeight: 800, color: '#475569', px: { xs: isIphoneCompact ? 0.5 : 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' }, width: isIphoneCompact ? '60px' : 'auto' }}>
+										Status
+									</TableCell>
+
+									{/* Items — tablet+ (hidden only on ultra compact mobile) */}
+									<TableCell sx={{ display: { xs: isUltraCompact ? 'none' : 'table-cell' }, fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+										Items
+									</TableCell>
+
+									{/* Quote Price — tablet+ */}
+									<TableCell sx={{ display: { xs: isUltraCompact ? 'none' : 'table-cell' }, fontWeight: 800, color: '#475569', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+										Quote Price
+									</TableCell>
+
+									{/* Created By — tablet+ */}
+									<TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, fontWeight: 800, color: '#475569' }}>
+										Created By
+									</TableCell>
+
+									{/* Action — desktop only */}
+									<TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 800, color: '#475569' }}>
+										Action
+									</TableCell>
+
+									{/* Expand toggle — mobile & tablet (hidden on desktop) */}
+									<TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, px: { xs: 0, md: 2 } }} />
 								</TableRow>
 							</TableHead>
 							<TableBody>
@@ -2987,43 +3228,26 @@ const ProcurementWorkflow = () => {
 									const prNum = request.prNumber || `PR-${String(prId).padStart(4, '0')}`;
 									const isCreator = user?.id === (request.requesterId || request.requestedBy);
 									const isCEO = user?.role?.toUpperCase() === 'CEO';
-									// Removed unused isAdmin local variable to fix ESLint warning
 
-									// Check if it's this user's turn to approve (CEO can always bypass sequence)
 									const isUserTurnToApprove = (() => {
 										if (!request.approvals || !user) return false;
 										const isCEO = user?.role?.toUpperCase() === 'CEO';
 										const myApproval = request.approvals.find(a => Number(a.approverId) === Number(user.id) && a.status === 'PENDING');
-
 										if (isCEO) {
 											const st = (request.status || '').toUpperCase();
-											// CEO can bypass sequence ONLY during Stage 1 (PR Approval)
 											if (st === 'SUBMITTED' || st === 'DRAFT') return true;
-
-											// During Stage 2 (Quotes), CEO follows sequential rules
 											if (!myApproval) return false;
 											const currentLevel = myApproval.approvalLevel;
-											const previousPending = request.approvals.some(a =>
-												a.approvalLevel < currentLevel && a.status === 'PENDING'
-											);
+											const previousPending = request.approvals.some(a => a.approvalLevel < currentLevel && a.status === 'PENDING');
 											return !previousPending;
 										}
-
 										if (!myApproval) return false;
-
-										// Sequential check for non-CEO
 										const currentLevel = myApproval.approvalLevel;
-
-										// Strictly enforce that Level 5 (Final Gate) MUST have the CEO role
 										if (currentLevel === 5 && user.role?.toUpperCase() !== 'CEO') return false;
-
-										const previousPending = request.approvals.some(a =>
-											a.approvalLevel < currentLevel && a.status === 'PENDING'
-										);
+										const previousPending = request.approvals.some(a => a.approvalLevel < currentLevel && a.status === 'PENDING');
 										return !previousPending;
 									})();
 
-									// --- Dynamic Workflow Step Logic (approval-level sequence) ---
 									const workflowInfo = (() => {
 										const approvals = request.approvals || [];
 										const requesterName = resolveUserName(request.requester || request.requestedBy || 'Unknown');
@@ -3035,7 +3259,6 @@ const ProcurementWorkflow = () => {
 											if (dateA !== dateB) return dateA - dateB;
 											return (a.id || 0) - (b.id || 0);
 										});
-
 										const steps = [
 											`PR Created (${requesterName})`,
 											...sortedApprovals.map((approval) => {
@@ -3045,73 +3268,75 @@ const ProcurementWorkflow = () => {
 												return `${levelName} - ${approverName} (${status})`;
 											}),
 										];
-
 										let active = 0;
 										if (sortedApprovals.length > 0) {
 											const firstPendingIndex = sortedApprovals.findIndex((a) => (a.status || '').toUpperCase() === 'PENDING');
 											const firstRejectedIndex = sortedApprovals.findIndex((a) => (a.status || '').toUpperCase() === 'REJECTED');
-
-											if (firstPendingIndex >= 0) {
-												active = firstPendingIndex + 1;
-											} else if (firstRejectedIndex >= 0) {
-												active = firstRejectedIndex + 1;
-											} else {
-												active = steps.length - 1;
-											}
+											if (firstPendingIndex >= 0) active = firstPendingIndex + 1;
+											else if (firstRejectedIndex >= 0) active = firstRejectedIndex + 1;
+											else active = steps.length - 1;
 										}
-
 										return { steps, active, sortedApprovals };
+									})();
+
+									const quotePrice = (() => {
+										const displayPrice = parseFloat(
+											request.finalApprovedAmount || request.ceoNegotiatedAmount ||
+											request.accountsNegotiatedAmount || request.approverNegotiatedAmount ||
+											request.managerNegotiatedAmount || request.quotePrice || 0
+										);
+										return displayPrice > 0 ? '₹' + displayPrice.toFixed(2) : '-';
 									})();
 
 									return (
 										<React.Fragment key={prId}>
 											<TableRow hover sx={{ '& > *': { borderBottom: 'unset !important' } }}>
-												<TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
+
+												{/* S.No — always */}
+												<TableCell sx={{ width: { xs: '30px', md: 'auto' }, fontWeight: 600, px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+													{(page - 1) * itemsPerPage + index + 1}
+												</TableCell>
+
+												{/* PR.No & Dept — always */}
 												<TableCell sx={{ px: { xs: 1, md: 2 } }}>
 													<Box>
 														<Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{prNum}</Typography>
 														<Typography variant="caption" sx={{ color: '#64748b', fontSize: { xs: '0.65rem', md: '0.75rem' } }}>{request.department || 'N/A'}</Typography>
 													</Box>
 												</TableCell>
-												<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontWeight: 500, color: '#475569' }}>
+
+												{/* Requested Date — desktop only */}
+												<TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, fontWeight: 500, color: '#475569' }}>
 													{formatDate(request.createdAt || request.created_at)}
 												</TableCell>
-												<TableCell sx={{ px: { xs: 1, md: 2 } }}>
-													<Box
-														sx={{
-															display: 'inline-block',
-															bgcolor: '#f1f5f9',
-															color: '#475569',
-															px: { xs: 1, md: 1.5 },
-															py: 0.5,
-															borderRadius: '12px',
-															fontSize: { xs: '0.6rem', md: '0.7rem' },
-															fontWeight: 700,
-															textTransform: 'uppercase',
-															border: '1px solid #e2e8f0',
-															whiteSpace: 'nowrap'
-														}}
-													>
+
+												{/* Status — always */}
+												<TableCell sx={{ px: { xs: isIphoneCompact ? 0.5 : 1, md: 2 } }}>
+													<Box sx={{
+														display: 'inline-block', bgcolor: '#f1f5f9', color: '#475569',
+														px: { xs: isIphoneCompact ? 0.5 : 1, md: 1.5 }, py: 0.5, borderRadius: '12px',
+														fontSize: { xs: isIphoneCompact ? '0.55rem' : '0.6rem', md: '0.7rem' }, fontWeight: 700,
+														textTransform: 'uppercase', border: '1px solid #e2e8f0', whiteSpace: isIphoneCompact ? 'normal' : 'nowrap',
+														wordBreak: isIphoneCompact ? 'normal' : 'normal',
+														maxWidth: isIphoneCompact ? '60px' : 'none',
+														lineHeight: isIphoneCompact ? 1.2 : 'normal'
+													}}>
 														{formatStatusLabel(request.status)}
 													</Box>
 												</TableCell>
-												<TableCell align="center" sx={{ fontWeight: 700, color: '#2563eb', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+
+												{/* Items — hidden only on ultraCompact mobile */}
+												<TableCell align="center" sx={{ display: { xs: isUltraCompact ? 'none' : 'table-cell' }, fontWeight: 700, color: '#2563eb', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
 													{Array.isArray(request.items) ? request.items.length : 0}
 												</TableCell>
-												<TableCell sx={{ fontWeight: 700, color: '#10b981', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' }, whiteSpace: 'nowrap' }}>
-													{(() => {
-														const displayPrice = parseFloat(
-															request.finalApprovedAmount ||
-															request.ceoNegotiatedAmount ||
-															request.accountsNegotiatedAmount ||
-															request.approverNegotiatedAmount ||
-															request.managerNegotiatedAmount ||
-															request.quotePrice || 0
-														);
-														return displayPrice > 0 ? '₹' + displayPrice.toFixed(2) : '-';
-													})()}
+
+												{/* Quote Price — hidden only on ultraCompact mobile */}
+												<TableCell sx={{ display: { xs: isUltraCompact ? 'none' : 'table-cell' }, fontWeight: 700, color: '#10b981', px: { xs: 1, md: 2 }, fontSize: { xs: '0.75rem', md: '0.875rem' }, whiteSpace: 'nowrap' }}>
+													{quotePrice}
 												</TableCell>
-												<TableCell sx={{ display: { xs: "none", md: "table-cell" } }}>
+
+												{/* Created By — tablet+ */}
+												<TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
 													<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
 														<Avatar sx={{ width: 24, height: 24, fontSize: '0.65rem', bgcolor: '#1e293b' }}>
 															{getInitials(resolveUserName(request.requester || request.requestedBy || 'Unknown'))}
@@ -3121,24 +3346,22 @@ const ProcurementWorkflow = () => {
 														</Typography>
 													</Box>
 												</TableCell>
-												<TableCell sx={{ display: { xs: "none", md: "table-cell" } }}>
+
+												{/* Action — desktop only */}
+												<TableCell sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
 													<Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
 														<Tooltip title="View Details">
 															<IconButton size="small" color="primary" onClick={() => handleViewDetails(request)}>
 																<VisibilityIcon size={18} />
 															</IconButton>
 														</Tooltip>
-
-														{/* Update Icon - Creator Only (unless rejected) */}
-														{isCreator && (request.status || '').toUpperCase() !== 'REJECTED' && (
+														{isCreator && !['REJECTED', 'QUOTE_APPROVED'].includes((request.status || '').toUpperCase()) && (
 															<Tooltip title="Update/Edit">
 																<IconButton size="small" color="info" onClick={() => handleOpenEditDialog(request)}>
 																	<EditIcon size={18} />
 																</IconButton>
 															</Tooltip>
 														)}
-
-														{/* Delete Icon - CEO Only */}
 														{isCEO && (
 															<Tooltip title="Delete">
 																<IconButton size="small" color="error" onClick={() => handleOpenDeleteDialog(request)}>
@@ -3146,42 +3369,25 @@ const ProcurementWorkflow = () => {
 																</IconButton>
 															</Tooltip>
 														)}
-
-														{/* Approve Icon - ONLY for the pending approver during appropriate stages */}
 														{(() => {
 															const st = (request.status || '').toUpperCase();
 															const userRole = (user?.role || '').toUpperCase();
-															const isCEO = userRole === 'CEO';
-
-															// Admin cannot approve PR stage
-															if (userRole === 'ADMIN' && !isCEO && (st === 'SUBMITTED' || st === 'DRAFT')) return false;
-
-															if (st === 'SUBMITTED' && (isUserTurnToApprove || isCEO)) return true;
+															const isCEOFlag = userRole === 'CEO';
+															if (userRole === 'ADMIN' && !isCEOFlag && (st === 'SUBMITTED' || st === 'DRAFT')) return false;
+															if (st === 'SUBMITTED' && (isUserTurnToApprove || isCEOFlag)) return true;
 															if (st === 'QUOTE_SUBMITTED' && isUserTurnToApprove) return true;
-															// CEO approval at QUOTE_PENDING is removed as per user request to ensure quotes are uploaded first
 															return false;
 														})() && (
-																<Tooltip title={request.status === 'QUOTE_SUBMITTED' ? "Approve Quote Selection" : request.status === 'QUOTE_PENDING' ? "Approve PR (CEO)" : "Approve PR Stage"}>
-																	<IconButton
-																		size="small"
-																		sx={{ color: '#10b981' }}
+																<Tooltip title={request.status === 'QUOTE_SUBMITTED' ? "Approve Quote Selection" : "Approve PR Stage"}>
+																	<IconButton size="small" sx={{ color: '#10b981' }}
 																		onClick={() => {
-																			if (request.status === 'QUOTE_SUBMITTED') {
-																				handleOpenQuoteDialog(request, 'approve');
-																			} else {
-																				setSelectedApprovalRequest(request);
-																				setIsApprovalActionOpen(true);
-																			}
-																		}}
-																	>
+																			if (request.status === 'QUOTE_SUBMITTED') handleOpenQuoteDialog(request, 'approve');
+																			else { setSelectedApprovalRequest(request); setIsApprovalActionOpen(true); }
+																		}}>
 																		<ApproveIcon size={18} />
 																	</IconButton>
 																</Tooltip>
 															)}
-
-
-
-														{/* Admin Quote Upload Button */}
 														{user?.role?.toUpperCase() === 'ADMIN' && (request.status || '').toUpperCase() === 'QUOTE_PENDING' && (
 															<Tooltip title="Upload Quote">
 																<IconButton size="small" sx={{ color: '#6366f1' }} onClick={() => handleOpenQuoteDialog(request)}>
@@ -3189,8 +3395,6 @@ const ProcurementWorkflow = () => {
 																</IconButton>
 															</Tooltip>
 														)}
-
-														{/* Admin Quote Update Button (Fixed icon for update) */}
 														{user?.role?.toUpperCase() === 'ADMIN' && request.quoteDocument && (
 															<Tooltip title="Update/Edit Quotes">
 																<IconButton size="small" sx={{ color: '#0ea5e9' }} onClick={() => handleOpenUpdateQuoteDialog(request)}>
@@ -3198,59 +3402,71 @@ const ProcurementWorkflow = () => {
 																</IconButton>
 															</Tooltip>
 														)}
-
-														{/* Admin Invite Suppliers Button */}
-														{/* {user?.role?.toUpperCase() === 'ADMIN' && (request.status || '').toUpperCase() === 'QUOTE_PENDING' && (
-														<Tooltip title="Invite Suppliers to Quote">
-															<IconButton size="small" sx={{ color: '#0ea5e9' }} onClick={() => handleOpenInviteSuppliers(request.id)}>
-																<GroupAddIcon fontSize="small" />
-															</IconButton>
-														</Tooltip>
-													)} */}
-
 														<Tooltip title="Show Progress">
-															<IconButton
-																size="small"
-																onClick={() => setExpandedPrId(isExpanded ? null : request.id)}
-																sx={{ ml: 1 }}
-															>
+															<IconButton size="small" onClick={() => setExpandedPrId(isExpanded ? null : request.id)} sx={{ ml: 1 }}>
 																{isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
 															</IconButton>
 														</Tooltip>
 													</Stack>
 												</TableCell>
-												<TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+												{/* Expand toggle — mobile & tablet */}
+												<TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
 													<IconButton size="small" onClick={() => setExpandedPrId(isExpanded ? null : request.id)}>
 														{isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
 													</IconButton>
 												</TableCell>
+
 											</TableRow>
+
+											{/* Expanded row */}
 											<TableRow>
 												<TableCell style={{ paddingBottom: 0, paddingTop: 0, maxWidth: 0 }} colSpan={10}>
 													<Collapse in={isExpanded} timeout="auto" unmountOnExit>
-														{/* Mobile Expandable View */}
-														<Box sx={{ display: { xs: 'block', md: 'none' }, p: 2, bgcolor: '#f1f5f9', borderRadius: '8px', mt: 1, mb: 1, border: '1px solid #e2e8f0' }}>
+
+														{/* Mobile & Tablet actions panel — hidden on desktop */}
+														<Box sx={{ display: { xs: 'block', lg: 'none' }, p: 2, bgcolor: '#f1f5f9', borderRadius: '8px', mt: 1, mb: 1, border: '1px solid #e2e8f0' }}>
 															<Grid container spacing={2}>
-																<Grid item xs={6}>
+
+																{/* Requested Date — shown in expand for mobile & tablet */}
+																<Grid item xs={6} sm={4}>
 																	<Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Requested Date</Typography>
 																	<Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#1e293b' }}>{formatDate(request.createdAt || request.created_at)}</Typography>
 																</Grid>
-																<Grid item xs={6}>
+
+																{/* Created By — shown in expand for mobile only (tablet shows in main row) */}
+																<Grid item xs={6} sm={4} sx={{ display: { sm: 'none' } }}>
 																	<Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Created By</Typography>
 																	<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
 																		<Avatar sx={{ width: 22, height: 22, fontSize: '0.6rem', bgcolor: '#1e293b' }}>
 																			{getInitials(resolveUserName(request.requester || request.requestedBy || 'Unknown'))}
 																		</Avatar>
-																		<Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+																		<Typography variant="body2" sx={{ fontWeight: 600, color: '#334155', fontSize: '12px' }}>
 																			{resolveUserName(request.requester || request.requestedBy || 'Unknown')}
 																		</Typography>
 																	</Box>
 																</Grid>
+
+																{/* Items + Quote Price — only on ultraCompact */}
+																{isUltraCompact && (
+																	<>
+																		<Grid item xs={6}>
+																			<Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Items</Typography>
+																			<Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#2563eb' }}>{Array.isArray(request.items) ? request.items.length : 0}</Typography>
+																		</Grid>
+																		<Grid item xs={6}>
+																			<Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Quote Price</Typography>
+																			<Typography sx={{ fontSize: '13px', fontWeight: 700, color: '#10b981', whiteSpace: 'nowrap' }}>{quotePrice}</Typography>
+																		</Grid>
+																	</>
+																)}
+
+																{/* Actions */}
 																<Grid item xs={12}>
 																	<Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 600, textTransform: 'uppercase' }}>Actions</Typography>
 																	<Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
 																		<Button size="small" variant="outlined" color="primary" onClick={() => handleViewDetails(request)} startIcon={<VisibilityIcon fontSize="small" />} sx={{ borderRadius: '6px', textTransform: 'none' }}>View</Button>
-																		{isCreator && (request.status || '').toUpperCase() !== 'REJECTED' && (
+																		{isCreator && !['REJECTED', 'QUOTE_APPROVED'].includes((request.status || '').toUpperCase()) && (
 																			<Button size="small" variant="outlined" color="info" onClick={() => handleOpenEditDialog(request)} startIcon={<EditIcon fontSize="small" />} sx={{ borderRadius: '6px', textTransform: 'none' }}>Edit</Button>
 																		)}
 																		{isCEO && (
@@ -3265,14 +3481,15 @@ const ProcurementWorkflow = () => {
 																			if (st === 'QUOTE_SUBMITTED' && isUserTurnToApprove) return true;
 																			return false;
 																		})() && (
-																				<Button size="small" variant="contained" color="success" onClick={() => {
-																					if (request.status === 'QUOTE_SUBMITTED') {
-																						handleOpenQuoteDialog(request, 'approve');
-																					} else {
-																						setSelectedApprovalRequest(request);
-																						setIsApprovalActionOpen(true);
-																					}
-																				}} startIcon={<ApproveIcon fontSize="small" />} sx={{ borderRadius: '6px', textTransform: 'none', bgcolor: '#10b981' }}>{request.status === 'QUOTE_SUBMITTED' ? 'Approve Quote' : 'Approve PR'}</Button>
+																				<Button size="small" variant="contained" color="success"
+																					onClick={() => {
+																						if (request.status === 'QUOTE_SUBMITTED') handleOpenQuoteDialog(request, 'approve');
+																						else { setSelectedApprovalRequest(request); setIsApprovalActionOpen(true); }
+																					}}
+																					startIcon={<ApproveIcon fontSize="small" />}
+																					sx={{ borderRadius: '6px', textTransform: 'none', bgcolor: '#10b981' }}>
+																					{request.status === 'QUOTE_SUBMITTED' ? 'Approve Quote' : 'Approve PR'}
+																				</Button>
 																			)}
 																		{user?.role?.toUpperCase() === 'ADMIN' && (request.status || '').toUpperCase() === 'QUOTE_PENDING' && (
 																			<Button size="small" variant="outlined" sx={{ color: '#6366f1', borderColor: '#6366f1', borderRadius: '6px', textTransform: 'none' }} onClick={() => handleOpenQuoteDialog(request)} startIcon={<CloudUploadIcon fontSize="small" />}>Upload Quote</Button>
@@ -3284,22 +3501,16 @@ const ProcurementWorkflow = () => {
 																</Grid>
 															</Grid>
 														</Box>
+
+														{/* Workflow stepper — always shown when expanded */}
 														<Box sx={{ py: 3, px: { xs: 2, sm: 5 }, bgcolor: '#f8fafc', borderRadius: '8px', my: 1, border: '1px dashed #cbd5e1' }}>
 															<Typography variant="subtitle2" sx={{ mb: 3, fontWeight: 800, color: '#1e40af', textTransform: 'uppercase', letterSpacing: '1px' }}>
 																Workflow Progress for {prNum}
 															</Typography>
 															<Box sx={{ width: '100%', display: 'block', overflowX: 'auto', pb: 1, position: 'relative' }}>
-																<Box sx={{ minWidth: isMobile ? '800px' : 'auto' }}>
-																	<Stepper
-																		activeStep={workflowInfo.active}
-																		alternativeLabel
-																		sx={{
-																			'& .MuiStepLabel-label': {
-																				fontWeight: 700,
-																				fontSize: '0.65rem'
-																			}
-																		}}
-																	>
+																<Box sx={{ minWidth: (isMobile || isTablet) ? '800px' : 'auto' }}>
+																	<Stepper activeStep={workflowInfo.active} alternativeLabel
+																		sx={{ '& .MuiStepLabel-label': { fontWeight: 700, fontSize: '0.65rem' } }}>
 																		{workflowInfo.steps.map((label, idx) => (
 																			<Step key={idx} completed={workflowInfo.active > idx}>
 																				<StepLabel>{label}</StepLabel>
@@ -3309,9 +3520,11 @@ const ProcurementWorkflow = () => {
 																</Box>
 															</Box>
 														</Box>
+
 													</Collapse>
 												</TableCell>
 											</TableRow>
+
 										</React.Fragment>
 									);
 								})}
@@ -3319,34 +3532,44 @@ const ProcurementWorkflow = () => {
 						</Table>
 					</TableContainer>
 					<Box sx={{
-						p: 2,
+						p: { xs: isUltraCompact ? 1 : 2, md: 2 },
 						display: 'flex',
-						justifyContent: 'space-between',
+						flexWrap: 'wrap',
+						justifyContent: { xs: isUltraCompact ? 'center' : 'space-between', sm: 'space-between' },
 						alignItems: 'center',
+						gap: isUltraCompact ? 1 : 0,
 						bgcolor: 'white',
 						border: '1px solid #e2e8f0',
 						borderTop: 'none',
 						borderRadius: '0 0 12px 12px'
 					}}>
-						<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-							<Typography variant="body2" color="textSecondary">Rows per page:</Typography>
+						<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+							<Typography variant="body2" color="textSecondary" sx={{ whiteSpace: 'nowrap', fontSize: { xs: isUltraCompact ? '0.7rem' : '0.875rem', md: '0.875rem' } }}>Rows per page:</Typography>
 							<Select
 								value={itemsPerPage}
 								onChange={(e) => { setItemsPerPage(e.target.value); setPage(1); }}
 								variant="outlined"
 								size="small"
-								sx={{ borderRadius: '8px', minWidth: '70px' }}
+								sx={{ borderRadius: '8px', minWidth: '60px', height: isUltraCompact ? '28px' : undefined }}
 							>
 								{[5, 10, 50, 100].map(val => <MenuItem key={val} value={val}>{val}</MenuItem>)}
 							</Select>
 						</Box>
 						<Pagination
-							count={Math.ceil(filteredRequests.length / itemsPerPage)}
+							count={Math.ceil(sortedFilteredRequests.length / itemsPerPage)}
 							page={page}
 							onChange={(e, v) => setPage(v)}
 							color="primary"
 							shape="rounded"
-							sx={{ '& .MuiPaginationItem-root': { fontWeight: 600 } }}
+							siblingCount={isUltraCompact ? 0 : 1}
+							sx={{
+								'& .MuiPaginationItem-root': {
+									fontWeight: 600,
+									minWidth: isUltraCompact ? '26px' : '32px',
+									height: isUltraCompact ? '26px' : '32px',
+									fontSize: isUltraCompact ? '0.7rem' : '0.875rem',
+								}
+							}}
 						/>
 					</Box>
 				</>
@@ -3626,6 +3849,12 @@ const ProcurementWorkflow = () => {
 						</Stack>
 					) : null}
 
+					{formError && (
+						<Alert severity="error" sx={{ mb: 2, borderRadius: '8px' }}>
+							{formError}
+						</Alert>
+					)}
+
 					<Grid container spacing={2}>
 						<Grid item xs={12} md={6}>
 							<Box sx={{ position: 'relative' }} className="custom-dropdown">
@@ -3827,6 +4056,8 @@ const ProcurementWorkflow = () => {
 											value={item.quantity}
 											onChange={(event) => handleItemChange(index, 'quantity', event.target.value)}
 											inputProps={{ min: 0 }}
+											error={Boolean(item.unit && Number.isFinite(Number(item.unit)) && Number(item.quantity) > Number(item.unit))}
+											helperText={item.unit && Number.isFinite(Number(item.unit)) && Number(item.quantity) > Number(item.unit) ? `This product have only ${item.unit} product` : ''}
 										/>
 									</Grid>
 									<Grid item xs={12} md={0.5} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -4397,22 +4628,37 @@ const ProcurementWorkflow = () => {
 			</Dialog>
 
 			{/* Quote Upload Dialog */}
-			<Dialog
+			{/* <Dialog
 				open={quoteDialogOpen}
 				onClose={handleCloseQuoteDialog}
-				maxWidth='sm'
+				maxWidth={isMobile ? false : 'sm'}
 				fullWidth
 				fullScreen={isMobile}
+				BackdropProps={{
+					sx: { backgroundColor: 'rgba(15, 23, 42, 0.72)' }
+				}}
+				sx={{ zIndex: (theme) => theme.zIndex.modal + 20 }}
 				PaperProps={{
 					sx: {
 						backgroundColor: 'background.paper',
 						borderRadius: isMobile ? 0 : '16px',
 						overflow: 'hidden',
 						maxHeight: isMobile ? '100dvh' : '95dvh',
+						width: isMobile ? '100vw' : '100%',
+						m: 0,
 						display: 'flex',
 						flexDirection: 'column',
-						m: isMobile ? 0 : 1,
+						WebkitOverflowScrolling: 'touch'
 					}
+				}}
+			> */}
+			<Dialog
+				open={quoteDialogOpen}
+				onClose={handleCloseQuoteDialog}
+				fullWidth
+				maxWidth="sm"
+				PaperProps={{
+					sx: { borderRadius: '16px' }
 				}}
 			>
 				<DialogTitle>{quoteMode === 'update' ? 'Update Quotes' : 'Upload Quote Prices'}</DialogTitle>
@@ -4452,7 +4698,7 @@ const ProcurementWorkflow = () => {
 															borderRadius: '12px',
 															cursor: 'pointer',
 															bgcolor: isCurrentlySelected ? '#f0fdf4' : (isNegotiated ? '#fefce8' : '#f8fafc'),
-															border: isCurrentlySelected ? '2px solid #10b981' : (isNegotiated ? '2px dashed #eab308' : '1px solid #e2e8f0'),
+															border: isCurrentlySelected ? '2px solid #10b981' : (isNegotiated ? '2px dashed #0085db' : '1px solid #e2e8f0'),
 															position: 'relative',
 															transition: 'all 0.2s',
 															'&:hover': { bgcolor: isCurrentlySelected ? '#f0fdf4' : (isNegotiated ? '#fef9c3' : '#f1f5f9') }
@@ -4471,7 +4717,7 @@ const ProcurementWorkflow = () => {
 															<Chip
 																label="Negotiated Offer"
 																size="small"
-																sx={{ position: 'absolute', top: -10, left: 10, bgcolor: '#eab308', color: '#fff', fontWeight: 800 }}
+																sx={{ position: 'absolute', top: -10, left: 10, bgcolor: '#0085db', color: '#fff', fontWeight: 800 }}
 															/>
 														)}
 														<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: isNegotiated ? 1 : 0 }}>
@@ -4481,7 +4727,7 @@ const ProcurementWorkflow = () => {
 																	{formatCurrency(currentPrice)}
 																</Typography>
 																<Typography variant="body2" sx={{ color: '#475569', fontWeight: 600 }}>
-																	{q.supplierName || 'Unknown Supplier'}
+																	{resolveQuoteSupplierName(q, selectedRequestForQuote) || 'Unknown Supplier'}
 																</Typography>
 
 																{/* CURRENT NEGOTIATED PRICE - IF EXISTS */}
@@ -4586,7 +4832,7 @@ const ProcurementWorkflow = () => {
 																		onClick={(e) => {
 																			e.stopPropagation();
 																			const fileUrl = typeof q.file === 'string'
-																					? `${API_BASE}/${q.file}`
+																				? `${API_BASE}/${q.file}`
 																				: URL.createObjectURL(q.file);
 																			window.open(fileUrl, '_blank');
 																		}}
@@ -4667,7 +4913,7 @@ const ProcurementWorkflow = () => {
 												</Typography>
 												<Grid container spacing={2}>
 													{/* Left: Original Quote Price */}
-													<Grid item xs={hasNegotiation ? 4 : 12}>
+													<Grid item xs={12} sm={hasNegotiation ? 4 : 12}>
 														<Box sx={{ textAlign: 'center', p: 1.5, bgcolor: 'white', borderRadius: '10px', border: '1px dashed #94a3b8' }}>
 															<Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600, display: 'block', mb: 0.5 }}>Original Quote</Typography>
 															<Typography variant="h6" sx={{ fontWeight: 800, color: '#475569', textDecoration: hasNegotiation ? 'line-through' : 'none' }}>
@@ -4676,9 +4922,9 @@ const ProcurementWorkflow = () => {
 														</Box>
 													</Grid>
 
-													{/* Middle/Right: Negotiation Steps */}
+													{/* Negotiation Steps */}
 													{hasNegotiation && (
-														<Grid item xs={8}>
+														<Grid item xs={12} sm={8}>
 															<Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
 																{negotiationSteps.map((step, sIdx) => {
 																	const stepPrice = parseFloat(step.negotiatedPrice);
@@ -4689,8 +4935,10 @@ const ProcurementWorkflow = () => {
 																	return (
 																		<Box key={sIdx} sx={{
 																			display: 'flex',
-																			alignItems: 'center',
+																			flexDirection: { xs: 'column', sm: 'row' },
+																			alignItems: { xs: 'flex-start', sm: 'center' },
 																			justifyContent: 'space-between',
+																			gap: { xs: 0.5, sm: 0 },
 																			p: 1,
 																			bgcolor: isLast ? '#dcfce7' : '#ffffff',
 																			borderRadius: '8px',
@@ -4704,7 +4952,7 @@ const ProcurementWorkflow = () => {
 																					"{step.remark || 'Price Negotiation'}"
 																				</Typography>
 																			</Box>
-																			<Box sx={{ textAlign: 'right' }}>
+																			<Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>  {/* ✅ mobile: left align */}
 																				<Typography variant="body2" sx={{ fontWeight: 900, color: isLast ? '#047857' : '#334155' }}>
 																					{formatCurrency(stepPrice)}
 																				</Typography>
@@ -4719,17 +4967,28 @@ const ProcurementWorkflow = () => {
 														</Grid>
 													)}
 
-													{/* Summary Badge if negotiated */}
+
+													{/* Summary Badge */}
 													{hasNegotiation && (
 														<Grid item xs={12} sx={{ mt: 1 }}>
-															<Box sx={{ p: 1.5, bgcolor: '#ecfdf5', borderRadius: '12px', border: '1px solid #10b981', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+															<Box sx={{
+																p: 1.5,
+																bgcolor: '#ecfdf5',
+																borderRadius: '12px',
+																border: '1px solid #10b981',
+																display: 'flex',
+																flexDirection: { xs: 'column', sm: 'row' },
+																justifyContent: 'space-between',
+																alignItems: { xs: 'flex-start', sm: 'center' },
+																gap: { xs: 1, sm: 0 }
+															}}>
 																<Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
 																	<KeyboardArrowDownIcon sx={{ color: '#059669' }} />
 																	<Typography variant="body2" sx={{ fontWeight: 800, color: '#065f46' }}>
 																		Total Savings Negotiated
 																	</Typography>
 																</Box>
-																<Box sx={{ textAlign: 'right' }}>
+																<Box sx={{ textAlign: { xs: 'left', sm: 'right' } }}>  {/* ✅ mobile: left align */}
 																	<Typography variant="h6" sx={{ fontWeight: 900, color: '#059669', lineHeight: 1 }}>
 																		{formatCurrency(saving)} ({savingPct}%)
 																	</Typography>
@@ -4750,17 +5009,36 @@ const ProcurementWorkflow = () => {
 									{/* ══════════════════════════════════════════ */}
 									{(() => {
 										const pr = selectedRequestForQuote;
-										const adminQuote = quoteEntries.find((_, idx) => idx === pr.adminSelectedQuoteIndex);
+										const adminQuote = (pr.adminSelectedQuoteIndex !== null && pr.adminSelectedQuoteIndex !== undefined)
+											? quoteEntries[Number(pr.adminSelectedQuoteIndex)]
+											: (() => {
+												const negotiatedPrice = parseFloat(
+													pr.ceoNegotiatedAmount ||
+													pr.accountsNegotiatedAmount ||
+													pr.managerNegotiatedAmount ||
+													pr.approverNegotiatedAmount || 0
+												);
+												const allPrices = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price) }));
+												const candidates = allPrices.filter(q => q.price >= negotiatedPrice).sort((a, b) => a.price - b.price);
+												const idx = candidates.length > 0 ? candidates[0].idx : (allPrices.sort((a, b) => a.price - b.price)[0]?.idx ?? 0);
+												return quoteEntries[idx];
+											})();
 										const historyList = [];
 
-										if (adminQuote) {
+										const parsePrice = (val) => parseFloat(String(val || 0).replace(/,/g, '')) || 0;
+
+										const itemName = pr.items?.[0]?.itemName || pr.items?.[0]?.itemDescription || 'Item';
+										if (pr.quoteDocument) {
 											historyList.push({
 												levelName: 'Admin',
-												action: `Uploaded & recommended ${adminQuote.quoteNumber}`,
-												reason: adminQuote.quote_remark || 'Selected based on initial review.',
+												action: `Upload quotes for "${itemName}"`,
+												reason: adminQuote?.quote_remark || 'Uploaded quotes for approval.',
 												color: '#1e40af'
 											});
 										}
+
+										// Running chain price - only ever changes when a level actually negotiates
+										let chainPrice = adminQuote ? parsePrice(adminQuote.price) : 0;
 
 										(pr.approvals || [])
 											.filter(a => a.status === 'APPROVED' || a.status === 'NEGOTIATED')
@@ -4768,15 +5046,12 @@ const ProcurementWorkflow = () => {
 												if (!pr.quoteUploadedAt) return false;
 												const uploadDate = new Date(pr.quoteUploadedAt);
 												const decisionDate = new Date(a.decidedAt || a.updatedAt);
-												// Only show Stage 2 (Quote) approvals/negotiations here
 												return decisionDate >= uploadDate && a.approvalLevel >= 1 && a.approvalLevel <= 5;
 											})
 											.sort((a, b) => new Date(a.decidedAt || a.createdAt) - new Date(b.decidedAt || b.createdAt))
 											.forEach(a => {
 												let levelName = '';
 												let matchedQuote = null;
-												let displayPrice = 0;
-												let isNegotiated = false;
 
 												const approverDisplayName = a.approver
 													? `${a.approver.firstName} ${a.approver.lastName}`
@@ -4784,38 +5059,95 @@ const ProcurementWorkflow = () => {
 
 												if (a.approvalLevel === 1) {
 													levelName = `Admin (${approverDisplayName})`;
-													matchedQuote = adminQuote;
-													displayPrice = matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.adminApprovedBy)
+														|| quoteEntries.find(q => q.quoteNumber === a.quoteNumber)
+														|| adminQuote;
 												} else if (a.approvalLevel === 2) {
 													levelName = `Selected Approver (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.approverApprovedBy);
-													displayPrice = matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 3) {
 													levelName = `Manager (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.managerApprovedBy);
-													displayPrice = matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 4) {
 													levelName = `Accounts (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.accountsApprovedBy);
-													displayPrice = matchedQuote?.accountsApprovedPrice || matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.accountsApprovedBy) || quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												} else if (a.approvalLevel === 5) {
 													levelName = `CEO (${approverDisplayName})`;
-													matchedQuote = quoteEntries.find(q => q.ceoApprovedBy);
-													displayPrice = matchedQuote?.ceoApprovedPrice || matchedQuote?.accountsApprovedPrice || matchedQuote?.managerApprovedPrice || matchedQuote?.approverApprovedPrice || matchedQuote?.price || 0;
+													matchedQuote = quoteEntries.find(q => q.ceoApprovedBy) || quoteEntries.find(q => q.accountsApprovedBy) || quoteEntries.find(q => q.managerApprovedBy) || quoteEntries.find(q => q.approverApprovedBy) || quoteEntries.find(q => q.adminApprovedBy) || adminQuote;
 												}
 
-												if (matchedQuote || a.status === 'NEGOTIATED') {
-													const originalPrice = matchedQuote ? parseFloat(matchedQuote.price) : 0;
-													const currentLevelPrice = a.status === 'NEGOTIATED' ? parseFloat(a.negotiatedPrice) : parseFloat(displayPrice);
-													const isNegotiated = a.status === 'NEGOTIATED' || (originalPrice > 0 && currentLevelPrice !== originalPrice);
+												if (!matchedQuote && a.status !== 'NEGOTIATED') return;
+
+												const quoteTag = matchedQuote ? ` • Quote #${matchedQuote.quoteNumber}` : '';
+												const previousPrice = chainPrice;
+
+												if (a.status === 'NEGOTIATED') {
+													// Skip if a corresponding APPROVED record exists for same approver+level (handled in APPROVED branch)
+													const hasApprovedRecord = (pr.approvals || []).some(
+														other => other.approverId === a.approverId && other.status === 'APPROVED'
+													);
+													if (hasApprovedRecord) return;
+
+													const negotiatedValue = parsePrice(a.negotiatedPrice);
 
 													historyList.push({
-														levelName: `${levelName}${matchedQuote ? ` • Quote #${matchedQuote.quoteNumber}` : ''}`,
-														action: a.status === 'NEGOTIATED' ? 'Negotiated Price' : (isNegotiated ? `Negotiated & Approved` : `Approved`),
-														quoteInfo: formatCurrency(currentLevelPrice),
-														reason: a.remark || 'No reason provided.',
-														color: a.status === 'NEGOTIATED' ? '#eab308' : (isNegotiated ? '#7c3aed' : '#10b981')
+														levelName: `${levelName}${quoteTag}`,
+														action: 'Selected quotes amount',
+														quoteInfo: formatCurrency(previousPrice),
+														reason: a.remark || 'Selected based on initial review.',
+														color: '#1e40af'
 													});
+
+													historyList.push({
+														levelName: `${levelName}${quoteTag}`,
+														action: 'Negotiated Price',
+														quoteInfo: `${formatCurrency(previousPrice)} to ${formatCurrency(negotiatedValue)}`,
+														reason: a.remark || 'Price Negotiation',
+														color: '#0085db'
+													});
+
+													chainPrice = negotiatedValue;
+												} else {
+													// APPROVED status - negotiation can be a separate NEGOTIATED row OR baked into this same row's negotiatedPrice
+													const negotiatedRecord = (pr.approvals || []).find(
+														other => other.approverId === a.approverId && other.status === 'NEGOTIATED'
+													);
+													const ownNegotiatedPrice = a.negotiatedPrice ? parsePrice(a.negotiatedPrice) : null;
+
+													const negotiatedValue = negotiatedRecord
+														? parsePrice(negotiatedRecord.negotiatedPrice)
+														: ownNegotiatedPrice;
+
+													const wasNegotiated = negotiatedValue !== null && negotiatedValue !== previousPrice;
+
+													if (wasNegotiated) {
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: 'Selected quotes amount',
+															quoteInfo: formatCurrency(previousPrice),
+															reason: a.remark || 'Selected based on initial review.',
+															color: '#1e40af'
+														});
+
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: a.approvalLevel === 1 ? 'Negotiated' : 'Negotiated & Approved',
+															quoteInfo: `${formatCurrency(previousPrice)} to ${formatCurrency(negotiatedValue)}`,
+															reason: a.remark || 'Approved at negotiated price.',
+															color: a.approvalLevel === 1 ? '#0085db' : '#7c3aed'
+														});
+
+														chainPrice = negotiatedValue;
+													} else {
+														historyList.push({
+															levelName: `${levelName}${quoteTag}`,
+															action: a.approvalLevel === 1 ? 'Selected quotes amount' : 'Approved',
+															quoteInfo: formatCurrency(chainPrice),
+															reason: a.remark || 'Approved.',
+															color: '#10b981'
+														});
+														// chainPrice unchanged - no negotiation happened
+													}
 												}
 											});
 
@@ -4871,7 +5203,10 @@ const ProcurementWorkflow = () => {
 										})()}
 										{user?.role?.toUpperCase() !== 'CEO' && (
 											<>
-												<Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+												<Box sx={{
+													display: 'flex', justifyContent: 'space-between', alignItems: isIphoneCompact ? 'flex-start' : 'center',
+													flexDirection: isIphoneCompact ? 'column' : 'row', gap: isIphoneCompact ? 1 : 0, mb: 1
+												}}>
 													<Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '1rem', color: '#1e293b' }}>
 														Approval Reason (Minimum 10 Characters)
 													</Typography>
@@ -4911,7 +5246,7 @@ const ProcurementWorkflow = () => {
 									{quoteEntries.map((entry, index) => {
 										const fileUrl =
 											typeof entry.file === 'string'
-																	? `${API_BASE}/${entry.file}`
+												? `${API_BASE}/${entry.file}`
 												: entry.file
 													? URL.createObjectURL(entry.file)
 													: null;
@@ -5066,12 +5401,33 @@ const ProcurementWorkflow = () => {
 				<DialogActions sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 1, px: 3, pb: 2 }}>
 					{/* Negotiated price hint shown only when the negotiated quote is selected */}
 					{quoteMode === 'approve' && selectedQuote && selectedRequestForQuote && (() => {
-						const prNeg = parseFloat(
-							selectedRequestForQuote.approverNegotiatedAmount ||
-							selectedRequestForQuote.managerNegotiatedAmount ||
-							selectedRequestForQuote.accountsNegotiatedAmount ||
-							selectedRequestForQuote.ceoNegotiatedAmount || 0
-						);
+						const roleUpper = user?.role?.toUpperCase();
+						const deptLower = (user?.department || '').toLowerCase();
+						const isAccountsDept = deptLower.includes('account') || deptLower.includes('finance');
+
+						let prNeg;
+						if (roleUpper === 'CEO') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.ceoNegotiatedAmount ||
+								selectedRequestForQuote.accountsNegotiatedAmount ||
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else if (isAccountsDept && roleUpper === 'MANAGER') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.accountsNegotiatedAmount ||
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else if (roleUpper === 'MANAGER') {
+							prNeg = parseFloat(
+								selectedRequestForQuote.managerNegotiatedAmount ||
+								selectedRequestForQuote.approverNegotiatedAmount || 0
+							);
+						} else {
+							prNeg = parseFloat(selectedRequestForQuote.approverNegotiatedAmount || 0);
+						}
+
 						if (!prNeg) return null;
 						// Find which quote index the negotiation belongs to
 						const allQPrices = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price), qNum: q.quoteNumber }));
@@ -5125,13 +5481,34 @@ const ProcurementWorkflow = () => {
 										}
 
 										const finalQuoteObj = quoteEntries.find(q => q.quoteNumber === finalQuoteChoice);
-										// Only use the PR-level negotiated price if the chosen quote is the one that was actually negotiated
-										const prNegotiatedPrice = parseFloat(
-											selectedRequestForQuote.approverNegotiatedAmount ||
-											selectedRequestForQuote.managerNegotiatedAmount ||
-											selectedRequestForQuote.accountsNegotiatedAmount ||
-											selectedRequestForQuote.ceoNegotiatedAmount || 0
-										) || null;
+										// Use THIS approver's own negotiated field first — never let an earlier level's
+										// negotiation amount override the current approver's own negotiation
+										const roleUpper = user?.role?.toUpperCase();
+										const deptLower = (user?.department || '').toLowerCase();
+										const isAccountsDept = deptLower.includes('account') || deptLower.includes('finance');
+
+										let prNegotiatedPrice;
+										if (roleUpper === 'CEO') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.ceoNegotiatedAmount ||
+												selectedRequestForQuote.accountsNegotiatedAmount ||
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else if (isAccountsDept && roleUpper === 'MANAGER') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.accountsNegotiatedAmount ||
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else if (roleUpper === 'MANAGER') {
+											prNegotiatedPrice = parseFloat(
+												selectedRequestForQuote.managerNegotiatedAmount ||
+												selectedRequestForQuote.approverNegotiatedAmount || 0
+											) || null;
+										} else {
+											prNegotiatedPrice = parseFloat(selectedRequestForQuote.approverNegotiatedAmount || 0) || null;
+										}
 										// Identify which quote index was negotiated
 										const allQs = quoteEntries.map((q, i) => ({ idx: i, price: parseFloat(q.price), qNum: q.quoteNumber }));
 										const negIdx2 = (selectedRequestForQuote.adminSelectedQuoteIndex !== null && selectedRequestForQuote.adminSelectedQuoteIndex !== undefined)
@@ -5287,18 +5664,59 @@ const ProcurementWorkflow = () => {
 							<Alert severity='warning' sx={{ mb: 2 }}>
 								Are you sure you want to delete this purchase request? This action cannot be undone.
 							</Alert>
+
 							<Typography variant='body2' color='textSecondary' gutterBottom>
-								<strong>PR Number:</strong> {requestToDelete.prNumber || `PR-${String(requestToDelete.id).padStart(4, '0')}`}
+								<strong>PR Number:</strong>{' '}
+								{requestToDelete.prNumber || `PR-${String(requestToDelete.id).padStart(4, '0')}`}
 							</Typography>
+
 							<Typography variant='body2' color='textSecondary' gutterBottom>
 								<strong>Department:</strong> {requestToDelete.department}
 							</Typography>
+
 							<Typography variant='body2' color='textSecondary' gutterBottom>
 								<strong>Status:</strong> {requestToDelete.status}
 							</Typography>
-							<Typography variant='body2' color='textSecondary' gutterBottom>
-								<strong>Total Amount:</strong> {formatCurrency(requestToDelete.totalAmount || 0)}
-							</Typography>
+
+							{/* Conditionally show amount based on status */}
+							{(() => {
+								const displayAmount = getDisplayAmount(requestToDelete);
+
+								if (displayAmount === null) return null;
+
+								// Label changes based on status
+								const label =
+									requestToDelete.status === 'QUOTE_APPROVED'
+										? 'Final Approved Amount'
+										: requestToDelete.status === 'QUOTE_PENDING'
+											? 'Approved Quote Amount'
+											: 'Total Amount';
+
+								return (
+									<Typography variant='body2' color='textSecondary' gutterBottom>
+										<strong>{label}:</strong> {formatCurrency(displayAmount)}
+									</Typography>
+								);
+							})()}
+
+							{/* Show who approved the amount for QUOTE_PENDING */}
+							{requestToDelete.status === 'QUOTE_PENDING' && (() => {
+								const approvals = requestToDelete.approvals || [];
+								const negotiated = [...approvals]
+									.reverse()
+									.find(a => a.negotiatedPrice !== null && a.negotiatedPrice !== undefined);
+
+								if (!negotiated) return null;
+
+								return (
+									<Typography variant='body2' color='textSecondary' gutterBottom>
+										<strong>Approved By:</strong>{' '}
+										{`${negotiated.approver.firstName} ${negotiated.approver.lastName}`}{' '}
+										({negotiated.approver.role})
+									</Typography>
+								);
+							})()}
+
 							{actionError && (
 								<Alert severity='error' sx={{ mt: 2 }}>
 									{actionError}
@@ -5322,6 +5740,33 @@ const ProcurementWorkflow = () => {
 					</Button>
 				</DialogActions>
 			</Dialog>
+
+			<Dialog open={permDeleteDialogOpen} onClose={() => setPermDeleteDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+				<DialogTitle sx={{ fontWeight: 700 }}>Permanently Delete Purchase Request</DialogTitle>
+				<DialogContent>
+					<Typography>
+						Are you sure you want to delete <strong>PR-{permDeleteId?.toString().padStart(4, '0')}</strong>? This cannot be undone.
+					</Typography>
+				</DialogContent>
+				<DialogActions sx={{ p: 2 }}>
+					<Button onClick={() => setPermDeleteDialogOpen(false)}>Cancel</Button>
+					<Button variant="contained" color="error" onClick={handleConfirmPermanentDelete}>Delete</Button>
+				</DialogActions>
+			</Dialog>
+
+			<Dialog open={deleteQuoteDialogOpen} onClose={() => setDeleteQuoteDialogOpen(false)} maxWidth="xs" fullWidth PaperProps={{ sx: { borderRadius: '16px' } }}>
+				<DialogTitle sx={{ fontWeight: 700 }}>Delete Quote</DialogTitle>
+				<DialogContent>
+					<Typography>
+						Are you sure you want to delete <strong>Quote #{quoteToDelete?.quoteNumber}</strong>?
+					</Typography>
+				</DialogContent>
+				<DialogActions sx={{ p: 2 }}>
+					<Button onClick={() => setDeleteQuoteDialogOpen(false)}>Cancel</Button>
+					<Button variant="contained" color="error" onClick={handleConfirmDeleteQuote}>Delete</Button>
+				</DialogActions>
+			</Dialog>
+
 
 			{/* Quote Upload Success Snackbar */}
 			<Snackbar
@@ -5525,118 +5970,118 @@ const ProcurementWorkflow = () => {
 
 													return (
 														<React.Fragment key={idx}>
-														<TableRow sx={{
-															opacity: thisQuoteRejectedByCeo ? 0.7 : 1,
-															bgcolor: thisQuoteSelectedByCeo ? 'rgba(16, 185, 129, 0.04)' : 'inherit',
-															borderLeft: thisQuoteSelectedByCeo ? '4px solid #10B981' : 'none'
-														}}>
-															<TableCell sx={{ fontWeight: 600, color: '#111827' }}>{idx + 1}</TableCell>
-															<TableCell>
-																<Typography variant="body2" sx={{ fontWeight: 600, color: '#1e40af' }}>
-																	{quote.supplierName || "-"}
-																</Typography>
-															</TableCell>
-															<TableCell align="right" sx={{ fontWeight: 500 }}>{formatCurrency(quote.price)}</TableCell>
-															<TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-																{(() => {
-																	const finalVal = quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice;
-																	if (finalVal && parseFloat(finalVal) !== parseFloat(quote.price)) {
-																		return (
-																			<Box>
-																				<Typography variant="body2" sx={{ textDecoration: 'line-through', color: '#9CA3AF', fontSize: '11px' }}>
-																					{formatCurrency(quote.price)}
-																				</Typography>
-																				<Typography variant="body2" sx={{ fontWeight: 800, color: '#16a34a', fontSize: '12px' }}>
-																					{formatCurrency(finalVal)}
-																				</Typography>
-																			</Box>
-																		);
-																	}
-																	return <Typography variant="body2" sx={{ color: '#6B7280', fontSize: '11px' }}>—</Typography>;
-																})()}
-															</TableCell>
-															<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-																<Chip
-																	label={managerStatus}
-																	size="small"
-																	variant="tonal"
-																	color={managerStatus === 'APPROVED' ? 'success' : managerStatus === 'REJECTED' ? 'error' : 'warning'}
-																	sx={{ fontWeight: 700, fontSize: '10px' }}
-																/>
-															</TableCell>
-															<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, maxWidth: 150 }}>
-																<Typography variant="body2" sx={{ fontSize: '11px', color: '#4B5563', whiteSpace: 'pre-wrap' }}>
-																	{managerReasons || "-"}
-																</Typography>
-															</TableCell>
-															<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-																<Chip
-																	label={accountsStatus}
-																	size="small"
-																	variant="tonal"
-																	color={accountsStatus === 'APPROVED' ? 'success' : accountsStatus === 'REJECTED' ? 'error' : 'warning'}
-																	sx={{ fontWeight: 700, fontSize: '10px' }}
-																/>
-															</TableCell>
-															<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, maxWidth: 150 }}>
-																<Typography variant="body2" sx={{ fontSize: '11px', color: '#4B5563', whiteSpace: 'pre-wrap' }}>
-																	{quote.accountsApprovalReason || "-"}
-																</Typography>
-															</TableCell>
-															<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-																<Stack direction="row" spacing={1} alignItems="center">
+															<TableRow sx={{
+																opacity: thisQuoteRejectedByCeo ? 0.7 : 1,
+																bgcolor: thisQuoteSelectedByCeo ? 'rgba(16, 185, 129, 0.04)' : 'inherit',
+																borderLeft: thisQuoteSelectedByCeo ? '4px solid #10B981' : 'none'
+															}}>
+																<TableCell sx={{ fontWeight: 600, color: '#111827' }}>{idx + 1}</TableCell>
+																<TableCell>
+																	<Typography variant="body2" sx={{ fontWeight: 600, color: '#1e40af' }}>
+																		{resolveQuoteSupplierName(quote, selectedRequest) || "-"}
+																	</Typography>
+																</TableCell>
+																<TableCell align="right" sx={{ fontWeight: 500 }}>{formatCurrency(quote.price)}</TableCell>
+																<TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+																	{(() => {
+																		const finalVal = quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice;
+																		if (finalVal && parseFloat(finalVal) !== parseFloat(quote.price)) {
+																			return (
+																				<Box>
+																					<Typography variant="body2" sx={{ textDecoration: 'line-through', color: '#9CA3AF', fontSize: '11px' }}>
+																						{formatCurrency(quote.price)}
+																					</Typography>
+																					<Typography variant="body2" sx={{ fontWeight: 800, color: '#16a34a', fontSize: '12px' }}>
+																						{formatCurrency(finalVal)}
+																					</Typography>
+																				</Box>
+																			);
+																		}
+																		return <Typography variant="body2" sx={{ color: '#6B7280', fontSize: '11px' }}>—</Typography>;
+																	})()}
+																</TableCell>
+																<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
 																	<Chip
-																		label={ceoStatus}
+																		label={managerStatus}
 																		size="small"
-																		color={ceoColor}
+																		variant="tonal"
+																		color={managerStatus === 'APPROVED' ? 'success' : managerStatus === 'REJECTED' ? 'error' : 'warning'}
 																		sx={{ fontWeight: 700, fontSize: '10px' }}
 																	/>
-																	{quote.file && (
-																		<Tooltip title="View Document">
-																			<IconButton
-																				size="small"
-																				href={`${API_BASE}/${quote.file}`}
-																				target="_blank"
-																				sx={{ color: '#1e40af', p: 0.5 }}
-																			>
-																				<VisibilityIcon sx={{ fontSize: 18 }} />
-																			</IconButton>
-																		</Tooltip>
-																	)}
-																</Stack>
-															</TableCell>
-															<TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
-																<IconButton size="small" onClick={() => setExpandedVendorQuoteIdx(isQuoteExpanded ? null : idx)}>
-																	{isQuoteExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
-																</IconButton>
-															</TableCell>
-														</TableRow>
-														<TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
-															<TableCell colSpan={4} sx={{ py: 0 }}>
-																<Collapse in={isQuoteExpanded} timeout="auto" unmountOnExit>
-																	<Box sx={{ p: 1.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', mb: 1 }}>
-																		<Typography variant="caption" sx={{ fontWeight: 700, color: '#1e293b' }}>Quote No: {quote.quoteNumber || `Quote #${idx + 1}`}</Typography>
-																		<Box sx={{ mt: 1, display: 'grid', gap: 1 }}>
-																			<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Final Price:</strong> {quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice ? formatCurrency(quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice) : '-'}</Typography>
-																			<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Manager:</strong> {managerStatus} {managerReasons ? `- ${managerReasons}` : ''}</Typography>
-																			<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Accounts:</strong> {accountsStatus} {quote.accountsApprovalReason ? `- ${quote.accountsApprovalReason}` : ''}</Typography>
-																			<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>CEO:</strong> {ceoStatus}</Typography>
-																			{quote.file && (
-																				<Button
+																</TableCell>
+																<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, maxWidth: 150 }}>
+																	<Typography variant="body2" sx={{ fontSize: '11px', color: '#4B5563', whiteSpace: 'pre-wrap' }}>
+																		{managerReasons || "-"}
+																	</Typography>
+																</TableCell>
+																<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+																	<Chip
+																		label={accountsStatus}
+																		size="small"
+																		variant="tonal"
+																		color={accountsStatus === 'APPROVED' ? 'success' : accountsStatus === 'REJECTED' ? 'error' : 'warning'}
+																		sx={{ fontWeight: 700, fontSize: '10px' }}
+																	/>
+																</TableCell>
+																<TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, maxWidth: 150 }}>
+																	<Typography variant="body2" sx={{ fontSize: '11px', color: '#4B5563', whiteSpace: 'pre-wrap' }}>
+																		{quote.accountsApprovalReason || "-"}
+																	</Typography>
+																</TableCell>
+																<TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+																	<Stack direction="row" spacing={1} alignItems="center">
+																		<Chip
+																			label={ceoStatus}
+																			size="small"
+																			color={ceoColor}
+																			sx={{ fontWeight: 700, fontSize: '10px' }}
+																		/>
+																		{quote.file && (
+																			<Tooltip title="View Document">
+																				<IconButton
 																					size="small"
-																					variant="outlined"
 																					href={`${API_BASE}/${quote.file}`}
 																					target="_blank"
-																					sx={{ width: 'fit-content', textTransform: 'none' }}
+																					sx={{ color: '#1e40af', p: 0.5 }}
 																				>
-																					View Document
-																				</Button>
-																			)}
+																					<VisibilityIcon sx={{ fontSize: 18 }} />
+																				</IconButton>
+																			</Tooltip>
+																		)}
+																	</Stack>
+																</TableCell>
+																<TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 0.5 }}>
+																	<IconButton size="small" onClick={() => setExpandedVendorQuoteIdx(isQuoteExpanded ? null : idx)}>
+																		{isQuoteExpanded ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+																	</IconButton>
+																</TableCell>
+															</TableRow>
+															<TableRow sx={{ display: { xs: 'table-row', md: 'none' } }}>
+																<TableCell colSpan={4} sx={{ py: 0 }}>
+																	<Collapse in={isQuoteExpanded} timeout="auto" unmountOnExit>
+																		<Box sx={{ p: 1.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', mb: 1 }}>
+																			<Typography variant="caption" sx={{ fontWeight: 700, color: '#1e293b' }}>Quote No: {quote.quoteNumber || `Quote #${idx + 1}`}</Typography>
+																			<Box sx={{ mt: 1, display: 'grid', gap: 1 }}>
+																				<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Final Price:</strong> {quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice ? formatCurrency(quote.ceoApprovedPrice || quote.accountsApprovedPrice || quote.managerApprovedPrice || quote.approverApprovedPrice) : '-'}</Typography>
+																				<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Manager:</strong> {managerStatus} {managerReasons ? `- ${managerReasons}` : ''}</Typography>
+																				<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>Accounts:</strong> {accountsStatus} {quote.accountsApprovalReason ? `- ${quote.accountsApprovalReason}` : ''}</Typography>
+																				<Typography variant="body2" sx={{ fontSize: '12px' }}><strong>CEO:</strong> {ceoStatus}</Typography>
+																				{quote.file && (
+																					<Button
+																						size="small"
+																						variant="outlined"
+																						href={`${API_BASE}/${quote.file}`}
+																						target="_blank"
+																						sx={{ width: 'fit-content', textTransform: 'none' }}
+																					>
+																						View Document
+																					</Button>
+																				)}
+																			</Box>
 																		</Box>
-																	</Box>
-																</Collapse>
-															</TableCell>
-														</TableRow>
+																	</Collapse>
+																</TableCell>
+															</TableRow>
 														</React.Fragment>
 													);
 												})}
@@ -5717,21 +6162,43 @@ const ProcurementWorkflow = () => {
 														const saved = qPrice - lowestNegotiated;
 														const savedPct = qPrice > 0 ? Math.abs((saved / qPrice) * 100).toFixed(1) : 0;
 														return (
-															<Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1, p: 1.5, bgcolor: '#fef3c7', borderRadius: '8px', border: '1px solid #fbbf24' }}>
+															<Box key={idx} sx={{
+																display: 'flex',
+																alignItems: isIphoneCompact ? 'flex-start' : 'center',
+																flexDirection: isIphoneCompact ? 'column' : 'row',
+																gap: 1.5,
+																mb: 1,
+																p: 1.5,
+																bgcolor: '#fef3c7',
+																borderRadius: '8px',
+																border: '1px solid #fbbf24'
+															}}>
 																<Box sx={{ minWidth: 110 }}>
 																	<Typography variant="caption" sx={{ fontWeight: 700, color: '#92400e' }}>
 																		Quote {idx + 1} ⭐ {q.supplier ? `(${q.supplier})` : ''} — Negotiated
 																	</Typography>
-																	<Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', textDecoration: 'line-through', opacity: 0.6 }}>{formatCurrency(qPrice)}</Typography>
+																	<Typography variant="body2" sx={{ fontWeight: 800, color: '#1e293b', textDecoration: 'line-through', opacity: 0.6 }}>
+																		{formatCurrency(qPrice)}
+																	</Typography>
 																</Box>
+
 																<Box sx={{ flex: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
 																	<Typography sx={{ color: '#94a3b8', fontSize: '1.1rem' }}>→</Typography>
-																	<Typography variant="body2" sx={{ fontWeight: 800, color: '#c2410c', fontSize: '1.05rem' }}>{formatCurrency(lowestNegotiated)}</Typography>
+																	<Typography variant="body2" sx={{ fontWeight: 800, color: '#c2410c', fontSize: '1.05rem' }}>
+																		{formatCurrency(lowestNegotiated)}
+																	</Typography>
 																</Box>
+
 																<Chip
 																	label={saved > 0 ? `Saved ₹${Math.abs(saved).toFixed(0)} (${savedPct}%)` : 'Same price'}
 																	size="small"
-																	sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, fontSize: '0.72rem' }}
+																	sx={{
+																		bgcolor: '#dcfce7',
+																		color: '#166534',
+																		fontWeight: 700,
+																		fontSize: '0.72rem',
+																		alignSelf: isIphoneCompact ? 'flex-start' : 'center'
+																	}}
 																/>
 															</Box>
 														);
@@ -5838,7 +6305,7 @@ const ProcurementWorkflow = () => {
 													<Button
 														variant="outlined"
 														size="small"
-																		href={`${API_BASE}/${q.file}`}
+														href={`${API_BASE}/${q.file}`}
 														target="_blank"
 														rel="noopener noreferrer"
 														sx={{ mt: 1, textTransform: "none" }}
@@ -6315,7 +6782,7 @@ const ProcurementWorkflow = () => {
 												</Typography>
 												<Box
 													component="img"
-														src={`${API_BASE}/${selectedApprovalRequest.items[0]?.purchaseImage}`}
+													src={`${API_BASE}/${selectedApprovalRequest.items[0]?.purchaseImage}`}
 													alt="Item"
 													sx={{
 														width: '100%',
@@ -6325,7 +6792,7 @@ const ProcurementWorkflow = () => {
 														boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
 														cursor: 'pointer'
 													}}
-														onClick={() => window.open(`${API_BASE}/${selectedApprovalRequest.items[0]?.purchaseImage}`, '_blank')}
+													onClick={() => window.open(`${API_BASE}/${selectedApprovalRequest.items[0]?.purchaseImage}`, '_blank')}
 												/>
 											</Box>
 										) : (
@@ -6462,7 +6929,7 @@ const ProcurementWorkflow = () => {
 						const selPrice = parseFloat(String(selEntry.approverApprovedPrice || selEntry.price || 0).replace(/,/g, ''));
 						return (
 							<Typography variant="body2" sx={{ fontWeight: 600, color: '#475569', mt: 0.5 }}>
-								{selectedQuote} — {selEntry.supplierName || 'Unknown Supplier'} — ₹{selPrice.toLocaleString()}
+								{selectedQuote} — {resolveQuoteSupplierName(selEntry, selectedRequestForQuote) || 'Unknown Supplier'} — ₹{selPrice.toLocaleString()}
 							</Typography>
 						);
 					})()}
@@ -6476,11 +6943,11 @@ const ProcurementWorkflow = () => {
 							{negotiationPR?.items?.map((item, idx) => (
 								<Box key={idx} sx={{ p: 2, bgcolor: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
 									<Typography variant="body2" sx={{ fontWeight: 700, mb: 1 }}>{item.itemDescription || item.itemName}</Typography>
-									<Grid container spacing={2} alignItems="center">
-										<Grid item xs={6}>
+									<Grid container spacing={2} alignItems={isIphoneCompact ? 'flex-start' : 'center'} flexDirection={isIphoneCompact ? 'column' : 'row'} gap={isIphoneCompact ? 1 : 0}>
+										<Grid item xs={isIphoneCompact ? 12 : 6}>
 											<Typography variant="caption" color="textSecondary">Original: ₹{(() => { const unitPrice = parseFloat(item.unitPrice) || 0; const qty = parseFloat(item.quantity) || 1; const itemTotal = unitPrice * qty; if (itemTotal > 0) return itemTotal.toFixed(2); const cnt = negotiationPR?.items?.length || 1; const selEntry = quoteEntries.find(q => q.quoteNumber === selectedQuote); const basePrice = parseFloat(String(selEntry?.approverApprovedPrice || selEntry?.price || negotiationPR?.quotePrice || 0).replace(/,/g, '')); return (basePrice / cnt).toFixed(2); })()}</Typography>
 										</Grid>
-										<Grid item xs={6}>
+										<Grid item xs={isIphoneCompact ? 12 : 6}>
 											<TextField
 												fullWidth
 												size="small"
@@ -6528,6 +6995,8 @@ const ProcurementWorkflow = () => {
 					</Button>
 				</DialogActions>
 			</Dialog>
+
+			<PRanalytics />
 
 			<Snackbar
 				open={snackbar.open}

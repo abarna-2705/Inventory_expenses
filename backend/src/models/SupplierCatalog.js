@@ -83,6 +83,77 @@ const SupplierCatalog = sequelize.define('SupplierCatalog', {
     defaultValue: true,
     field: 'is_available',
   },
+  isRefilled: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'is_refilled',
+  },
+  returnPolicy: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'return_policy',
+  },
+  returnPolicyDays: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    field: 'return_policy_days',
+  },
+  expectedDeliveryDays: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    field: 'expected_delivery_days',
+  },
+  cashOnDelivery: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'cash_on_delivery',
+  },
+  warranty: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
+  warrantyValue: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    field: 'warranty_value',
+  },
+  warrantyUnit: {
+    type: DataTypes.ENUM('DAY', 'MONTH', 'YEAR'),
+    allowNull: true,
+    field: 'warranty_unit',
+  },
+  // Stored as JSON text, exposed as an array e.g. ["WALL MOUNT FREE", "3 Years REPLACEMENT Warranty"]
+  termsAndConditions: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    field: 'terms_and_conditions',
+    get() {
+      const raw = this.getDataValue('termsAndConditions');
+      if (!raw) return [];
+      try { return JSON.parse(raw); } catch { return []; }
+    },
+    set(value) {
+      this.setDataValue('termsAndConditions', Array.isArray(value) ? JSON.stringify(value) : JSON.stringify([]));
+    },
+  },
+  // Stored as JSON text, exposed as an array e.g. ["50% advance, 50% on delivery"]
+  paymentTerms: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    field: 'payment_terms',
+    get() {
+      const raw = this.getDataValue('paymentTerms');
+      if (!raw) return [];
+      try { return JSON.parse(raw); } catch { return []; }
+    },
+    set(value) {
+      this.setDataValue('paymentTerms', Array.isArray(value) ? JSON.stringify(value) : JSON.stringify([]));
+    },
+  },
 }, {
   tableName: 'supplier_catalog',
   timestamps: true,

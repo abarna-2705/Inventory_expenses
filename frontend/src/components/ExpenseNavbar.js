@@ -35,10 +35,14 @@ import {
   Notifications as NotificationsIcon,
   ExpandLess,
   ExpandMore,
-  Search as SearchIcon
+  Search as SearchIcon,
+  AddCircleOutline,
+  FiberManualRecord
 } from '@mui/icons-material';
+import { ReactComponent as MakeMyTripIcon } from '../assets/makemytrip-svgrepo-com.svg';
+import { ReactComponent as MakeMyTripHoverIcon } from '../assets/hover_makemytrip.svg';
 import { FiCheckCircle, FiTrash2 } from 'react-icons/fi';
-import { X } from 'lucide-react';
+import { ReceiptIndianRupee, X } from 'lucide-react';
 
 import {
   LayoutDashboard,
@@ -63,8 +67,13 @@ import {
   Mail
 } from 'lucide-react';
 import { logout } from '../store/slices/authSlice';
+import { expensesNavbarAPI } from '../services/api';
 import { fetchNotifications, markNotificationRead } from '../store/slices/notificationsSlice';
 import { useThemeMode } from '../theme/ThemeContext';
+import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
+import TrainIcon from '@mui/icons-material/Train';
+import HotelIcon from '@mui/icons-material/Hotel';
+import { canAccessExpenses, canAccessInventory } from '../utils/moduleAccess';
 
 const drawerWidth = 290;
 
@@ -93,6 +102,8 @@ const ExpenseNavbar = () => {
   const [bookingRequestOpen, setBookingRequestOpen] = useState(false);
   const [assetsDetailsOpen, setAssetsDetailsOpen] = useState(location.pathname.startsWith('/inventory/assets_details'));
 
+  const API_Image = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
+
   useEffect(() => {
     if (!user?.id) return;
 
@@ -103,6 +114,28 @@ const ExpenseNavbar = () => {
 
     return () => clearInterval(intervalId);
   }, [dispatch, user?.id]);
+
+  const [statusCounts, setStatusCounts] = useState({ pending: 0, returned: 0, onHold: 0 });
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const fetchStatusCounts = async () => {
+      try {
+        const res = await expensesNavbarAPI.getStatusCounts();
+        if (res?.data?.success) {
+          setStatusCounts(res.data.data);
+        }
+      } catch (err) {
+        console.error('Failed to fetch expense status counts:', err);
+      }
+    };
+
+    fetchStatusCounts();
+    const countsIntervalId = setInterval(fetchStatusCounts, 60000);
+
+    return () => clearInterval(countsIntervalId);
+  }, [user?.id]);
 
   const handleProfileMenuOpen = () => {
     setShowProfileDropdown(!showProfileDropdown);
@@ -116,6 +149,25 @@ const ExpenseNavbar = () => {
       ['MANAGER', 'STAFF'].includes(user?.role) &&
       user?.department === 'Operations'
     );
+
+  const hasInventoryModule = canAccessInventory(user);
+  const hasExpensesModule = canAccessExpenses(user);
+  const isCeo = String(user?.role || '').toUpperCase() === 'CEO';
+  const showBothModuleToggle = (hasInventoryModule && hasExpensesModule) || isCeo;
+
+  const expenseRoutes = [
+    '/expenses',
+    '/expenses_dashboard', '/create_expenses', '/draft_expenses', '/sheet_expenses',
+    '/returned_expenses', '/pending_expenses', '/on_hold_expenses', '/rejected_expenses', '/expense_req_details',
+    '/view_expenses', '/deleted_expenses', '/petty_cash', '/approval_management', '/expense_users', '/my_expenses', '/approved_expenses',
+    '/edit_expenses', '/image_extract_expenses', '/review_expenses', '/add_expenses', '/expense_request',
+    '/renewal_plan_expenses', '/server_plan_expenses', '/travel_expenses_req', '/advance_request',
+    '/travel_req_details', '/advance_req_details', '/accommodation_req_details', '/create_accommodation_req', '/make_my_trip_acc'
+  ];
+
+  const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
+    new URLSearchParams(location.search).get('module') === 'expenses' ||
+    location.state?.module === 'expenses';
 
   const handleMenuClose = () => {
     setAnchorEl(null);
@@ -143,6 +195,88 @@ const ExpenseNavbar = () => {
     if (!notification.isRead) {
       dispatch(markNotificationRead(notification.id));
     }
+  };
+
+
+
+  const getNotificationRoute = (notification) => {
+    const entityType = notification?.entityType;
+    const title = notification?.title?.toLowerCase() || '';
+    const message = notification?.message?.toLowerCase() || '';
+    const text = `${title} ${message}`;
+
+    // Expense Permission Requests
+    if (
+      entityType === 'ExpensePermissionRequest' ||
+      entityType === 'EXPENSE_PERMISSION_REQUEST' ||
+      text.includes('expense access') ||
+      text.includes('expense permission')
+    ) {
+      return '/expense_permission_requests';
+    }
+
+    // Travel Requests
+
+    if (entityType === 'TravelRequest' || entityType === 'travelRequest') return '/travel_req_details';
+    // Accommodation Requests
+    if (entityType === 'AccommodationRequest' || entityType === 'accommodationRequest') return '/accommodation_req_details';
+    // Advance Requests
+    if (entityType === 'AdvanceRequest' || entityType === 'advanceRequest') return '/advance_req_details';
+    // Expense notification title/message based routing
+    if (text.includes('expense returned') || text.includes('returned the expense')) return '/returned_expenses';
+    if (text.includes('expense deleted') || text.includes('deleted an expense')) return '/deleted_expenses';
+    if (text.includes('expense fully approved') || (text.includes('fully approved') && text.includes('expense'))) return '/approved_expenses';
+    if (
+      text.includes('expense approval update') ||
+      text.includes('approved by') ||
+      (text.includes('approval') && text.includes('updated'))
+    ) {
+      return '/pending_expenses';
+    }
+    if (text.includes('expense approval needed') || (text.includes('approval needed') && text.includes('expense'))) return '/view_expenses';
+    if (
+      text.includes('new expense submitted') ||
+      text.includes('new expense submited') ||
+      text.includes('expense submitted') ||
+      text.includes('submitted an expense')
+    ) {
+      return '/view_expenses';
+    }
+    // Purchase Requests
+    if (
+      entityType === 'purchaseRequest' ||
+      entityType === 'purchase_request' ||
+      entityType === 'PURCHASE_REQUEST'
+    ) return '/procurement?tab=requests';
+    // Purchase Orders
+    if (
+      entityType === 'purchaseOrder' ||
+      entityType === 'purchaseOrders' ||
+      entityType === 'purchase_order'
+    ) return '/procurement?tab=orders';
+    // Invoices
+    if (entityType === 'invoices' || entityType === 'invoice') return '/invoices/view';
+    // Payments
+    if (entityType === 'payment') return '/payments';
+    // Fallback from title / message keywords
+    if (title.includes('travel') || message.includes('travel request')) return '/travel_req_details';
+    if (title.includes('accommodation') || message.includes('accommodation')) return '/accommodation_req_details';
+    if (title.includes('advance') || message.includes('advance request')) return '/advance_req_details';
+    if (title.includes('petty cash') || message.includes('petty cash')) return '/petty_cash';
+    if (title.includes('expense') || message.includes('expense')) return '/view_expenses';
+    if (title.includes('purchase order') || message.includes('purchase order')) return '/procurement?tab=orders';
+    if (title.includes('purchase request') || message.includes('purchase request')) return '/procurement?tab=requests';
+    if (title.includes('invoice')) return '/invoices/view';
+    if (title.includes('payment')) return '/payments';
+    return null;
+  };
+
+  const navigateFromNotificationTitle = (notification) => {
+    const route = getNotificationRoute(notification);
+    if (!route) return;
+    handleNotificationClick(notification);
+    handleNotificationsClose();
+    navigate(route);
   };
 
   const handleClearNotification = (e, notificationId) => {
@@ -176,36 +310,53 @@ const ExpenseNavbar = () => {
       text: 'Expenses Request',
       icon: <IndianRupee {...iconProps} />,
       children: [
-        { text: 'Advance Request', path: '/advance_req_details' },
-        {
-          text: 'Booking Request',
-          icon: <Plane {...iconProps} />,
-          children: [
-            { text: 'Travel Booking', path: '/travel_req_details' },
-            { text: 'Accommodation Booking', path: '/accommodation_req_details' },
-          ]
-        },
+        { text: 'Create Request', icon: <Plane {...iconProps} />, path: '/expense_request' },
+        { text: 'Booking Details', icon: <CreditCard {...iconProps} />, path: '/expense_req_details' },
+        // { text: 'Advance Request', icon: <CreditCard {...iconProps} />, path: '/advance_req_details' },
+        // {
+        //   text: 'Booking Request',
+        //   icon: <Plane {...iconProps} />,
+        //   children: [
+        //     { text: 'Travel Booking', icon: <TrainIcon />, path: '/travel_req_details' },
+        //     { text: 'Accommodation Booking', icon: <HotelIcon />, path: '/accommodation_req_details' },
+        //   ]
+        // },
+        { text: 'MakeMy Trip Acc', path: '/make_my_trip_acc' },
       ]
     },
-    {
-      text: 'Create Expenses',
-      icon: <FileText {...iconProps} />,
-      path: '/image_extract_expenses',
-      roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'],
-      children: [
-        { text: 'Expense Scanner', path: '/image_extract_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-        // { text: 'Renewal Plan', path: '/renewal_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-        // { text: 'Server Plan', path: '/server_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
-      ]
-    },
-    { text: 'Approved Expenses', icon: <PlusCircle {...iconProps} />, path: '/approved_expenses', roles: ['CEO', 'MANAGER', 'STAFF', 'ADMIN'] },
-    { text: 'Draft Expenses', icon: <FileText {...iconProps} />, path: '/draft_expenses', roles: ['MANAGER', 'STAFF','CEO','ADMIN'] },
-    { text: 'Returned Expenses', icon: <RotateCcw {...iconProps} />, path: '/returned_expenses', roles: ['MANAGER', 'STAFF'] },
+    // {
+    //   text: 'Create Expenses',
+    //   icon: <AddCircleOutline {...iconProps} />,
+    //   path: '/image_extract_expenses',
+    //   roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'],
+    //   children: [
+    //     { text: 'Expense Scanner', icon: <SearchIcon {...iconProps} />, path: '/image_extract_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //     // { text: 'Renewal Plan', icon: <RotateCcw {...iconProps} />, path: '/renewal_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //     // { text: 'Server Plan', icon: <Timer {...iconProps} />, path: '/server_plan_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    //   ]
+    // },
+    { text: 'Create Expenses', icon: <AddCircleOutline {...iconProps} />, path: '/image_extract_expenses', roles: ['CEO', 'MANAGER', 'STAFF', 'ADMIN'] },
+    { text: 'Approved Expenses', icon: <CheckCircleOutline {...iconProps} />, path: '/approved_expenses', roles: ['CEO', 'MANAGER', 'STAFF', 'ADMIN'] },
+    { text: 'Expense Overview', icon: <FileText {...iconProps} />, path: '/sheet_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    { text: 'Draft Expenses', icon: <FileText {...iconProps} />, path: '/draft_expenses', roles: ['MANAGER', 'STAFF', 'CEO', 'ADMIN'] },
+    { text: 'Returned Expenses', icon: <RotateCcw {...iconProps} />, path: '/returned_expenses', roles: ['MANAGER', 'STAFF', 'CEO'] },
     { text: 'Pending Expenses', icon: <Clock {...iconProps} />, path: '/pending_expenses', roles: ['MANAGER', 'STAFF', 'CEO'] },
     { text: 'On Hold Expenses', icon: <Timer {...iconProps} />, path: '/on_hold_expenses' },
+    { text: 'Rejected Expenses', icon: <X {...iconProps} />, path: '/rejected_expenses' },
     { text: 'View Expenses', icon: <Eye {...iconProps} />, path: '/view_expenses' },
     { text: 'Deleted Expenses', icon: <Trash2 {...iconProps} />, path: '/deleted_expenses', roles: ['ADMIN', 'MANAGER', 'CEO', 'STAFF'] },
-    { text: 'Petty Cash', icon: <IndianRupee {...iconProps} />, path: '/petty_cash', roles: ['ADMIN', 'CEO'] },
+    { text: 'Petty Cash', icon: <ReceiptIndianRupee {...iconProps} />, path: '/petty_cash', roles: ['ADMIN', 'CEO'] },
+    { text: 'Approval Management', icon: <SlidersHorizontal {...iconProps} />, path: '/approval_management', roles: ['CEO'] },
+    ...(
+      !hasInventoryModule
+        ? [{ text: 'Raise Permission', icon: <AddCircleOutline {...iconProps} />, path: '/raise_permission?module=INVENTORY', roles: ['CEO', 'ADMIN', 'MANAGER', 'STAFF'] }]
+        : []
+    ),
+    ...(
+      user?.role === 'CEO'
+        ? [{ text: 'Expense Permissions', icon: <SlidersHorizontal {...iconProps} />, path: '/expense_permission_requests?module=expenses' }]
+        : []
+    ),
   ];
 
   const normalizedRole = user?.role ? user.role.toUpperCase() : null;
@@ -244,10 +395,10 @@ const ExpenseNavbar = () => {
             ? location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(item.path))
             : false;
           const hasActiveChild = item.children?.some((child) => location.pathname === child.path);
-          const isExpanded = item.text === 'Create Expenses' ? createExpensesOpen : 
-                            item.text === 'Expenses Request' ? expensesRequestOpen :
-                            item.text === 'Booking Request' ? bookingRequestOpen :
-                            false;
+          const isExpanded = item.text === 'Create Expenses' ? createExpensesOpen :
+            item.text === 'Expenses Request' ? expensesRequestOpen :
+              item.text === 'Booking Request' ? bookingRequestOpen :
+                false;
 
           return (
             <React.Fragment key={item.text}>
@@ -288,18 +439,38 @@ const ExpenseNavbar = () => {
                     }
                   }}
                 >
-                  <ListItemIcon sx={{ color: 'inherit', minWidth: '40px' }}>
+                  <ListItemIcon sx={{ color: 'inherit', minWidth: '37px' }}>
                     {React.cloneElement(item.icon, { size: 22, strokeWidth: selected ? 2.5 : 2 })}
                   </ListItemIcon>
                   <ListItemText
                     primary={item.text.toUpperCase()}
                     primaryTypographyProps={{
                       fontWeight: selected ? 700 : 500,
-                      fontSize: '15px',
+                      fontSize: '14px',
                       color: 'inherit',
                       fontFamily: "'Plus Jakarta Sans', sans-serif"
                     }}
                   />
+                  {!!item.badgeCount && (
+                    <Box
+                      sx={{
+                        bgcolor: selected ? 'rgba(255,255,255,0.25)' : '#FA896B',
+                        color: selected ? '#fff' : '#fff',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        minWidth: 20,
+                        height: 20,
+                        borderRadius: '10px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        px: 0.7,
+                        ml: 1,
+                      }}
+                    >
+                      {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                    </Box>
+                  )}
                   {item.children && (isExpanded ? <ExpandLess /> : <ExpandMore />)}
                 </ListItemButton>
               </ListItem>
@@ -308,104 +479,115 @@ const ExpenseNavbar = () => {
                 <Collapse in={isExpanded} timeout="auto" unmountOnExit>
                   <List component="div" disablePadding sx={{ mx: '16px' }}>
                     {item.children
-                      .filter(child => !child.roles || child.roles.some(role => role === normalizedRole))
-                        .map((child) => {
-                          const childSelected = location.pathname === child.path;
-                          const hasChildNested = child.children && child.children.length > 0;
-                          const isChildExpanded = child.text === 'Booking Request' ? bookingRequestOpen : false;
+                      .filter(child => {
+                        if (child.text === 'MakeMy Trip Acc') {
+                          const role = user?.role?.toUpperCase();
+                          const dept = (user?.department || '').toLowerCase();
+                          return role === 'CEO' || (['MANAGER', 'STAFF'].includes(role) && dept === 'accounts') || role === 'ADMIN';
+                        }
+                        return !child.roles || child.roles.some(role => role === normalizedRole);
+                      })
+                      .map((child) => {
+                        const childSelected = location.pathname === child.path;
+                        const hasChildNested = child.children && child.children.length > 0;
+                        const isChildExpanded = child.text === 'Booking Request' ? bookingRequestOpen : false;
 
-                          return (
-                            <React.Fragment key={child.text}>
-                              <ListItemButton
-                                selected={childSelected}
-                                onClick={() => {
-                                  if (hasChildNested) {
-                                    if (child.text === 'Booking Request') {
-                                      setBookingRequestOpen(!bookingRequestOpen);
-                                    }
-                                  } else {
-                                    navigate(child.path);
-                                    if (isMobile) setMobileOpen(false);
+                        return (
+                          <React.Fragment key={child.text}>
+                            <ListItemButton
+                              selected={childSelected}
+                              onClick={() => {
+                                if (hasChildNested) {
+                                  if (child.text === 'Booking Request') {
+                                    setBookingRequestOpen(!bookingRequestOpen);
                                   }
+                                } else {
+                                  navigate(child.path);
+                                  if (isMobile) setMobileOpen(false);
+                                }
+                              }}
+                              sx={{
+                                pl: 4,
+                                borderRadius: '12px',
+                                mb: '4px',
+                                color: childSelected ? '#2A3547' : '#2A3547',
+                                bgcolor: childSelected ? '#3d5af1' : 'transparent',
+                                '&.Mui-selected': {
+                                  bgcolor: '#3d5af1',
+                                  color: '#fff',
+                                  '&:hover': { bgcolor: '#1e40af' }
+                                },
+                                '&:hover': {
+                                  bgcolor: childSelected ? '#1e40af' : '#F3F4F6',
+                                }
+                              }}
+                            >
+                              <ListItemIcon sx={{ color: 'inherit', minWidth: '32px' }}>
+                                {child.text === 'MakeMy Trip Acc' ? (
+                                  childSelected
+                                    ? <MakeMyTripHoverIcon style={{ width: 18, height: 18 }} />
+                                    : <MakeMyTripIcon style={{ width: 18, height: 18 }} />
+                                ) : child.icon
+                                  ? React.cloneElement(child.icon, { size: 18 })
+                                  : <FiberManualRecord sx={{ fontSize: 10, color: childSelected ? '#3d5af1' : '#bdbdbd' }} />}
+                              </ListItemIcon>
+                              <ListItemText
+                                primary={child.text}
+                                primaryTypographyProps={{
+                                  fontSize: '14px',
+                                  fontWeight: childSelected ? 600 : 400,
+                                  fontFamily: "'Plus Jakarta Sans', sans-serif"
                                 }}
-                                sx={{
-                                  pl: 4,
-                                  borderRadius: '12px',
-                                  mb: '4px',
-                                  color: childSelected ? '#2A3547' : '#2A3547',
-                                  bgcolor: childSelected ? '#3d5af1' : 'transparent',
-                                  '&.Mui-selected': {
-                                    bgcolor: '#3d5af1',
-                                    color: '#fff',
-                                    '&:hover': { bgcolor: '#1e40af' }
-                                  },
-                                  '&:hover': {
-                                    bgcolor: childSelected ? '#1e40af' : '#F3F4F6',
-                                  }
-                                }}
-                              >
-                                {child.icon && (
-                                  <ListItemIcon sx={{ color: 'inherit', minWidth: '32px' }}>
-                                    {React.cloneElement(child.icon, { size: 18 })}
-                                  </ListItemIcon>
-                                )}
-                                <ListItemText
-                                  primary={child.text}
-                                  primaryTypographyProps={{
-                                    fontSize: '14px',
-                                    fontWeight: childSelected ? 600 : 400,
-                                    fontFamily: "'Plus Jakarta Sans', sans-serif"
-                                  }}
-                                />
-                                {hasChildNested && (isChildExpanded ? <ExpandLess /> : <ExpandMore />)}
-                              </ListItemButton>
+                              />
+                              {hasChildNested && (isChildExpanded ? <ExpandLess /> : <ExpandMore />)}
+                            </ListItemButton>
 
-                              {hasChildNested && (
-                                <Collapse in={isChildExpanded} timeout="auto" unmountOnExit>
-                                  <List component="div" disablePadding sx={{ ml: 4 }}>
-                                    {child.children.map((nestedChild) => {
-                                      const nestedSelected = location.pathname === nestedChild.path;
-                                      return (
-                                        <ListItemButton
-                                          key={nestedChild.text}
-                                          selected={nestedSelected}
-                                          onClick={() => {
-                                            navigate(nestedChild.path);
-                                            if (isMobile) setMobileOpen(false);
+                            {hasChildNested && (
+                              <Collapse in={isChildExpanded} timeout="auto" unmountOnExit>
+                                <List component="div" disablePadding sx={{ ml: 4 }}>
+                                  {child.children.map((nestedChild) => {
+                                    const nestedSelected = location.pathname === nestedChild.path;
+                                    return (
+                                      <ListItemButton
+                                        key={nestedChild.text}
+                                        selected={nestedSelected}
+                                        onClick={() => {
+                                          navigate(nestedChild.path);
+                                          if (isMobile) setMobileOpen(false);
+                                        }}
+                                        sx={{
+                                          pl: 4,
+                                          borderRadius: '12px',
+                                          mb: '4px',
+                                          color: nestedSelected ? '#2A3547' : '#2A3547',
+                                          bgcolor: nestedSelected ? '#3d5af1' : 'transparent',
+                                          '&.Mui-selected': {
+                                            bgcolor: '#3d5af1',
+                                            color: '#fff',
+                                            '&:hover': { bgcolor: '#1e40af' }
+                                          },
+                                          '&:hover': {
+                                            bgcolor: nestedSelected ? '#1e40af' : '#F3F4F6',
+                                          }
+                                        }}
+                                      >
+                                        <ListItemText
+                                          primary={nestedChild.text}
+                                          primaryTypographyProps={{
+                                            fontSize: '13px',
+                                            fontWeight: nestedSelected ? 600 : 400,
+                                            fontFamily: "'Plus Jakarta Sans', sans-serif"
                                           }}
-                                          sx={{
-                                            pl: 4,
-                                            borderRadius: '12px',
-                                            mb: '4px',
-                                            color: nestedSelected ? '#2A3547' : '#2A3547',
-                                            bgcolor: nestedSelected ? '#3d5af1' : 'transparent',
-                                            '&.Mui-selected': {
-                                              bgcolor: '#3d5af1',
-                                              color: '#fff',
-                                              '&:hover': { bgcolor: '#1e40af' }
-                                            },
-                                            '&:hover': {
-                                              bgcolor: nestedSelected ? '#1e40af' : '#F3F4F6',
-                                            }
-                                          }}
-                                        >
-                                          <ListItemText
-                                            primary={nestedChild.text}
-                                            primaryTypographyProps={{
-                                              fontSize: '13px',
-                                              fontWeight: nestedSelected ? 600 : 400,
-                                              fontFamily: "'Plus Jakarta Sans', sans-serif"
-                                            }}
-                                          />
-                                        </ListItemButton>
-                                      );
-                                    })}
-                                  </List>
-                                </Collapse>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
+                                        />
+                                      </ListItemButton>
+                                    );
+                                  })}
+                                </List>
+                              </Collapse>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
                   </List>
                 </Collapse>
               )}
@@ -419,7 +601,7 @@ const ExpenseNavbar = () => {
           <div className="flex items-center gap-3">
             <div className="w-[40px] h-[40px] rounded-full overflow-hidden flex-shrink-0 bg-white shadow-sm flex items-center justify-center font-bold text-gray-500">
               {user?.profileImage ? (
-                <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
               ) : (
                 <img src="https://i.ibb.co/6nd5hBf/user-1.jpg" alt="Profile" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
               )}
@@ -443,7 +625,7 @@ const ExpenseNavbar = () => {
         position="fixed"
         elevation={0}
         sx={{
-          zIndex: (muiTheme) => muiTheme.zIndex.drawer + 50,
+          zIndex: (muiTheme) => muiTheme.zIndex.drawer - 1,
           width: { md: `calc(100% - ${drawerWidth}px)` },
           ml: { md: `${drawerWidth}px` },
           px: { xs: '12px', lg: '16px' },
@@ -487,32 +669,26 @@ const ExpenseNavbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             {/* App Toggle */}
             <div className="flex items-center mr-2 bg-[#F2F6FA] rounded-full p-1 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users', '/my_expenses', '/approved_expenses', '/image_extract_expenses'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path)) ||
-                  new URLSearchParams(location.search).get('module') === 'expenses' ||
-                  location.state?.module === 'expenses';
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Inventory
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
-                    >
-                      Expenses
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Inventory
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]' : 'text-[#5A6A85] hover:text-[#2A3547]'}`}
+                  >
+                    Expenses
+                  </button>
+                </>
+              ) : (
+                <span className="px-4 py-1.5 rounded-full text-[14px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] bg-white text-[#5D87FF] shadow-[0px_2px_4px_rgba(0,0,0,0.05)]">
+                  {hasExpensesModule ? 'Expenses' : 'Inventory'}
+                </span>
+              )}
             </div>
 
             <div className="relative">
@@ -557,8 +733,8 @@ const ExpenseNavbar = () => {
                   <div className="fixed inset-0 z-40" onClick={handleNotificationsClose}></div>
                   <div className="absolute right-0 top-full mt-[12px] w-[360px] bg-white rounded-[16px] border border-[#EAEFF4] shadow-[0px_4px_18px_0px_rgba(47,43,61,0.05)] z-50 p-2 transform origin-top-right transition-all">
                     <div className="flex items-center justify-between px-4 py-2 mb-2">
-                       <h3 className="text-[18px] font-[600] text-[#2A3547] font-['Plus_Jakarta_Sans',sans-serif]">Notifications</h3>
-                       <button onClick={handleNotificationsClose} className="text-[#5A6A85] hover:text-[#FA896B] p-1 rounded-full"><X size={18} /></button>
+                      <h3 className="text-[18px] font-[600] text-[#2A3547] font-['Plus_Jakarta_Sans',sans-serif]">Notifications</h3>
+                      <button onClick={handleNotificationsClose} className="text-[#5A6A85] hover:text-[#FA896B] p-1 rounded-full"><X size={18} /></button>
                     </div>
                     <div className="max-h-[380px] overflow-y-auto">
                       {(() => {
@@ -574,34 +750,49 @@ const ExpenseNavbar = () => {
                         return visibleNotifications.map(n => {
                           const isExpanded = expandedNotificationId === n.id;
                           return (
-                            <div 
-                              key={n.id} 
-                              onClick={() => setExpandedNotificationId(isExpanded ? null : n.id)} 
+                            <div
+                              key={n.id}
+                              onClick={() => setExpandedNotificationId(isExpanded ? null : n.id)}
                               className={`p-4 rounded-xl mb-1 cursor-pointer transition-all ${!n.isRead || isExpanded ? 'bg-[#ECF2FF]/50 border border-[#D1E1FF]' : 'hover:bg-gray-50 border border-transparent'}`}
                             >
                               <div className="flex items-start justify-between gap-3">
                                 <div className="flex-1 min-w-0">
-                                  <p className="text-[14px] font-bold text-[#1E293B] leading-snug">{n.title}</p>
+                                  <p
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigateFromNotificationTitle(n);
+                                    }}
+                                    style={{ textDecoration: 'underline' }}
+                                    className="text-[14px] font-bold text-[#1E293B] leading-snug"
+                                  >
+                                    {n.title}
+                                  </p>
                                   <p className={`text-[13px] text-[#64748B] mt-1.5 leading-relaxed ${isExpanded ? 'whitespace-normal' : 'truncate'}`}>
                                     {n.message}
                                   </p>
                                 </div>
-                                <div className="text-[#94A3B8] shrink-0 mt-0.5">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedNotificationId(isExpanded ? null : n.id);
+                                  }}
+                                  className="text-[#94A3B8] shrink-0 mt-0.5"
+                                >
                                   {isExpanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
-                                </div>
+                                </button>
                               </div>
                               {isExpanded && (
                                 <div className="flex flex-row gap-3 mt-3 pt-3 border-t border-[#D1E1FF]/50">
                                   {!n.isRead && (
-                                    <button 
-                                      onClick={(e) => { e.stopPropagation(); handleNotificationClick(n); }} 
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); handleNotificationClick(n); }}
                                       className="text-[11px] font-black uppercase tracking-wider text-[#0085db] hover:underline"
                                     >
                                       Mark as Read
                                     </button>
                                   )}
-                                  <button 
-                                    onClick={(e) => { e.stopPropagation(); handleClearNotification(e, n.id); }} 
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleClearNotification(e, n.id); }}
                                     className="text-[11px] font-black uppercase tracking-wider text-[#EF4444] hover:underline"
                                   >
                                     Hide
@@ -612,6 +803,20 @@ const ExpenseNavbar = () => {
                           );
                         });
                       })()}
+                    </div>
+                    <div className="px-4 mt-3 mb-2 flex items-center gap-2">
+                      <button
+                        onClick={() => navigate('/all-notifications?module=expenses')}
+                        className="flex-1 border border-[#5D87FF] text-[#5D87FF] rounded-full py-[8px] text-[13px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] hover:bg-[#F2F6FA] transition-colors text-center"
+                      >
+                        See All
+                      </button>
+                      <button
+                        onClick={handleClearAll}
+                        className="flex-1 bg-gray-50 text-[#5A6A85] border border-[#EAEFF4] rounded-full py-[8px] text-[13px] font-[600] font-['Plus_Jakarta_Sans',sans-serif] hover:bg-gray-100 transition-colors text-center"
+                      >
+                        Clear All
+                      </button>
                     </div>
                   </div>
                 </>
@@ -626,7 +831,7 @@ const ExpenseNavbar = () => {
               >
                 <div className="w-[42px] h-[42px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                   {user?.profileImage ? (
-                    <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                    <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-lg">
                       {user?.firstName?.charAt(0).toUpperCase() || 'U'}
@@ -654,7 +859,7 @@ const ExpenseNavbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-xl uppercase font-['Plus_Jakarta_Sans',sans-serif]">
                               {user?.firstName?.charAt(0) || 'U'}
@@ -683,7 +888,7 @@ const ExpenseNavbar = () => {
                       <button
                         onClick={() => {
                           setShowProfileDropdown(false);
-                          navigate('/settings');
+                          navigate('/profile');
                         }}
                         className="w-full flex items-center gap-3 px-3 py-2.5 rounded-[8px] text-[#5A6A85] hover:bg-[#F2F6FA] hover:text-spike-primary transition-all font-['Plus_Jakarta_Sans',sans-serif]"
                       >
@@ -712,12 +917,12 @@ const ExpenseNavbar = () => {
         </Box>
 
         {/* Mobile Header Toolbar */}
-        <Toolbar 
-          sx={{ 
-            display: { xs: 'flex', md: 'none' }, 
-            justifyContent: 'space-between', 
-            bgcolor: 'white', 
-            borderRadius: '12px', 
+        <Toolbar
+          sx={{
+            display: { xs: 'flex', md: 'none' },
+            justifyContent: 'space-between',
+            bgcolor: 'white',
+            borderRadius: '12px',
             mt: 5,
             mx: 1,
             boxShadow: '0px 2px 10px rgba(0,0,0,0.05)',
@@ -734,12 +939,12 @@ const ExpenseNavbar = () => {
             >
               <MenuIcon />
             </IconButton>
-            <Typography 
-              variant="h6" 
-              noWrap 
-              sx={{ 
-                fontWeight: 800, 
-                color: '#2A3547', 
+            <Typography
+              variant="h6"
+              noWrap
+              sx={{
+                fontWeight: 800,
+                color: '#2A3547',
                 fontSize: '1.1rem',
                 fontFamily: "'Plus Jakarta Sans', sans-serif"
               }}
@@ -751,43 +956,39 @@ const ExpenseNavbar = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             {/* App Toggle (Mobile) */}
             <div className="flex items-center bg-[#F2F6FA] rounded-full p-0.5 border border-[#EAEFF4]">
-              {(() => {
-                const expenseRoutes = [
-                  '/expenses_dashboard', '/create_expenses', '/draft_expenses',
-                  '/returned_expenses', '/pending_expenses', '/on_hold_expenses',
-                  '/view_expenses', '/deleted_expenses', '/petty_cash', '/expense_users', '/my_expenses', '/approved_expenses', '/image_extract_expenses'
-                ];
-                const isExpensesPage = expenseRoutes.some(path => location.pathname.startsWith(path));
-                return (
-                  <>
-                    <button
-                      onClick={() => navigate('/dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Inv
-                    </button>
-                    <button
-                      onClick={() => navigate('/expenses_dashboard')}
-                      className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
-                    >
-                      Exp
-                    </button>
-                  </>
-                );
-              })()}
+              {showBothModuleToggle ? (
+                <>
+                  <button
+                    onClick={() => navigate('/dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${!isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Inv
+                  </button>
+                  <button
+                    onClick={() => navigate('/expenses_dashboard')}
+                    className={`px-3 py-1 rounded-full text-[12px] font-[600] transition-all ${isExpensesPage ? 'bg-white text-[#5D87FF] shadow-sm' : 'text-[#5A6A85]'}`}
+                  >
+                    Exp
+                  </button>
+                </>
+              ) : (
+                <span className="px-3 py-1 rounded-full text-[12px] font-[600] bg-white text-[#5D87FF] shadow-sm">
+                  {hasExpensesModule ? 'Exp' : 'Inv'}
+                </span>
+              )}
             </div>
-            
+
             <div className="relative">
               <IconButton color="inherit" onClick={handleNotificationsToggle} sx={{ color: '#5A6A85' }}>
-                <Badge 
-                  badgeContent={notifications.filter(n => !n.isRead && ['expense', 'petty', 'spend', 'travel', 'accommodation', 'booking'].some(key => n.title?.toLowerCase().includes(key) || n.message?.toLowerCase().includes(key))).length} 
-                  color="error" 
+                <Badge
+                  badgeContent={notifications.filter(n => !n.isRead && ['expense', 'petty', 'spend', 'travel', 'accommodation', 'booking'].some(key => n.title?.toLowerCase().includes(key) || n.message?.toLowerCase().includes(key))).length}
+                  color="error"
                   sx={{ '& .MuiBadge-badge': { fontSize: '10px', height: '16px', minWidth: '16px' } }}
                 >
                   <NotificationsIcon />
                 </Badge>
               </IconButton>
-              
+
               {/* Inline Tailwind Dropdown Menu (Mobile) */}
               {notificationsOpen && (
                 <>
@@ -836,27 +1037,43 @@ const ExpenseNavbar = () => {
                               <div
                                 key={notification.id}
                                 onClick={() => setExpandedNotificationId(isExpanded ? null : notification.id)}
-                                className={`px-[12px] py-[10px] rounded-[8px] mb-[4px] cursor-pointer transition-all ${
-                                  isExpanded || !notification.isRead ? 'bg-[#ECF2FF]' : 'hover:bg-[#F9FAFB]'
-                                }`}
+                                className={`px-[12px] py-[10px] rounded-[8px] mb-[4px] cursor-pointer transition-all ${isExpanded || !notification.isRead ? 'bg-[#ECF2FF]' : 'hover:bg-[#F9FAFB]'
+                                  }`}
                               >
                                 <div className="flex items-start w-full gap-3">
                                   <div className="w-[36px] h-[36px] rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: bgColor, color: iconColor }}>
-                                     {isEvent && <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-[18px] h-[18px]"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5" /></svg>}
-                                     {isLaunch && <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-[18px] h-[18px]"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" /></svg>}
+                                    {isEvent && <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-[18px] h-[18px]"><path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5" /></svg>}
+                                    {isLaunch && <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="w-[18px] h-[18px]"><path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" /></svg>}
                                   </div>
                                   <div className="flex-1 min-w-0 pr-1">
-                                    <h4 className={`text-[14px] font-[600] text-[#2A3547] ${isExpanded ? '' : 'truncate'}`}>{notification.title}</h4>
+                                    <h4
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        navigateFromNotificationTitle(notification);
+                                      }}
+                                      className={`text-[14px] font-[600] text-[#2A3547] ${isExpanded ? '' : 'truncate'}`}
+                                    >
+                                      {notification.title}
+                                    </h4>
                                     <p className={`text-[12px] text-[#5A6A85] ${isExpanded ? 'whitespace-normal' : 'truncate'}`}>{notification.message}</p>
                                     {isExpanded && (
-                                       <div className="flex flex-row gap-3 mt-2 pt-2 border-t border-[#EAEFF4]">
-                                          {!notification.isRead && (
-                                            <button onClick={(e) => { e.stopPropagation(); handleNotificationClick(notification); }} className="text-[12px] font-[600] text-[#5D87FF] hover:underline">Read</button>
-                                          )}
-                                          <button onClick={(e) => { e.stopPropagation(); handleClearNotification(e, notification.id); }} className="text-[12px] font-[600] text-[#FA896B] hover:underline">Clear</button>
-                                       </div>
+                                      <div className="flex flex-row gap-3 mt-2 pt-2 border-t border-[#EAEFF4]">
+                                        {!notification.isRead && (
+                                          <button onClick={(e) => { e.stopPropagation(); handleNotificationClick(notification); }} className="text-[12px] font-[600] text-[#5D87FF] hover:underline">Read</button>
+                                        )}
+                                        <button onClick={(e) => { e.stopPropagation(); handleClearNotification(e, notification.id); }} className="text-[12px] font-[600] text-[#FA896B] hover:underline">Clear</button>
+                                      </div>
                                     )}
                                   </div>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpandedNotificationId(isExpanded ? null : notification.id);
+                                    }}
+                                    className="text-[#94A3B8] shrink-0 mt-0.5"
+                                  >
+                                    {isExpanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
+                                  </button>
                                 </div>
                               </div>
                             );
@@ -865,8 +1082,8 @@ const ExpenseNavbar = () => {
                       );
                     })()}
                     <div className="px-4 mt-2 mb-1 flex items-center gap-2">
-                       <button onClick={() => navigate('/all-notifications?module=expenses')} className="flex-1 border border-[#5D87FF] text-[#5D87FF] rounded-full py-[6px] text-[12px] font-[600] hover:bg-[#F2F6FA]">All</button>
-                       <button onClick={handleClearAll} className="flex-1 bg-gray-50 text-[#5A6A85] border border-[#EAEFF4] rounded-full py-[6px] text-[12px] font-[600] hover:bg-gray-100">Clear</button>
+                      <button onClick={() => navigate('/all-notifications?module=expenses')} className="flex-1 border border-[#5D87FF] text-[#5D87FF] rounded-full py-[6px] text-[12px] font-[600] hover:bg-[#F2F6FA]">See All</button>
+                      <button onClick={handleClearAll} className="flex-1 bg-gray-50 text-[#5A6A85] border border-[#EAEFF4] rounded-full py-[6px] text-[12px] font-[600] hover:bg-gray-100">Clear All</button>
                     </div>
                   </div>
                 </>
@@ -875,10 +1092,10 @@ const ExpenseNavbar = () => {
 
             {/* Profile Avatar (Mobile) */}
             <div className="relative">
-              <Avatar 
-                  onClick={handleProfileMenuOpen}
-                  src={user?.profileImage} 
-                  sx={{ width: 32, height: 32, cursor: 'pointer', border: '1px solid #EAEFF4' }}
+              <Avatar
+                onClick={handleProfileMenuOpen}
+                src={user?.profileImage}
+                sx={{ width: 32, height: 32, cursor: 'pointer', border: '1px solid #EAEFF4' }}
               />
 
               {/* Inline Tailwind Profile Dropdown (Mobile) */}
@@ -891,7 +1108,7 @@ const ExpenseNavbar = () => {
                       <div className="flex items-center gap-3">
                         <div className="w-[45px] h-[45px] rounded-full overflow-hidden flex items-center justify-center bg-gray-100 border border-[#EAEFF4]">
                           {user?.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
+                            <img src={`${API_Image}/${user.profileImage}`} alt="Profile" className="w-full h-full object-cover" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center bg-[#ECF2FF] text-[#5D87FF] font-bold text-xl uppercase font-['Plus_Jakarta_Sans',sans-serif]">
                               {user?.firstName?.charAt(0) || 'U'}
@@ -1093,7 +1310,18 @@ const ExpenseNavbar = () => {
                           const bgColor = isEvent ? '#E8F7FF' : isSettings ? '#F2F6FA' : '#FDEDE8';
 
                           return (
-                            <div key={notification.id} className={`flex items-start justify-between gap-4 p-6 ${i !== group.items.length - 1 ? 'border-b border-[#EAEFF4]' : ''} hover:bg-[#F9FAFB] transition-colors relative`}>
+                            <div
+                              key={notification.id}
+                              className={`flex items-start justify-between gap-4 p-6 ${i !== group.items.length - 1 ? 'border-b border-[#EAEFF4]' : ''} hover:bg-[#F9FAFB] transition-colors relative ${getNotificationRoute(notification) ? 'cursor-pointer' : ''}`}
+                              onClick={() => {
+                                const route = getNotificationRoute(notification);
+                                if (route) {
+                                  handleNotificationClick(notification);
+                                  handleCloseAllNotifications();
+                                  navigate(route);
+                                }
+                              }}
+                            >
 
                               {/* Unread indicator line */}
                               {!notification.isRead && (

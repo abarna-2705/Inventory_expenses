@@ -181,15 +181,25 @@ const AssetsUsers = () => {
         }
     };
 
-    const handleDeleteUser = async (id) => {
-        if (window.confirm('Are you sure you want to delete this user?')) {
-            try {
-                await api.delete(`/assets/deleteUsers/${id}`);
-                alert('User deleted successfully');
-                fetchUsers();
-            } catch (error) {
-                console.error('Error deleting user:', error);
-            }
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [userToDelete, setUserToDelete] = useState(null);
+
+    const handleDeleteUser = (id) => {
+        setUserToDelete(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const confirmDeleteUser = async () => {
+        if (!userToDelete) return;
+        try {
+            await api.delete(`/assets/deleteUsers/${userToDelete}`);
+            alert('User deleted successfully');
+            fetchUsers();
+        } catch (error) {
+            console.error('Error deleting user:', error);
+        } finally {
+            setDeleteConfirmOpen(false);
+            setUserToDelete(null);
         }
     };
 
@@ -227,10 +237,10 @@ const AssetsUsers = () => {
                 <TableContainer component={Paper}>
                     <Table sx={{ minWidth: 650 }}>
                         <TableHead sx={{
-    background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
-    '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
-}}>
-    <TableRow>
+                            background: 'linear-gradient(90deg, #1e40af 0%, #3b82f6 100%)',
+                            '& th': { color: 'white !important', fontWeight: '700 !important', backgroundColor: 'transparent !important' }
+                        }}>
+                            <TableRow>
                                 <TableCell>Name</TableCell>
                                 <TableCell>Department</TableCell>
                                 <TableCell>Email</TableCell>
@@ -385,6 +395,18 @@ const AssetsUsers = () => {
                         <Button onClick={handleSaveUser} variant="contained" color="primary">
                             {isEditMode ? 'Update User' : 'Save User'}
                         </Button>
+                    </DialogActions>
+                </Dialog>
+
+                {/* Delete Confirmation Dialog */}
+                <Dialog open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)} maxWidth="xs" fullWidth>
+                    <DialogTitle>Confirm Delete</DialogTitle>
+                    <DialogContent>
+                        <Typography>Are you sure you want to delete this user?</Typography>
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => setDeleteConfirmOpen(false)} color="inherit">Cancel</Button>
+                        <Button onClick={confirmDeleteUser} variant="contained" color="error">Delete</Button>
                     </DialogActions>
                 </Dialog>
 

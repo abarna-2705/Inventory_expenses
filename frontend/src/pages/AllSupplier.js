@@ -18,12 +18,14 @@ import {
     TableBody,
     TableCell,
     TableContainer,
+    Menu,
     TableHead,
     Stack, Snackbar, Collapse, Pagination, MenuItem, Select,
     TableRow,
     TextField,
     Tooltip,
     Typography,
+    useMediaQuery,
 } from '@mui/material';
 import {
     CheckCircle as CheckCircleIcon,
@@ -36,21 +38,41 @@ import {
     Visibility as VisibilityIcon,
     Close as CloseIcon,
     CloudUpload as UploadIcon,
+    PendingActions as PendingActionsIcon,
+    Sort as SortIcon,
 } from '@mui/icons-material';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForever';
 import { ChevronDown } from 'lucide-react';
-import { fetchSuppliers, deleteSupplier, permanentDeleteSupplier, approveSupplier, clearError, fetchPoItems, fetchSupplierCategories } from '../store/slices/supplierSlice';
+import { fetchSuppliers, deleteSupplier, permanentDeleteSupplier, approveSupplier, sendSupplierPendingReason, clearError, fetchPoItems, fetchSupplierCategories } from '../store/slices/supplierSlice';
 import InputAdornment from '@mui/material/InputAdornment';
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import AddIcon from '@mui/icons-material/Add';
 import { useNavigate } from 'react-router-dom';
+import { supplierAPI } from '../services/api';
+import {
+    Bar,
+    BarChart,
+    CartesianGrid,
+    Cell,
+    ResponsiveContainer,
+    Tooltip as ReTooltip,
+    XAxis,
+    YAxis,
+} from 'recharts';
+
+const ANALYTICS_COLORS = ['#1E96FF', '#22C55E', '#F59E0B', '#8B5CF6', '#EF4444', '#14B8A6', '#F97316', '#0EA5E9'];
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const AllSupplier = () => {
     const dispatch = useDispatch();
     const { suppliers, error, pagination, poItems, supplierCategories } = useSelector((state) => state.suppliers);
     const { user } = useSelector((state) => state.auth);
     const navigate = useNavigate();
+    const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false);
+    const [supplierToDeactivate, setSupplierToDeactivate] = useState(null);
+    const [isDeactivating, setIsDeactivating] = useState(false);
 
     const supplierList = useMemo(() => (Array.isArray(suppliers) ? suppliers : []), [suppliers]);
 
@@ -62,24 +84,39 @@ const AllSupplier = () => {
     const [formError, setFormError] = useState(null);
     const [open, setOpen] = useState(false);
     const [selectedSupplier, setSelectedSupplier] = useState(null);
+    const [analyticsSuppliers, setAnalyticsSuppliers] = useState([]);
     const [selectedItemId, setSelectedItemId] = useState('');
     const [selectedCategoryId, setSelectedCategoryId] = useState('');
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
     const [expandedId, setExpandedId] = useState(null);
     const [permanentDeleteDialogOpen, setPermanentDeleteDialogOpen] = useState(false);
     const [supplierToDelete, setSupplierToDelete] = useState(null);
+    const [pendingReasonDialogOpen, setPendingReasonDialogOpen] = useState(false);
+    const [pendingReasonSupplier, setPendingReasonSupplier] = useState(null);
+    const [pendingReasonText, setPendingReasonText] = useState('');
+    const [pendingReasonError, setPendingReasonError] = useState(null);
     const dropdownRef = React.useRef(null);
     const categoryDropdownRef = React.useRef(null);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+
+    const [sortAnchorEl, setSortAnchorEl] = useState(null);
+    const [sortBy, setSortBy] = useState('createdAt');
+    const [sortOrder, setSortOrder] = useState('DESC');
+
+    const handleSortMenuOpen = (e) => setSortAnchorEl(e.currentTarget);
+    const handleSortMenuClose = () => setSortAnchorEl(null);
+    const handleSortSelect = (field) => { setSortBy(field); setPage(1); handleSortMenuClose(); };
+    const handleOrderToggle = (order) => { setSortOrder(order); setPage(1); handleSortMenuClose(); };
 
     const buildQuery = useCallback(() => {
         const params = {
             page: page,
             limit: itemsPerPage,
             active: showInactive ? 'false' : 'true',
-            sortBy: 'name',
-            sortOrder: 'ASC'
+            sortBy: sortBy,
+            sortOrder: sortOrder
         };
         const trimmedSearch = searchTerm.trim();
         if (trimmedSearch) {
@@ -92,7 +129,7 @@ const AllSupplier = () => {
             params.categoryId = selectedCategoryId;
         }
         return params;
-    }, [page, rowsPerPage, showInactive, searchTerm, selectedItemId, selectedCategoryId]);
+    }, [page, rowsPerPage, showInactive, searchTerm, selectedItemId, selectedCategoryId, sortBy, sortOrder]);
 
     const refreshSuppliers = useCallback(() => {
         dispatch(fetchSuppliers(buildQuery()));
@@ -101,6 +138,37 @@ const AllSupplier = () => {
     useEffect(() => {
         refreshSuppliers();
     }, [refreshSuppliers]);
+
+    useEffect(() => {
+        let isActive = true;
+
+        const fetchSupplierAnalytics = async () => {
+            try {
+                const response = await supplierAPI.getSuppliers({
+                    ...buildQuery(),
+                    page: 1,
+                    limit: 1000,
+                });
+
+                if (!isActive) {
+                    return;
+                }
+
+                const analyticsRows = response?.data?.data?.suppliers;
+                setAnalyticsSuppliers(Array.isArray(analyticsRows) ? analyticsRows : []);
+            } catch (analyticsError) {
+                if (isActive) {
+                    setAnalyticsSuppliers([]);
+                }
+            }
+        };
+
+        fetchSupplierAnalytics();
+
+        return () => {
+            isActive = false;
+        };
+    }, [buildQuery]);
 
     useEffect(() => {
         dispatch(fetchPoItems());
@@ -113,6 +181,7 @@ const AllSupplier = () => {
 
     const CEOuser = user && user.role === 'CEO';
     const canApprove = CEOuser || (user && user.role === 'FinanceManager');
+    const canEditPendingReason = user && ['ADMIN', 'CEO'].includes(user.role);
     const API_BASE = process.env.REACT_APP_IMAGE_URL || 'https://api.inventory.indianrailwayads.com';
 
     const handleChangePage = (event, newPage) => {
@@ -133,6 +202,10 @@ const AllSupplier = () => {
         setShowInactive(event.target.checked);
         setPage(1);
     };
+
+    useEffect(() => {
+        setPage(1);
+    }, [sortBy, sortOrder]);
 
     useEffect(() => {
         const handleClickOutside = (event) => {
@@ -293,12 +366,16 @@ const AllSupplier = () => {
         }
     };
 
-    const handleDeleteSupplier = async (id) => {
-        const confirmDelete = window.confirm('Deactivate this supplier? They will no longer appear in active lists.');
-        if (!confirmDelete) {
-            return;
-        }
+    const handleDeleteSupplier = (id) => {
+        const supplier = supplierList.find((s) => (s.id || s._id) === id);
+        setSupplierToDeactivate(supplier || { id });
+        setDeactivateDialogOpen(true);
+    };
 
+    const handleConfirmDeactivate = async () => {
+        if (!supplierToDeactivate) return;
+        const id = supplierToDeactivate.id || supplierToDeactivate._id;
+        setIsDeactivating(true);
         try {
             await dispatch(deleteSupplier(id)).unwrap();
             setSnackbar({ open: true, message: 'Supplier deactivated successfully!', severity: 'success' });
@@ -306,7 +383,16 @@ const AllSupplier = () => {
         } catch (err) {
             setFormError(typeof err === 'string' ? err : 'Failed to deactivate supplier.');
             setSnackbar({ open: true, message: 'Failed to deactivate supplier.', severity: 'error' });
+        } finally {
+            setIsDeactivating(false);
+            setDeactivateDialogOpen(false);
+            setSupplierToDeactivate(null);
         }
+    };
+
+    const handleCancelDeactivate = () => {
+        setDeactivateDialogOpen(false);
+        setSupplierToDeactivate(null);
     };
 
     const handleApproveSupplier = async (id) => {
@@ -321,29 +407,126 @@ const AllSupplier = () => {
         }
     };
 
+    const handleOpenPendingReasonDialog = (supplier) => {
+        setPendingReasonSupplier(supplier);
+        setPendingReasonText(supplier?.pendingReason || '');
+        setPendingReasonError(null);
+        setPendingReasonDialogOpen(true);
+    };
+
+    const handleClosePendingReasonDialog = () => {
+        setPendingReasonSupplier(null);
+        setPendingReasonText('');
+        setPendingReasonError(null);
+        setPendingReasonDialogOpen(false);
+    };
+
+    const handleSavePendingReason = async () => {
+        if (!pendingReasonText.trim()) {
+            setPendingReasonError('Pending reason is required');
+            return;
+        }
+
+        try {
+            await dispatch(sendSupplierPendingReason({ id: pendingReasonSupplier.id || pendingReasonSupplier._id, pendingReason: pendingReasonText.trim() })).unwrap();
+            setSnackbar({ open: true, message: 'Pending reason sent to supplier successfully!', severity: 'success' });
+            handleClosePendingReasonDialog();
+            refreshSuppliers();
+        } catch (err) {
+            setPendingReasonError(typeof err === 'string' ? err : 'Failed to send pending reason');
+            setSnackbar({ open: true, message: typeof err === 'string' ? err : 'Failed to send pending reason.', severity: 'error' });
+        }
+    };
+
     const handleCloseSnackbar = (event, reason) => {
         if (reason === 'clickaway') return;
         setSnackbar({ ...snackbar, open: false });
     };
 
+    const supplierAnalytics = useMemo(() => {
+        const source = Array.isArray(analyticsSuppliers) ? analyticsSuppliers : [];
+        const currentYear = new Date().getFullYear();
+
+        const monthlyCounts = MONTH_LABELS.map((label, index) => ({ month: label, suppliers: 0, monthIndex: index }));
+        const categoryCounts = new Map();
+
+        source.forEach((supplier) => {
+            const createdValue = supplier?.createdAt || supplier?.created_at;
+            const createdDate = createdValue ? new Date(createdValue) : null;
+
+            if (createdDate && !Number.isNaN(createdDate.getTime()) && createdDate.getFullYear() === currentYear) {
+                monthlyCounts[createdDate.getMonth()].suppliers += 1;
+            }
+
+            const categories = String(supplier?.category || '')
+                .split(',')
+                .map((value) => value.trim())
+                .filter(Boolean);
+
+            if (categories.length === 0) {
+                categoryCounts.set('Uncategorized', (categoryCounts.get('Uncategorized') || 0) + 1);
+                return;
+            }
+
+            categories.forEach((category) => {
+                categoryCounts.set(category, (categoryCounts.get(category) || 0) + 1);
+            });
+        });
+
+        const categoryData = Array.from(categoryCounts.entries())
+            .map(([name, suppliers]) => ({ name, suppliers }))
+            .sort((left, right) => right.suppliers - left.suppliers)
+            .slice(0, 8);
+
+        return {
+            totalSuppliers: source.length,
+            monthlyCounts,
+            categoryData,
+        };
+    }, [analyticsSuppliers]);
+
+    const AnalyticsTooltip = ({ active, payload, label }) => {
+        if (!active || !payload?.length) {
+            return null;
+        }
+
+        return (
+            <Box
+                sx={{
+                    bgcolor: '#0F172A',
+                    color: 'white',
+                    px: 1.5,
+                    py: 1,
+                    borderRadius: '12px',
+                    boxShadow: '0 12px 30px rgba(15,23,42,0.28)',
+                }}
+            >
+                <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, color: '#CBD5E1' }}>{label}</Typography>
+                <Typography sx={{ fontSize: '0.9rem', fontWeight: 800 }}>
+                    {payload[0].value} suppliers
+                </Typography>
+            </Box>
+        );
+    };
+
     return (
         <Box sx={{ p: 2, bgcolor: '#F1F5F9', minHeight: '100vh', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-            <Box sx={{ 
-                mb: 3, 
-                display: 'flex', 
+            <Box sx={{
+                mb: 3,
+                display: 'flex',
                 flexDirection: { xs: 'row', md: 'row' },
-                justifyContent: 'space-between', 
+                justifyContent: 'space-between',
                 alignItems: 'center',
                 gap: 2
             }}>
-                <Box sx={{ 
-                    display: 'flex', 
+                <Box sx={{
+                    display: 'flex',
                     flexDirection: 'row',
-                    alignItems: 'center', 
-                    gap: { xs: 2.5, sm: 4 } 
+                    alignItems: 'center',
+                    gap: { xs: 2.5, sm: 4 }
                 }}>
-                    <Box sx={{ 
-                        width: { xs: 80, sm: 100, md: 120 }, 
+                    <Box sx={{
+                        width: { xs: 80, sm: 100, md: 120 },
                         height: { xs: 80, sm: 100, md: 120 },
                         display: 'flex',
                         alignItems: 'center'
@@ -351,10 +534,10 @@ const AllSupplier = () => {
                         <img src="/assets/supplier.svg" alt="Supplier" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
                     </Box>
                     <Box>
-                        <Typography variant="h4" sx={{ 
-                            fontWeight: 800, 
-                            color: '#1A335E', 
-                            mb: 0.5, 
+                        <Typography variant="h4" sx={{
+                            fontWeight: 800,
+                            color: '#1A335E',
+                            mb: 0.5,
                             fontFamily: "'Plus Jakarta Sans', sans-serif",
                             textTransform: 'uppercase',
                             letterSpacing: '0.02em',
@@ -362,9 +545,9 @@ const AllSupplier = () => {
                         }}>
                             All Suppliers
                         </Typography>
-                        <Typography variant="body1" sx={{ 
-                            color: '#64748B', 
-                            fontWeight: 500, 
+                        <Typography variant="body1" sx={{
+                            color: '#64748B',
+                            fontWeight: 500,
                             fontFamily: "'Plus Jakarta Sans', sans-serif",
                             fontSize: { xs: '0.75rem', sm: '0.875rem', md: '1rem' },
                             display: { xs: '-webkit-box', sm: 'block' },
@@ -406,11 +589,11 @@ const AllSupplier = () => {
                 </Alert>
             )}
 
-            <Box sx={{ 
-                bgcolor: 'white', 
-                p: 2.5, 
-                borderRadius: '16px', 
-                mb: 3, 
+            <Box sx={{
+                bgcolor: 'white',
+                p: 2.5,
+                borderRadius: '16px',
+                mb: 3,
                 boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05), 0 2px 4px -1px rgba(0,0,0,0.03)',
                 display: 'flex',
                 alignItems: 'center',
@@ -421,7 +604,7 @@ const AllSupplier = () => {
                     placeholder="Search suppliers..."
                     value={searchTerm}
                     onChange={handleSearchChange}
-                    sx={{ 
+                    sx={{
                         flexGrow: 1,
                         maxWidth: '400px',
                         '& .MuiOutlinedInput-root': {
@@ -442,8 +625,8 @@ const AllSupplier = () => {
 
                 <FormControlLabel
                     control={
-                        <Switch 
-                            checked={showInactive} 
+                        <Switch
+                            checked={showInactive}
                             onChange={handleToggleInactive}
                             sx={{
                                 '& .MuiSwitch-switchBase.Mui-checked': { color: '#1E96FF' },
@@ -458,244 +641,355 @@ const AllSupplier = () => {
                     }
                 />
 
-                <div className="relative" ref={dropdownRef}>
-                    <button 
-                        onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                        className="flex items-center justify-between min-w-[220px] px-4 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-sm font-semibold text-[#475569] hover:border-[#CBD5E1] transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    >
-                        <div className="flex items-center gap-2 truncate">
-                            <FilterAltIcon sx={{ fontSize: 18, color: '#94A3B8' }} />
-                            <span className="truncate">
-                                {selectedItemId ? poItems.find(i => i.id === selectedItemId)?.itemDescription || 'Selected Item' : 'Filter by Item'}
-                            </span>
-                        </div>
-                        <ChevronDown size={16} className={`ml-2 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    
-                    {isDropdownOpen && (
-                        <div className="absolute top-full left-0 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-xl z-50 max-h-80 overflow-y-auto py-2">
-                            <div 
-                                onClick={() => handleItemSelect('')}
-                                className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${!selectedItemId ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#64748B] hover:bg-[#F8FAFC]'}`}
-                            >
-                                All Items
+                <Box sx={{
+                    display: 'flex',
+                    flexDirection: isUltraCompact ? 'column' : 'row',
+                    gap: isUltraCompact ? 1 : 2,
+                    width: isUltraCompact ? '100%' : 'auto',
+                    flexWrap: isUltraCompact ? 'nowrap' : 'wrap',
+                }}>
+
+                    {/* Filter by Item */}
+                    <div className="relative" ref={dropdownRef} style={{ width: isUltraCompact ? '100%' : undefined, flex: isUltraCompact ? 'unset' : '1 1 auto' }}>
+                        <button
+                            onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                            style={{ minWidth: isUltraCompact ? '100%' : '180px' }}
+                            className="flex items-center justify-between w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-sm font-semibold text-[#475569] hover:border-[#CBD5E1] transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        >
+                            <div className="flex items-center gap-2 truncate">
+                                <FilterAltIcon sx={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }} />
+                                <span className="truncate" style={{ fontSize: isUltraCompact ? '0.75rem' : '0.875rem' }}>
+                                    {selectedItemId ? poItems.find(i => i.id === selectedItemId)?.itemDescription || 'Selected Item' : 'Filter by Item'}
+                                </span>
                             </div>
-                            <div className="h-[1px] bg-[#F1F5F9] my-1" />
-                            {poItems.map((item) => (
-                                <div 
-                                    key={item.id}
-                                    onClick={() => handleItemSelect(item.id)}
-                                    className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${selectedItemId === item.id ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#1E293B] hover:bg-[#F8FAFC]'}`}
+                            <ChevronDown size={14} className={`ml-1 flex-shrink-0 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {isDropdownOpen && (
+                            <div className="absolute top-full left-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-xl z-50 max-h-80 overflow-y-auto py-2" style={{ minWidth: '100%', width: 'max-content', maxWidth: isUltraCompact ? '95vw' : '320px' }}>
+                                <div
+                                    onClick={() => handleItemSelect('')}
+                                    className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${!selectedItemId ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#64748B] hover:bg-[#F8FAFC]'}`}
                                 >
-                                    {item.itemDescription} <span className="text-[11px] text-[#94A3B8] font-normal ml-1">(PO #{item.purchaseOrder?.poNumber})</span>
+                                    All Items
                                 </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-                <div className="relative" ref={categoryDropdownRef}>
-                    <button 
-                        onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
-                        className="flex items-center justify-between min-w-[220px] px-4 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-sm font-semibold text-[#475569] hover:border-[#CBD5E1] transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                    >
-                        <div className="flex items-center gap-2 truncate">
-                            <FilterAltIcon sx={{ fontSize: 18, color: '#94A3B8' }} />
-                            <span className="truncate">
-                                {selectedCategoryId ? supplierCategories.find(i => String(i.id) === String(selectedCategoryId))?.name || 'Selected Category' : 'Filter by Category'}
-                            </span>
-                        </div>
-                        <ChevronDown size={16} className={`ml-2 transition-transform duration-200 ${isCategoryDropdownOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                    {isCategoryDropdownOpen && (
-                        <div className="absolute top-full left-0 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-xl z-50 max-h-80 overflow-y-auto py-2">
-                            <div 
-                                onClick={() => handleCategorySelect('')}
-                                className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${!selectedCategoryId ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#64748B] hover:bg-[#F8FAFC]'}`}
-                            >
-                                All Categories
+                                <div className="h-[1px] bg-[#F1F5F9] my-1" />
+                                {poItems.map((item) => (
+                                    <div
+                                        key={item.id}
+                                        onClick={() => handleItemSelect(item.id)}
+                                        className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${selectedItemId === item.id ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#1E293B] hover:bg-[#F8FAFC]'}`}
+                                    >
+                                        {item.itemDescription} <span className="text-[11px] text-[#94A3B8] font-normal ml-1">(PO #{item.purchaseOrder?.poNumber})</span>
+                                    </div>
+                                ))}
                             </div>
-                            <div className="h-[1px] bg-[#F1F5F9] my-1" />
-                            {supplierCategories.map((cat) => (
-                                <div 
-                                    key={cat.id}
-                                    onClick={() => handleCategorySelect(cat.id)}
-                                    className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${String(selectedCategoryId) === String(cat.id) ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#1E293B] hover:bg-[#F8FAFC]'}`}
+                        )}
+                    </div>
+
+                    {/* Filter by Category */}
+                    <div className="relative" ref={categoryDropdownRef} style={{ width: isUltraCompact ? '100%' : undefined, flex: isUltraCompact ? 'unset' : '1 1 auto' }}>
+                        <button
+                            onClick={() => setIsCategoryDropdownOpen(!isCategoryDropdownOpen)}
+                            style={{ minWidth: isUltraCompact ? '100%' : '180px' }}
+                            className="flex items-center justify-between w-full px-3 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-sm font-semibold text-[#475569] hover:border-[#CBD5E1] transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        >
+                            <div className="flex items-center gap-2 truncate">
+                                <FilterAltIcon sx={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }} />
+                                <span className="truncate" style={{ fontSize: isUltraCompact ? '0.75rem' : '0.875rem' }}>
+                                    {selectedCategoryId ? supplierCategories.find(i => String(i.id) === String(selectedCategoryId))?.name || 'Selected Category' : 'Filter by Category'}
+                                </span>
+                            </div>
+                            <ChevronDown size={14} className={`ml-1 flex-shrink-0 transition-transform duration-200 ${isCategoryDropdownOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {isCategoryDropdownOpen && (
+                            <div className="absolute top-full left-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-xl z-50 max-h-80 overflow-y-auto py-2" style={{ minWidth: '100%', width: 'max-content', maxWidth: isUltraCompact ? '95vw' : '320px' }}>
+                                <div
+                                    onClick={() => handleCategorySelect('')}
+                                    className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${!selectedCategoryId ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#64748B] hover:bg-[#F8FAFC]'}`}
                                 >
-                                    {cat.name} 
+                                    All Categories
                                 </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            </Box>            <TableContainer component={Paper} elevation={0} sx={{ 
-                borderRadius: '16px', 
-                overflow: 'auto', 
+                                <div className="h-[1px] bg-[#F1F5F9] my-1" />
+                                {supplierCategories.map((cat) => (
+                                    <div
+                                        key={cat.id}
+                                        onClick={() => handleCategorySelect(cat.id)}
+                                        className={`px-4 py-2.5 text-sm cursor-pointer transition-colors ${String(selectedCategoryId) === String(cat.id) ? 'bg-blue-50 text-blue-600 font-bold' : 'text-[#1E293B] hover:bg-[#F8FAFC]'}`}
+                                    >
+                                        {cat.name}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={handleSortMenuOpen}
+                        startIcon={<SortIcon fontSize="small" />}
+                        sx={{
+                            width: isUltraCompact ? '100%' : 'auto',
+                            minWidth: isUltraCompact ? undefined : '150px',
+                            height: '40px',
+                            borderColor: '#E2E8F0',
+                            color: '#475569',
+                            bgcolor: '#F8FAFC',
+                            textTransform: 'none',
+                            fontWeight: 700,
+                            borderRadius: '12px',
+                            fontSize: isUltraCompact ? '0.75rem' : '0.875rem'
+                        }}
+                    >
+                        Sort
+                    </Button>
+
+                    <Menu anchorEl={sortAnchorEl} open={Boolean(sortAnchorEl)} onClose={handleSortMenuClose}>
+                        <Typography sx={{ px: 2, pt: 1, pb: 0.5, fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+                            Sort By
+                        </Typography>
+                        {[
+                            { key: 'createdAt', label: 'Date Created' },
+                            { key: 'name', label: 'Name (A–Z)' },
+                            { key: 'isActive', label: 'Login / Status' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleSortSelect(opt.key)}>
+                                {sortBy === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                        <Box sx={{ borderTop: '1px solid #F1F5F9', my: 0.5 }} />
+                        {[
+                            { key: 'ASC', label: 'Ascending' },
+                            { key: 'DESC', label: 'Descending' },
+                        ].map((opt) => (
+                            <MenuItem key={opt.key} onClick={() => handleOrderToggle(opt.key)}>
+                                {sortOrder === opt.key ? '✓ ' : ''}{opt.label}
+                            </MenuItem>
+                        ))}
+                    </Menu>
+
+                </Box>
+            </Box>
+
+
+
+            <TableContainer component={Paper} elevation={0} sx={{
+                borderRadius: '16px', overflow: 'auto',
                 boxShadow: '0 4px 20px rgba(0,0,0,0.05)',
-                border: '1px solid #E2E8F0',
-                bgcolor: '#fff'
+                border: '1px solid #E2E8F0', bgcolor: '#fff'
             }}>
-                <Table size="small" sx={{ minWidth: { xs: 300, md: 900 } }}>
+                <Table size="small" sx={{ minWidth: { lg: 900 } }}>  {/* ← lg only */}
                     <TableHead>
                         <TableRow>
+                            {/* S.No — always */}
                             <TableCell align="center" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '0.65rem', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', width: { xs: 40, md: 60 } }}>S.No.</TableCell>
+
+                            {/* Name — always */}
                             <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '0.65rem', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: { xs: 100, md: 130 } }}>Name</TableCell>
-                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: { xs: 120, md: 180 } }}>Category</TableCell>
-                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 130 }}>Contact Person</TableCell>
-                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 110 }}>Phone</TableCell>
-                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 160 }}>Email</TableCell>
-                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '0.65rem', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: { xs: 80, md: 90 } }}>Status</TableCell>
-                            <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 130 }}>Actions</TableCell>
-                            <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, bgcolor: '#0085db !important', color: 'white !important', py: 2.5, borderBottom: 'none', width: 40 }}></TableCell>
+
+                            {/* Category — hidden on ultraCompact mobile, visible on tablet+ */}
+                            <TableCell sx={{ display: isUltraCompact ? 'none' : { xs: 'none', sm: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: { xs: 120, md: 180 } }}>Category</TableCell>
+
+                            {/* Contact Person — tablet+ */}
+                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 130 }}>Contact Person</TableCell>
+
+                            {/* Phone — tablet+ */}
+                            <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 110 }}>Phone</TableCell>
+
+                            {/* Email — desktop only */}
+                            <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 160 }}>Email</TableCell>
+
+                            {/* Status — always */}
+                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '0.65rem', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: { xs: 70, md: 90 } }}>Status</TableCell>
+
+                            {/* Actions — desktop only */}
+                            <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', minWidth: 130 }}>Actions</TableCell>
+
+                            {/* Expand toggle — mobile & tablet */}
+                            <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, bgcolor: '#0085db !important', color: 'white !important', py: 2.5, borderBottom: 'none', width: 40 }} />
                         </TableRow>
                     </TableHead>
-                    <TableBody>                        {supplierList.map((supplier, index) => {
+
+                    <TableBody>
+                        {supplierList.map((supplier, index) => {
                             const isExpanded = expandedId === (supplier.id || supplier._id);
+                            const cats = supplier.category ? supplier.category.split(',').map(c => c.trim()).filter(Boolean) : [];
+                            const visibleCats = cats.slice(0, 2);
+                            const extraCats = cats.length - 2;
+
                             return (
                                 <React.Fragment key={supplier.id || supplier._id}>
-                                    <TableRow 
-                                        sx={{ 
-                                            '&:hover': { bgcolor: '#F8FAFC' }, 
-                                            transition: 'all 0.2s ease',
-                                            borderBottom: '1px solid #F1F5F9',
-                                            '&:last-child': { borderBottom: 'none' }
-                                        }}
-                                    >
-                                        <TableCell align="center" sx={{ py: 2.5, fontWeight: 600, color: '#64748B', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>{(page - 1) * itemsPerPage + index + 1}</TableCell>
-                                        <TableCell sx={{ py: 2.5, fontWeight: 700, color: '#1E293B', fontSize: { xs: '0.8rem', md: '0.9rem' } }}>{supplier.name}</TableCell>
-                                        <TableCell sx={{ py: 2.5 }}>
-                                            {(() => {
-                                                const cats = supplier.category ? supplier.category.split(',').map(c => c.trim()).filter(Boolean) : [];
-                                                const visible = cats.slice(0, 2);
-                                                const extra = cats.length - 2;
-                                                return (
-                                                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                                                        {visible.map((cat, i) => (
-                                                            <Chip key={i} label={cat} size="small" sx={{ bgcolor: '#EEF2FF', color: '#4F46E5', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
-                                                        ))}
-                                                        {extra > 0 && (
-                                                            <Chip label={`+${extra} more`} size="small" sx={{ bgcolor: '#F1F5F9', color: '#64748B', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
-                                                        )}
-                                                    </Box>
-                                                );
-                                            })()}
+                                    <TableRow sx={{ '&:hover': { bgcolor: '#F8FAFC' }, transition: 'all 0.2s ease', borderBottom: '1px solid #F1F5F9', '&:last-child': { borderBottom: 'none' } }}>
+
+                                        {/* S.No — always */}
+                                        <TableCell align="center" sx={{ py: 2.5, fontWeight: 600, color: '#64748B', fontSize: { xs: '0.75rem', md: '0.875rem' } }}>
+                                            {(page - 1) * itemsPerPage + index + 1}
                                         </TableCell>
-                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>{supplier.ownerName}</TableCell>
-                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>{supplier.phone}</TableCell>
-                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>{supplier.email}</TableCell>
-                                        <TableCell sx={{ py: 2.5 }}>
-                                            <Chip
-                                                label={supplier.isActive ? 'Active' : 'Pending'}
-                                                sx={{ 
-                                                    bgcolor: supplier.isActive ? '#DCFCE7' : '#FEF3C7',
-                                                    color: supplier.isActive ? '#166534' : '#92400E',
-                                                    fontWeight: 800,
-                                                    fontSize: { xs: '0.6rem', md: '0.7rem' },
-                                                    borderRadius: '8px',
-                                                    textTransform: 'uppercase',
-                                                    height: '24px'
-                                                }}
-                                                size="small"
-                                            />
+
+                                        {/* Name — always */}
+                                        <TableCell sx={{ py: 2.5, fontWeight: 700, color: '#1E293B', fontSize: { xs: '0.8rem', md: '0.9rem' } }}>
+                                            {supplier.name}
                                         </TableCell>
-                                        <TableCell align="center" sx={{ display: { xs: 'none', md: 'table-cell' }, py: 2.5 }}>
+
+                                        {/* Category — hidden on ultraCompact, visible on tablet+ */}
+                                        <TableCell sx={{ display: isUltraCompact ? 'none' : { xs: 'none', sm: 'table-cell' }, py: 2.5 }}>
+                                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                                                {visibleCats.map((cat, i) => (
+                                                    <Chip key={i} label={cat} size="small" sx={{ bgcolor: '#EEF2FF', color: '#4F46E5', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
+                                                ))}
+                                                {extraCats > 0 && (
+                                                    <Chip label={`+${extraCats} more`} size="small" sx={{ bgcolor: '#F1F5F9', color: '#64748B', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
+                                                )}
+                                            </Box>
+                                        </TableCell>
+
+                                        {/* Contact Person — tablet+ */}
+                                        <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>
+                                            {supplier.ownerName}
+                                        </TableCell>
+
+                                        {/* Phone — tablet+ */}
+                                        <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>
+                                            {supplier.phone}
+                                        </TableCell>
+
+                                        {/* Email — desktop only */}
+                                        <TableCell sx={{ display: { xs: 'none', lg: 'table-cell' }, py: 2.5, color: '#475569', fontWeight: 500 }}>
+                                            {supplier.email}
+                                        </TableCell>
+
+                                        {/* Status — always */}
+                                        <TableCell sx={{ py: 2.5 }}>
+                                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                                                <Chip
+                                                    label={supplier.isActive ? 'Active' : 'Pending'}
+                                                    sx={{
+                                                        bgcolor: supplier.isActive ? '#DCFCE7' : '#FEF3C7',
+                                                        color: supplier.isActive ? '#166534' : '#92400E',
+                                                        fontWeight: 800, fontSize: { xs: '0.6rem', md: '0.7rem' },
+                                                        borderRadius: '8px', textTransform: 'uppercase', height: '24px'
+                                                    }}
+                                                    size="small"
+                                                />
+                                                {!supplier.isActive && supplier.pendingReason && (
+                                                    <Typography variant="caption" sx={{ color: '#92400E', fontSize: '0.65rem', lineHeight: 1.2 }}>
+                                                        {supplier.pendingReason.length > 40 ? `${supplier.pendingReason.slice(0, 40)}...` : supplier.pendingReason}
+                                                    </Typography>
+                                                )}
+                                            </Box>
+                                        </TableCell>
+
+                                        {/* Actions — desktop only */}
+                                        <TableCell align="center" sx={{ display: { xs: 'none', lg: 'table-cell' }, py: 2.5 }}>
                                             <Stack direction="row" spacing={1} justifyContent="center">
+                                                {!supplier.isActive && canEditPendingReason && (
+                                                    <IconButton size="small" sx={{ bgcolor: '#FEF3C7', color: '#92400E', '&:hover': { bgcolor: '#FDE68A' } }} onClick={() => handleOpenPendingReasonDialog(supplier)}>
+                                                        <PendingActionsIcon fontSize="small" />
+                                                    </IconButton>
+                                                )}
                                                 {!supplier.isActive && canApprove && (
-                                                    <IconButton
-                                                        size="small"
-                                                        sx={{ bgcolor: '#DCFCE7', color: '#166534', '&:hover': { bgcolor: '#BBF7D0' } }}
-                                                        onClick={() => handleApproveSupplier(supplier.id || supplier._id)}
-                                                    >
+                                                    <IconButton size="small" sx={{ bgcolor: '#DCFCE7', color: '#166534', '&:hover': { bgcolor: '#BBF7D0' } }} onClick={() => handleApproveSupplier(supplier.id || supplier._id)}>
                                                         <CheckCircleIcon fontSize="small" />
                                                     </IconButton>
                                                 )}
-                                                
                                                 {CEOuser && (
-                                                    <IconButton
-                                                        size="small"
-                                                        sx={{ bgcolor: '#FEE2E2', color: '#991B1B', '&:hover': { bgcolor: '#FECACA' } }}
-                                                        onClick={() => handleDeleteSupplier(supplier.id || supplier._id)}
-                                                        disabled={!supplier.isActive}
-                                                    >
+                                                    <IconButton size="small" sx={{ bgcolor: '#FEE2E2', color: '#991B1B', '&:hover': { bgcolor: '#FECACA' } }} onClick={() => handleDeleteSupplier(supplier.id || supplier._id)} disabled={!supplier.isActive}>
                                                         <DeleteIcon fontSize="small" />
                                                     </IconButton>
                                                 )}
-
                                                 {CEOuser && (
-                                                    <IconButton
-                                                        size="small"
-                                                        sx={{ bgcolor: '#4B0000', color: '#fff', '&:hover': { bgcolor: '#7F0000' } }}
-                                                        onClick={() => handlePermanentDeleteClick(supplier)}
-                                                    >
+                                                    <IconButton size="small" sx={{ bgcolor: '#4B0000', color: '#fff', '&:hover': { bgcolor: '#7F0000' } }} onClick={() => handlePermanentDeleteClick(supplier)}>
                                                         <DeleteForeverIcon fontSize="small" />
                                                     </IconButton>
                                                 )}
-
-                                                <IconButton
-                                                    size="small"
-                                                    sx={{ bgcolor: '#DBEAFE', color: '#1E40AF', '&:hover': { bgcolor: '#BFDBFE' } }}
-                                                    onClick={() => handleViewSupplier(supplier)}
-                                                >
+                                                <IconButton size="small" sx={{ bgcolor: '#DBEAFE', color: '#1E40AF', '&:hover': { bgcolor: '#BFDBFE' } }} onClick={() => handleViewSupplier(supplier)}>
                                                     <VisibilityIcon fontSize="small" />
                                                 </IconButton>
                                             </Stack>
                                         </TableCell>
-                                        <TableCell align="center" sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                                        {/* Expand toggle — mobile & tablet */}
+                                        <TableCell align="center" sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                                             <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : (supplier.id || supplier._id))}>
                                                 {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                                             </IconButton>
                                         </TableCell>
+
                                     </TableRow>
+
+                                    {/* Expanded row — mobile & tablet */}
                                     <TableRow>
                                         <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={8}>
                                             <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', md: 'none' } }}>
+                                                <Box sx={{ p: 2, bgcolor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: { xs: 'block', lg: 'none' } }}>
                                                     <Grid container spacing={2}>
-                                                        <Grid item xs={12}>
-                                                            <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Category</Typography>
-                                                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                                                                {supplier.category?.split(',').map((cat, i) => (
-                                                                    <Chip key={i} label={cat.trim()} size="small" sx={{ bgcolor: '#EEF2FF', color: '#4F46E5', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
-                                                                ))}
-                                                            </Box>
-                                                        </Grid>
-                                                        <Grid item xs={6}>
+
+                                                        {/* Category — mobile only (tablet shows in main row) */}
+                                                        {isUltraCompact && (
+                                                            <Grid item xs={12}>
+                                                                <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Category</Typography>
+                                                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                                                                    {cats.map((cat, i) => (
+                                                                        <Chip key={i} label={cat} size="small" sx={{ bgcolor: '#EEF2FF', color: '#4F46E5', fontWeight: 700, borderRadius: '6px', fontSize: '0.68rem' }} />
+                                                                    ))}
+                                                                </Box>
+                                                            </Grid>
+                                                        )}
+
+                                                        {/* Contact Person — mobile only (tablet shows in main row) */}
+                                                        <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Owner</Typography>
                                                             <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{supplier.ownerName || 'N/A'}</Typography>
                                                         </Grid>
-                                                        <Grid item xs={6}>
+
+                                                        {/* Phone — mobile only (tablet shows in main row) */}
+                                                        <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Phone</Typography>
                                                             <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{supplier.phone || 'N/A'}</Typography>
                                                         </Grid>
-                                                        <Grid item xs={12}>
+
+                                                        {/* Email — both mobile & tablet */}
+                                                        <Grid item xs={12} sm={6}>
                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 0.5, fontWeight: 600, textTransform: 'uppercase' }}>Email</Typography>
                                                             <Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{supplier.email || 'N/A'}</Typography>
                                                         </Grid>
+
+                                                        {/* Actions — both mobile & tablet */}
                                                         <Grid item xs={12}>
                                                             <Typography sx={{ fontSize: '11px', color: '#64748b', mb: 1, fontWeight: 600, textTransform: 'uppercase' }}>Actions</Typography>
                                                             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                                                                {!supplier.isActive && canApprove && (
-                                                                    <Button size="small" variant="contained" color="success" onClick={() => handleApproveSupplier(supplier.id || supplier._id)} startIcon={<CheckCircleIcon fontSize="small"/>}>Approve</Button>
+                                                                {!supplier.isActive && canEditPendingReason && (
+                                                                    <Button size="small" variant="outlined" color="warning" onClick={() => handleOpenPendingReasonDialog(supplier)} startIcon={<PendingActionsIcon fontSize="small" />}>Pending reason</Button>
                                                                 )}
-                                                                <Button size="small" variant="outlined" onClick={() => handleViewSupplier(supplier)} startIcon={<VisibilityIcon fontSize="small"/>}>View</Button>
+                                                                {!supplier.isActive && canApprove && (
+                                                                    <Button size="small" variant="contained" color="success" onClick={() => handleApproveSupplier(supplier.id || supplier._id)} startIcon={<CheckCircleIcon fontSize="small" />}>Approve</Button>
+                                                                )}
+                                                                <Button size="small" variant="outlined" onClick={() => handleViewSupplier(supplier)} startIcon={<VisibilityIcon fontSize="small" />}>View</Button>
                                                                 {CEOuser && (
                                                                     <>
-                                                                        <Button size="small" variant="outlined" color="error" onClick={() => handleDeleteSupplier(supplier.id || supplier._id)} disabled={!supplier.isActive} startIcon={<DeleteIcon fontSize="small"/>}>Deactivate</Button>
-                                                                        <Button size="small" variant="contained" color="error" onClick={() => handlePermanentDeleteClick(supplier)} startIcon={<DeleteForeverIcon fontSize="small"/>}>Permanent Delete</Button>
+                                                                        <Button size="small" variant="outlined" color="error" onClick={() => handleDeleteSupplier(supplier.id || supplier._id)} disabled={!supplier.isActive} startIcon={<DeleteIcon fontSize="small" />}>Deactivate</Button>
+                                                                        <Button size="small" variant="contained" color="error" onClick={() => handlePermanentDeleteClick(supplier)} startIcon={<DeleteForeverIcon fontSize="small" />}>Permanent Delete</Button>
                                                                     </>
                                                                 )}
                                                             </Box>
                                                         </Grid>
+
                                                     </Grid>
                                                 </Box>
                                             </Collapse>
                                         </TableCell>
                                     </TableRow>
+
                                 </React.Fragment>
                             );
                         })}
                     </TableBody>
                 </Table>
             </TableContainer>
+
+
             <Box sx={{
                 p: 2,
                 display: 'flex',
@@ -729,11 +1023,112 @@ const AllSupplier = () => {
                 />
             </Box>
 
+            <Grid container spacing={3} sx={{ mb: 3, mt: 2 }}>
+                <Grid item xs={12} md={6}>
+                    <Paper
+                        elevation={0}
+                        sx={{
+                            p: 3,
+                            borderRadius: '20px',
+                            border: '1px solid #E2E8F0',
+                            boxShadow: '0 10px 30px rgba(15,23,42,0.06)',
+                            height: '100%',
+                        }}
+                    >
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2.5, gap: 2 }}>
+                            <Box>
+                                <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                                    Supplier Registrations
+                                </Typography>
+                                <Typography sx={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A', mt: 0.5 }}>
+                                    {supplierAnalytics.totalSuppliers}
+                                </Typography>
+                            </Box>
+                            <Chip
+                                label={`${new Date().getFullYear()} month wise`}
+                                sx={{ bgcolor: '#DBEAFE', color: '#1D4ED8', fontWeight: 700 }}
+                            />
+                        </Box>
 
-            <Dialog 
-                open={open} 
-                onClose={() => setOpen(false)} 
-                maxWidth="md" 
+                        <Box sx={{ height: 260 }}>
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={supplierAnalytics.monthlyCounts} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                                    <XAxis dataKey="month" tick={{ fill: '#64748B', fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                                    <YAxis allowDecimals={false} tick={{ fill: '#94A3B8', fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                                    <ReTooltip content={<AnalyticsTooltip />} cursor={{ fill: '#EFF6FF' }} />
+                                    <Bar dataKey="suppliers" radius={[10, 10, 0, 0]} fill="#1E96FF" maxBarSize={30} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </Box>
+                    </Paper>
+                </Grid>
+
+                <Grid item xs={12} md={6}>
+                    <Paper
+                        elevation={0}
+                        sx={{
+                            p: 3,
+                            borderRadius: '20px',
+                            border: '1px solid #E2E8F0',
+                            boxShadow: '0 10px 30px rgba(15,23,42,0.06)',
+                            height: '100%',
+                        }}
+                    >
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2.5, gap: 2 }}>
+                            <Box>
+                                <Typography sx={{ fontSize: '0.78rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                                    Category Distribution
+                                </Typography>
+                                <Typography sx={{ fontSize: '1.6rem', fontWeight: 800, color: '#0F172A', mt: 0.5 }}>
+                                    {supplierAnalytics.categoryData.length}
+                                </Typography>
+                            </Box>
+                            <Chip
+                                label="Top categories"
+                                sx={{ bgcolor: '#ECFDF5', color: '#047857', fontWeight: 700 }}
+                            />
+                        </Box>
+
+                        {supplierAnalytics.categoryData.length === 0 ? (
+                            <Box sx={{ height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                <Typography sx={{ color: '#94A3B8', fontWeight: 700 }}>
+                                    No supplier categories available for the selected filters.
+                                </Typography>
+                            </Box>
+                        ) : (
+                            <Box sx={{ height: 260 }}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart data={supplierAnalytics.categoryData} layout="vertical" margin={{ top: 8, right: 12, left: 16, bottom: 0 }}>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
+                                        <XAxis type="number" allowDecimals={false} tick={{ fill: '#94A3B8', fontSize: 11, fontWeight: 700 }} axisLine={false} tickLine={false} />
+                                        <YAxis
+                                            type="category"
+                                            dataKey="name"
+                                            width={108}
+                                            tick={{ fill: '#475569', fontSize: 11, fontWeight: 700 }}
+                                            axisLine={false}
+                                            tickLine={false}
+                                        />
+                                        <ReTooltip content={<AnalyticsTooltip />} cursor={{ fill: '#F8FAFC' }} />
+                                        <Bar dataKey="suppliers" radius={[0, 10, 10, 0]} maxBarSize={22}>
+                                            {supplierAnalytics.categoryData.map((entry, index) => (
+                                                <Cell key={entry.name} fill={ANALYTICS_COLORS[index % ANALYTICS_COLORS.length]} />
+                                            ))}
+                                        </Bar>
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </Box>
+                        )}
+                    </Paper>
+                </Grid>
+            </Grid>
+
+
+            <Dialog
+                open={open}
+                onClose={() => setOpen(false)}
+                maxWidth="md"
                 fullWidth
                 PaperProps={{
                     sx: { borderRadius: '16px', p: 1 }
@@ -787,14 +1182,14 @@ const AllSupplier = () => {
                                     </Typography>
                                 </Grid>
                             ))}
-                            
+
                             <Grid item xs={12} sm={6}>
                                 <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 700, textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
                                     Status
                                 </Typography>
                                 <Chip
                                     label={selectedSupplier.isActive ? 'Active' : 'Pending Approval'}
-                                    sx={{ 
+                                    sx={{
                                         bgcolor: selectedSupplier.isActive ? '#DCFCE7' : '#FEF3C7',
                                         color: selectedSupplier.isActive ? '#166534' : '#92400E',
                                         fontWeight: 700
@@ -802,23 +1197,112 @@ const AllSupplier = () => {
                                     size="small"
                                 />
                             </Grid>
+                            {!selectedSupplier?.isActive && selectedSupplier?.pendingReason && (
+                                <Grid item xs={12}>
+                                    <Typography variant="caption" sx={{ color: '#92400E', fontWeight: 700, textTransform: 'uppercase', mb: 0.5, display: 'block' }}>
+                                        Pending reason
+                                    </Typography>
+                                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600 }}>
+                                        {selectedSupplier.pendingReason}
+                                    </Typography>
+                                </Grid>
+                            )}
                         </Grid>
                     )}
                 </DialogContent>
                 <DialogActions sx={{ p: 3 }}>
-                    <Button 
-                        variant="contained" 
-                        color="secondary" 
+                    <Button
+                        variant="contained"
+                        color="secondary"
                         onClick={() => generatePDF(selectedSupplier)}
                         sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}
                     >
                         Download PDF
                     </Button>
-                    <Button 
+                    <Button
                         onClick={() => setOpen(false)}
                         sx={{ color: '#64748B', fontWeight: 700 }}
                     >
                         Close
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            <Dialog
+                open={pendingReasonDialogOpen}
+                onClose={handleClosePendingReasonDialog}
+                maxWidth="sm"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1 }}>
+                    <PendingActionsIcon sx={{ color: '#B45309' }} />
+                    <Typography variant="h6" sx={{ fontWeight: 800, color: '#92400E' }}>
+                        Supplier Pending Reason
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#475569', fontWeight: 500, mb: 2 }}>
+                        Provide a reason for why this supplier account is pending approval. This will be emailed to the supplier and available in their notifications.
+                    </Typography>
+                    <TextField
+                        value={pendingReasonText}
+                        onChange={(event) => {
+                            setPendingReasonText(event.target.value);
+                            setPendingReasonError(null);
+                        }}
+                        label="Pending reason"
+                        multiline
+                        minRows={4}
+                        fullWidth
+                        error={Boolean(pendingReasonError)}
+                        helperText={pendingReasonError || 'Explain what needs to change for this supplier approval.'}
+                    />
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button onClick={handleClosePendingReasonDialog} sx={{ color: '#64748B', fontWeight: 700, textTransform: 'none' }}>
+                        Cancel
+                    </Button>
+                    <Button variant="contained" onClick={handleSavePendingReason} sx={{ textTransform: 'none', borderRadius: '12px', fontWeight: 700 }}>
+                        Send Reason
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Deactivate Confirmation Dialog */}
+            <Dialog
+                open={deactivateDialogOpen}
+                onClose={handleCancelDeactivate}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1 }}>
+                    <DeleteIcon sx={{ color: '#991B1B' }} />
+                    <Typography variant="h6" sx={{ fontWeight: 800, color: '#991B1B' }}>
+                        Deactivate Supplier
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#475569', fontWeight: 500 }}>
+                        Deactivate supplier <strong>"{supplierToDeactivate?.name}"</strong>? They will no longer appear in active lists, but their record is kept and can be reactivated later.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDeactivate}
+                        disabled={isDeactivating}
+                        sx={{ color: '#64748B', fontWeight: 700, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        onClick={handleConfirmDeactivate}
+                        disabled={isDeactivating}
+                        sx={{ bgcolor: '#DC2626', '&:hover': { bgcolor: '#B91C1C' }, borderRadius: '10px', textTransform: 'none', fontWeight: 700 }}
+                    >
+                        {isDeactivating ? 'Deactivating...' : 'Deactivate'}
                     </Button>
                 </DialogActions>
             </Dialog>

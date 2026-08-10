@@ -36,7 +36,8 @@ import {
   Bell,
   User,
   X,
-  Plus
+  Plus,
+  ShoppingCart
 } from 'lucide-react';
 import { FiBell, FiSearch, FiLogOut, FiUser, FiSettings, FiCheckCircle, FiTrash2 } from 'react-icons/fi';
 import { logout, clearError } from '../store/slices/supplierAuthSlice';
@@ -103,6 +104,40 @@ const SupplierNavbar = () => {
     setExpandedNotificationId(expandedNotificationId === notification.id ? null : notification.id);
   };
 
+  const getNotificationRoute = (notification) => {
+    const entityType = notification?.entityType;
+    const title = notification?.title?.toLowerCase() || '';
+    const message = notification?.message?.toLowerCase() || '';
+    const text = `${title} ${message}`;
+
+    // Supplier module specific
+    if (entityType === 'purchaseRequest' || entityType === 'purchase_request') return '/supplier_purchase_requests';
+    if (entityType === 'purchaseOrder' || entityType === 'purchaseOrders' || entityType === 'purchase_order') return '/supplier_ordered_products';
+    if (entityType === 'supplierInvoice' || entityType === 'invoice' || entityType === 'invoices') return '/supplier_invoices';
+    if (entityType === 'deliveredProduct' || entityType === 'delivery') return '/supplier_delivered_products';
+    if (entityType === 'catalog' || entityType === 'product') return '/supplier_catalog';
+
+    // Keyword fallback
+    if (text.includes('purchase request') || text.includes('request')) return '/supplier_purchase_requests';
+    if (text.includes('purchase order') || text.includes('order')) return '/supplier_ordered_products';
+    if (text.includes('invoice')) return '/supplier_invoices';
+    if (text.includes('deliver') || text.includes('delivery')) return '/supplier_delivered_products';
+    if (text.includes('catalog') || text.includes('product')) return '/supplier_catalog';
+
+    return null;
+  };
+
+  const navigateFromNotificationTitle = (notification) => {
+    const route = getNotificationRoute(notification);
+    if (!route) return;
+    if (!notification.isRead) {
+      dispatch(markNotificationRead(notification.id));
+    }
+    setNotificationsOpen(false);
+    setExpandedNotificationId(null);
+    navigate(route);
+  };
+
   const handleClearNotification = (e, notificationId) => {
     e.stopPropagation();
     setHiddenNotificationIds(prev => new Set(prev).add(notificationId));
@@ -120,6 +155,7 @@ const SupplierNavbar = () => {
     { text: 'Purchase Orders', icon: <BoxIcon {...iconProps} />, path: '/supplier_ordered_products' },
     { text: 'Delivered Products', icon: <BoxIcon {...iconProps} />, path: '/supplier_delivered_products' },
     { text: 'My Product Catalog', icon: <BoxIcon {...iconProps} />, path: '/supplier_catalog' },
+    { text: 'Product Cart Items', icon: <ShoppingCart {...iconProps} />, path: '/supplier_cartItems' },
     // { text: 'My Price Quotes', icon: <BoxIcon {...iconProps} />, path: '/supplier_price_quotes' },
     { text: 'Invoices', icon: <FileText {...iconProps} />, path: '/supplier_invoices' },
     { text: 'Add Invoice', icon: <FileText {...iconProps} />, path: '/supplier_addInvoices2' },
@@ -134,11 +170,7 @@ const SupplierNavbar = () => {
           className="cursor-pointer transition-transform hover:scale-105 flex items-center justify-center p-2 mb-1" 
           onClick={() => navigate('/supplier_dashboard')}
         >
-          <img 
-            src="/blue_logo.png" 
-            alt="Ninja Inventory" 
-            className="h-[80px] w-auto object-contain"
-          />
+          
         </div>
         <h1
           className="text-[18px] font-[800] tracking-tight text-[#2A3547] cursor-pointer font-['Plus_Jakarta_Sans',sans-serif] text-center"
@@ -187,7 +219,7 @@ const SupplierNavbar = () => {
                       primary={item.text.toUpperCase()}
                       primaryTypographyProps={{
                         fontWeight: selected ? 600 : 500,
-                        fontSize: '15px',
+                        fontSize: '14px',
                         color: 'inherit',
                         fontFamily: "'Inter', system-ui, sans-serif"
                       }}
@@ -238,7 +270,7 @@ const SupplierNavbar = () => {
         position="fixed"
         elevation={0}
         sx={{
-          zIndex: (muiTheme) => muiTheme.zIndex.drawer + 50,
+          zIndex: (muiTheme) => muiTheme.zIndex.drawer - 1,
           width: { md: `calc(100% - ${drawerWidth}px)` },
           ml: { md: `${drawerWidth}px` },
           px: { xs: '12px', lg: '16px' },
@@ -336,7 +368,13 @@ const SupplierNavbar = () => {
                                <Bell size={18} />
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className={`text-[14px] font-[600] text-[#2A3547] truncate font-['Plus_Jakarta_Sans',sans-serif] ${expandedNotificationId === notification.id ? 'whitespace-normal' : ''}`}>
+                              <p
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigateFromNotificationTitle(notification);
+                                }}
+                                className={`text-[14px] font-[600] text-[#2A3547] truncate font-['Plus_Jakarta_Sans',sans-serif] ${expandedNotificationId === notification.id ? 'whitespace-normal' : ''}`}
+                              >
                                 {notification.title}
                               </p>
                               <p className={`text-[13px] text-[#5A6A85] truncate font-['Plus_Jakarta_Sans',sans-serif] ${expandedNotificationId === notification.id ? 'whitespace-normal mt-1' : ''}`}>
@@ -512,7 +550,15 @@ const SupplierNavbar = () => {
                   <div className="max-h-[300px] overflow-y-auto [&::-webkit-scrollbar]:hidden">
                     {notifications.filter(n => !hiddenNotificationIds.has(n.id)).map((notification) => (
                       <div key={notification.id} onClick={() => setExpandedNotificationId(expandedNotificationId === notification.id ? null : notification.id)} className={`px-3 py-2 rounded-xl mb-1 cursor-pointer transition-all ${!notification.isRead ? 'bg-[#ECF2FF]/50' : 'hover:bg-gray-50' }`}>
-                        <p className={`text-[13px] font-[600] text-[#2A3547] ${expandedNotificationId === notification.id ? '' : 'truncate'}`}>{notification.title}</p>
+                        <p
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigateFromNotificationTitle(notification);
+                          }}
+                          className={`text-[13px] font-[600] text-[#2A3547] ${expandedNotificationId === notification.id ? '' : 'truncate'}`}
+                        >
+                          {notification.title}
+                        </p>
                         <p className={`text-[12px] text-[#5A6A85] ${expandedNotificationId === notification.id ? '' : 'truncate'}`}>{notification.message}</p>
                         {expandedNotificationId === notification.id && (
                           <div className="flex gap-3 mt-2 pt-2 border-t border-[#EAEFF4]">

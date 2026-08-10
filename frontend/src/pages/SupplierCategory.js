@@ -1,25 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import {
-    TextField, FormControlLabel, Switch,
+    TextField,
     Button, InputAdornment, Paper, Table, TableBody, TableCell, TableHead, TableRow,
     Dialog, DialogTitle, DialogContent, DialogActions,
-    IconButton, TableContainer, Snackbar, Collapse,
+    IconButton, TableContainer, Snackbar,
     Box,
     Typography,
     Grid,
     Stack,
-    Card,
-    CardContent,
     Alert,
     Tooltip
 } from '@mui/material';
 import { useDispatch, useSelector } from 'react-redux';
 import { clearError } from '../store/slices/supplierSlice';
-import { 
+import {
     Edit as EditIcon,
     Delete as DeleteIcon,
-    KeyboardArrowDown as KeyboardArrowDownIcon,
-    KeyboardArrowUp as KeyboardArrowUpIcon,
     Add as AddIcon,
     Search as SearchIcon,
     Close as CloseIcon
@@ -44,7 +40,6 @@ const SupplierCategory = () => {
     const [formData, setFormData] = useState(initialFormState);
     const [formError, setFormError] = useState(null);
     const [categories, setCategories] = useState([]);
-    const [expandedId, setExpandedId] = useState(null);
 
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
@@ -164,19 +159,35 @@ const SupplierCategory = () => {
         }
     };
 
-    const deleteCategory = async (id) => {
-        const confirmDelete = window.confirm("Are you sure you want to delete this category?");
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteCategory, setPendingDeleteCategory] = useState(null);
+    const [isDeleting, setIsDeleting] = useState(false);
 
-        if (!confirmDelete) return;
+    const deleteCategory = (category) => {
+        setPendingDeleteCategory(category);
+        setDeleteConfirmOpen(true);
+    };
 
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteCategory) return;
+        setIsDeleting(true);
         try {
-            await api.delete(`/suppliers/supplier-category/${id}`);
+            await api.delete(`/suppliers/supplier-category/${pendingDeleteCategory.id}`);
             setSnackbar({ open: true, message: 'Category deleted successfully', severity: 'success' });
             fetchCategories();
         } catch (error) {
             console.error("Error deleting category:", error);
             setSnackbar({ open: true, message: 'Failed to delete category', severity: 'error' });
+        } finally {
+            setIsDeleting(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteCategory(null);
         }
+    };
+
+    const handleCancelDelete = () => {
+        setDeleteConfirmOpen(false);
+        setPendingDeleteCategory(null);
     };
     return (
         <Box sx={{ p: 2, bgcolor: '#F1F5F9', minHeight: '100vh', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -228,7 +239,7 @@ const SupplierCategory = () => {
                         </Typography>
                     </Box>
                 </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: { xs: 2, md: 0 } }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, width:{xs:'100%', sm:'auto'} }}>
                     <Button 
                         variant="contained" 
                         startIcon={<AddIcon />} 
@@ -240,6 +251,7 @@ const SupplierCategory = () => {
                             fontWeight: 600,
                             px: 3,
                             py: 1,
+                            width:{xs:'100%', sm:'auto'},
                             backgroundColor: '#3B82F6',
                             boxShadow: '0 4px 12px rgba(59, 130, 246, 0.25)',
                             '&:hover': {
@@ -290,85 +302,53 @@ const SupplierCategory = () => {
             </Box>
 
             <TableContainer component={Paper} elevation={0} sx={{ borderRadius: '16px', overflow: 'hidden', border: '1px solid #E2E8F0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
-                <Table size="small" sx={{ minWidth: { xs: 300, md: 800 } }}>
+                <Table size="small" sx={{ minWidth: { xs: 280, md: 800 } }}>
                     <TableHead>
                         <TableRow>
                             <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Category Name</TableCell>
-                            <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Description</TableCell>
-                            <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' }, bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', pr: 3 }}>Actions</TableCell>
-                            <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, bgcolor: '#0085db !important', color: 'white !important', py: 2.5, borderBottom: 'none', width: 40 }}></TableCell>
+                            <TableCell sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none' }}>Description</TableCell>
+                            <TableCell align="right" sx={{ bgcolor: '#0085db !important', color: 'white !important', fontWeight: '800 !important', py: 2.5, fontSize: { xs: '11px', md: '0.75rem' }, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: 'none', pr: { xs: 1.5, md: 3 }, width: { xs: 80, md: 120 } }}>Actions</TableCell>
                         </TableRow>
                     </TableHead>
                     <TableBody>
                         {Array.isArray(categories) && categories.filter(c =>
                             c.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                             c.description?.toLowerCase().includes(searchTerm.toLowerCase())
-                        ).map((category) => {
-                            const isExpanded = expandedId === category.id;
-                            return (
-                                <React.Fragment key={category.id}>
-                                    <TableRow hover sx={{ '&:hover': { bgcolor: '#F8FAFC' } }}>
-                                        <TableCell sx={{ fontWeight: 600, color: '#1E293B', fontSize: { xs: '12px', md: '0.85rem' } }}>{category.name}</TableCell>
-                                        <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, color: '#475569', fontSize: '0.85rem' }}>{category.description}</TableCell>
-                                        <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' }, pr: 3 }}>
-                                            <Stack direction="row" spacing={1} justifyContent="flex-end">
-                                                <IconButton 
-                                                    size="small" 
-                                                    onClick={() => handleEditClick(category)}
-                                                    sx={{ 
-                                                        color: '#0085db',
-                                                        backgroundColor: 'rgba(0, 133, 219, 0.08)',
-                                                        '&:hover': { backgroundColor: 'rgba(0, 133, 219, 0.15)' }
-                                                    }}
-                                                >
-                                                    <EditIcon sx={{ fontSize: 18 }} />
-                                                </IconButton>
-
-                                                <IconButton 
-                                                    size="small" 
-                                                    onClick={() => deleteCategory(category.id)}
-                                                    sx={{ 
-                                                        color: '#ef4444',
-                                                        backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                                                        '&:hover': { backgroundColor: 'rgba(239, 68, 68, 0.15)' }
-                                                    }}
-                                                >
-                                                    <DeleteIcon sx={{ fontSize: 18 }} />
-                                                </IconButton>
-                                            </Stack>
-                                        </TableCell>
-                                        <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
-                                            <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : category.id)}>
-                                                {isExpanded ? <KeyboardArrowDownIcon /> : <KeyboardArrowUpIcon />}
+                        ).map((category) => (
+                            <TableRow key={category.id} hover sx={{ '&:hover': { bgcolor: '#F8FAFC' } }}>
+                                <TableCell sx={{ fontWeight: 600, color: '#1E293B', fontSize: { xs: '12px', md: '0.85rem' }, py: { xs: 1.5, md: 2 } }}>{category.name}</TableCell>
+                                <TableCell sx={{ color: '#475569', fontSize: { xs: '11px', md: '0.85rem' }, py: { xs: 1.5, md: 2 } }}>{category.description || '—'}</TableCell>
+                                <TableCell align="right" sx={{ pr: { xs: 1.5, md: 3 }, py: { xs: 1.5, md: 2 } }}>
+                                    <Stack direction="row" spacing={0.75} justifyContent="flex-end">
+                                        <Tooltip title="Edit" placement="top">
+                                            <IconButton
+                                                size="small"
+                                                onClick={() => handleEditClick(category)}
+                                                sx={{
+                                                    color: '#0085db',
+                                                    backgroundColor: 'rgba(0, 133, 219, 0.08)',
+                                                    '&:hover': { backgroundColor: 'rgba(0, 133, 219, 0.15)' }
+                                                }}
+                                            >
+                                                <EditIcon sx={{ fontSize: { xs: 15, md: 18 } }} />
                                             </IconButton>
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={4}>
-                                            <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                                                <Box sx={{ p: 2, bgcolor: '#f8fafc', display: { xs: 'block', md: 'none' }, borderBottom: '1px solid #e2e8f0' }}>
-                                                    <Grid container spacing={2}>
-                                                        {category.description && (
-                                                            <Grid item xs={12}>
-                                                                <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>DESCRIPTION</Typography>
-                                                                <Typography variant="body2">{category.description}</Typography>
-                                                            </Grid>
-                                                        )}
-                                                        <Grid item xs={12}>
-                                                            <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 1 }}>ACTIONS</Typography>
-                                                            <Stack direction="row" spacing={1}>
-                                                                <Button size="small" variant="outlined" startIcon={<EditIcon sx={{ fontSize: 14 }}/>} onClick={() => handleEditClick(category)}>Edit</Button>
-                                                                <Button size="small" variant="outlined" color="error" startIcon={<DeleteIcon sx={{ fontSize: 14 }}/>} onClick={() => deleteCategory(category.id)}>Delete</Button>
-                                                            </Stack>
-                                                        </Grid>
-                                                    </Grid>
-                                                </Box>
-                                            </Collapse>
-                                        </TableCell>
-                                    </TableRow>
-                                </React.Fragment>
-                            );
-                        })}
+                                        </Tooltip>                                        <Tooltip title="Delete" placement="top">
+                                            <IconButton
+                                                size="small"
+                                                onClick={() => deleteCategory(category)}
+                                                sx={{
+                                                    color: '#ef4444',
+                                                    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                                                    '&:hover': { backgroundColor: 'rgba(239, 68, 68, 0.15)' }
+                                                }}
+                                            >
+                                                <DeleteIcon sx={{ fontSize: { xs: 15, md: 18 } }} />
+                                            </IconButton>
+                                        </Tooltip>
+                                    </Stack>
+                                </TableCell>
+                            </TableRow>
+                        ))}
                     </TableBody>
                 </Table>
             </TableContainer>
@@ -452,6 +432,42 @@ const SupplierCategory = () => {
                         }}
                     >
                         {editDialogOpen ? 'Update Category' : 'Create Category'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Delete Confirmation Dialog */}
+            <Dialog
+                open={deleteConfirmOpen}
+                onClose={handleCancelDelete}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+            >
+                <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    Delete Category?
+                </DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                        Are you sure you want to delete category <strong>"{pendingDeleteCategory?.name || 'this item'}"</strong>? This action cannot be undone.
+                    </Typography>
+                </DialogContent>
+                <DialogActions sx={{ p: 2, gap: 1 }}>
+                    <Button
+                        onClick={handleCancelDelete}
+                        disabled={isDeleting}
+                        sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+                    >
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        color="error"
+                        onClick={handleConfirmDelete}
+                        disabled={isDeleting}
+                        sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+                    >
+                        {isDeleting ? 'Deleting...' : 'Delete Category'}
                     </Button>
                 </DialogActions>
             </Dialog>

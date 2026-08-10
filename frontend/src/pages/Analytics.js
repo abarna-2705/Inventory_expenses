@@ -75,6 +75,8 @@ const formatCurrencyCompact = (value) => {
   return `₹${num}`;
 };
 
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
 export default function Analytics() {
   const theme = useTheme();
   const dispatch = useDispatch();
@@ -94,6 +96,48 @@ export default function Analytics() {
     analytics, topItems, assetYearly,
     assetMonthly, stationAssets, loading: inventoryLoading 
   } = useSelector((state) => state.inventory);
+
+  const categoryBreakdown = asArray(analytics?.categoryBreakdown);
+  const movementTrends = asArray(analytics?.movement?.trends);
+  const stockoutRiskItems = asArray(analytics?.financials?.stockoutRiskItems);
+  const poCosts = asArray(monthlyAnalytics?.data?.poCosts);
+  const departmentSpendingRows = asArray(departmentSpending?.data?.currentMonthSpending ?? departmentSpending?.data);
+  const departmentTrends = asArray(departmentSpending?.data?.sixMonthTrends);
+  const recentPRs = asArray(procurementSummary?.data?.recentPRs);
+  const topRatedSuppliers = asArray(supplierPerformance?.data?.topRatedSuppliers);
+  const yearlyAssets = asArray(assetYearly);
+  const monthlyAssets = asArray(assetMonthly);
+  const stationAssetRows = asArray(stationAssets);
+  const agingPayables = asArray(financialSummary?.data?.agingPayables);
+  const projectedOutflow = asArray(financialSummary?.data?.projectedOutflow);
+  const cashOutflow = asArray(financialSummary?.data?.cashOutflow);
+
+  const spendByDepartmentData = useMemo(() => {
+    const normalizedCurrent = departmentSpendingRows
+      .map((row) => ({
+        department: row?.department || 'Other',
+        totalSpent: Number(row?.totalSpent || row?.monthlySpent || 0),
+      }))
+      .filter((row) => Number.isFinite(row.totalSpent));
+
+    const currentTotal = normalizedCurrent.reduce((sum, row) => sum + row.totalSpent, 0);
+    if (normalizedCurrent.length > 0 && currentTotal > 0) {
+      return normalizedCurrent;
+    }
+
+    const aggregated = {};
+    departmentTrends.forEach((row) => {
+      const department = row?.department || 'Other';
+      const amount = Number(row?.monthlySpent || row?.totalSpent || 0);
+      if (!Number.isFinite(amount)) return;
+      aggregated[department] = (aggregated[department] || 0) + amount;
+    });
+
+    return Object.entries(aggregated)
+      .map(([department, totalSpent]) => ({ department, totalSpent }))
+      .filter((row) => row.totalSpent > 0)
+      .sort((a, b) => b.totalSpent - a.totalSpent);
+  }, [departmentSpendingRows, departmentTrends]);
 
   useEffect(() => {
     dispatch(fetchOverview());
@@ -290,13 +334,13 @@ export default function Analytics() {
             <Grid item xs={12} md={6}>
               <SectionPaper className="h-full">
                 <SectionTitle title="Inventory Value by Category" subtitle="Capital concentration across item categories" />
-                <Chart type="donut" height={320} series={mockMode ? MOCK_DASHBOARD_DATA.inventorySummary.data.inventoryByCategory.map(c => Number(c.totalValue)) : (analytics?.categoryBreakdown || []).map(c => Number(c.inventoryValue) || 0)} options={{ ...getBaseChartOptions, labels: mockMode ? MOCK_DASHBOARD_DATA.inventorySummary.data.inventoryByCategory.map(c => c.name) : (analytics?.categoryBreakdown || []).map(c => c.name || 'Uncategorized'), colors: BLUE_PALETTE, plotOptions: { pie: { donut: { size: '75%', labels: { show: true, total: { show: true, label: 'Asset Value', formatter: (w) => formatCurrencyCompact(w.globals.seriesTotals.reduce((a, b) => a + b, 0)) } } } } } }} />
+                <Chart type="donut" height={320} series={mockMode ? MOCK_DASHBOARD_DATA.inventorySummary.data.inventoryByCategory.map(c => Number(c.totalValue)) : categoryBreakdown.map(c => Number(c.inventoryValue) || 0)} options={{ ...getBaseChartOptions, labels: mockMode ? MOCK_DASHBOARD_DATA.inventorySummary.data.inventoryByCategory.map(c => c.name) : categoryBreakdown.map(c => c.name || 'Uncategorized'), colors: BLUE_PALETTE, plotOptions: { pie: { donut: { size: '75%', labels: { show: true, total: { show: true, label: 'Asset Value', formatter: (w) => formatCurrencyCompact(w.globals.seriesTotals.reduce((a, b) => a + b, 0)) } } } } } }} />
               </SectionPaper>
             </Grid>
             <Grid item xs={12} md={6}>
               <SectionPaper className="h-full">
                 <SectionTitle title="Stock Movement Velocity" subtitle="Comparison of inbound vs outbound flows" />
-                <Chart type="area" height={320} series={[{ name: 'Inbound', data: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : (analytics?.movement?.trends || [])).map(v => Number(v.inbound) || 0) }, { name: 'Outbound', data: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : (analytics?.movement?.trends || [])).map(v => Number(v.outbound) || 0) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#FF4D4D'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : (analytics?.movement?.trends || [])).map(t => t.month || 'N/A') } }} />
+                <Chart type="area" height={320} series={[{ name: 'Inbound', data: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : movementTrends).map(v => Number(v.inbound) || 0) }, { name: 'Outbound', data: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : movementTrends).map(v => Number(v.outbound) || 0) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#FF4D4D'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.analytics.movement.trends : movementTrends).map(t => t.month || 'N/A') } }} />
               </SectionPaper>
             </Grid>
           </Grid>
@@ -306,7 +350,7 @@ export default function Analytics() {
               <SectionPaper className="h-full">
                 <SectionTitle title="High-Value Inventory" subtitle="Top 5 items by total asset value" />
                 <Stack spacing={2}>
-                  {(mockMode ? MOCK_DASHBOARD_DATA.analytics.topItems : (topItems || [])).slice(0, 5).map((item, i) => (
+                  {(mockMode ? MOCK_DASHBOARD_DATA.analytics.topItems : asArray(topItems)).slice(0, 5).map((item, i) => (
                     <Box key={i} sx={{ p: 2, borderRadius: '12px', bgcolor: '#f8fafd', border: '1px solid rgba(0,0,0,0.03)' }}>
                       <div className="flex justify-between items-center mb-1"><Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{item.name}</Typography><Typography sx={{ fontSize: '13px', fontWeight: 800, color: '#0085db' }}>{formatCurrencyCompact(item.totalValue)}</Typography></div>
                       <div className="flex justify-between items-center"><Typography sx={{ fontSize: '11px', color: '#5a6a85' }}>{item.itemCode} • {item.currentStock} units</Typography><Chip label={item.category} size="small" sx={{ height: 18, fontSize: '9px', fontWeight: 700, bgcolor: '#EBF3FF', color: '#0085db' }} /></div>
@@ -330,7 +374,7 @@ export default function Analytics() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                  {(mockMode ? MOCK_DASHBOARD_DATA.analytics.financials.stockoutRiskItems : (analytics?.financials?.stockoutRiskItems || [])).map((item, i) => (
+                  {(mockMode ? MOCK_DASHBOARD_DATA.analytics.financials.stockoutRiskItems : stockoutRiskItems).map((item, i) => (
                     <TableRow key={i} hover sx={{ '& td': { py: 2.2 } }}>
                       <TableCell sx={{ fontWeight: 700, fontSize: '13px' }}>{item.name}</TableCell><TableCell sx={{ fontSize: '12.5px', color: '#5a6a85' }}>{item.category}</TableCell>
                       <TableCell align="right" sx={{ fontWeight: 800, fontSize: '13.5px', color: item.currentStock <= 0 ? '#cc1d1d' : '#0085db' }}>{item.currentStock}</TableCell>
@@ -351,13 +395,29 @@ export default function Analytics() {
               <Grid item xs={12} md={8}>
                  <SectionPaper className="p-6 h-full">
                     <SectionTitle title="Procurement Growth & Volume" subtitle="Monthly trend of purchase order issuance and total spend" />
-                    <Chart type="bar" height={340} series={[{ name: 'PO Count', data: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : (monthlyAnalytics.data?.poCosts || [])).map(c => Number(c.count || 0)) }, { name: 'Total Cost', data: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : (monthlyAnalytics.data?.poCosts || [])).map(c => Number(c.totalValue || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#00BAE2'], plotOptions: { bar: { columnWidth: '55%', borderRadius: 8 } }, xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : (monthlyAnalytics.data?.poCosts || [])).map(c => c.month || 'N/A') }, yaxis: [{ title: { text: "Count" } }, { opposite: true, labels: { formatter: (v) => formatCurrencyCompact(v) } }] }} />
+                    <Chart type="bar" height={340} series={[{ name: 'PO Count', data: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : poCosts).map(c => Number(c.count || 0)) }, { name: 'Total Cost', data: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : poCosts).map(c => Number(c.totalValue || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#00BAE2'], plotOptions: { bar: { columnWidth: '55%', borderRadius: 8 } }, xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.monthlySpending : poCosts).map(c => c.month || 'N/A') }, yaxis: [{ title: { text: "Count" } }, { opposite: true, labels: { formatter: (v) => formatCurrencyCompact(v) } }] }} />
                  </SectionPaper>
               </Grid>
               <Grid item xs={12} md={4}>
                  <SectionPaper className="h-full">
                     <SectionTitle title="Spend by Department" subtitle="Allocation of funds across organizational units" />
-                    <Chart type="donut" height={340} series={(mockMode ? MOCK_DASHBOARD_DATA.departmentSpending.data.currentMonthSpending : (departmentSpending.data || [])).map(d => Number(d.totalSpent || 0))} options={{ ...getBaseChartOptions, labels: (mockMode ? MOCK_DASHBOARD_DATA.departmentSpending.data.currentMonthSpending : (departmentSpending.data || [])).map(d => d.department || 'Other'), colors: BLUE_PALETTE, plotOptions: { pie: { donut: { size: '70%' } } } }} />
+                    {(mockMode ? MOCK_DASHBOARD_DATA.departmentSpending.data.currentMonthSpending : spendByDepartmentData).length > 0 ? (
+                      <Chart
+                        type="donut"
+                        height={340}
+                        series={(mockMode ? MOCK_DASHBOARD_DATA.departmentSpending.data.currentMonthSpending : spendByDepartmentData).map((d) => Number(d.totalSpent || 0))}
+                        options={{
+                          ...getBaseChartOptions,
+                          labels: (mockMode ? MOCK_DASHBOARD_DATA.departmentSpending.data.currentMonthSpending : spendByDepartmentData).map((d) => d.department || 'Other'),
+                          colors: BLUE_PALETTE,
+                          plotOptions: { pie: { donut: { size: '70%' } } }
+                        }}
+                      />
+                    ) : (
+                      <Box sx={{ height: 340, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5a6a85', fontWeight: 600 }}>
+                        No department spend data available
+                      </Box>
+                    )}
                  </SectionPaper>
               </Grid>
            </Grid>
@@ -375,9 +435,9 @@ export default function Analytics() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                 {(mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.pendingPRs : (procurementSummary?.data?.recentPRs || [])).map((pr, i) => (
+                 {(mockMode ? MOCK_DASHBOARD_DATA.procurementSummary.data.pendingPRs : recentPRs).map((pr, i) => (
                     <TableRow key={i} hover sx={{ cursor: 'pointer', '& td': { py: 2.5 } }} onClick={() => navigate(`/procurement/purchase-requests/${pr.id}`)}>
-                       <TableCell sx={{ fontWeight: 800, fontSize: '13px', color: '#0085db' }}>{pr.pr_number}</TableCell><TableCell sx={{ fontSize: '12.5px' }}>{pr.department}</TableCell><TableCell sx={{ fontSize: '12.5px' }}>{pr.requester?.name || 'N/A'}</TableCell><TableCell align="right" sx={{ fontWeight: 800, fontSize: '13px' }}>{formatCurrency(pr.estimated_cost)}</TableCell>
+                       <TableCell sx={{ fontWeight: 800, fontSize: '13px', color: '#0085db' }}>{pr.pr_number || pr.prNumber || '-'}</TableCell><TableCell sx={{ fontSize: '12.5px' }}>{pr.department || 'N/A'}</TableCell><TableCell sx={{ fontSize: '12.5px' }}>{pr.requester?.name || [pr.requester?.firstName, pr.requester?.lastName].filter(Boolean).join(' ') || pr.requesterName || 'N/A'}</TableCell><TableCell align="right" sx={{ fontWeight: 800, fontSize: '13px' }}>{formatCurrency(pr.estimatedCost ?? pr.estimated_cost ?? pr.totalAmount ?? pr.total_amount ?? pr.quotePrice ?? pr.quote_price ?? 0)}</TableCell>
                        <TableCell align="center"><Chip label={pr.status} size="small" sx={{ height: 22, fontSize: '9px', fontWeight: 800, bgcolor: pr.status === 'APPROVED' ? '#EBF9F1' : '#F0F3FF', color: pr.status === 'APPROVED' ? '#00C853' : '#0085db' }} /></TableCell>
                     </TableRow>
                  ))}</TableBody></Table></TableContainer>
@@ -392,7 +452,7 @@ export default function Analytics() {
               <Grid item xs={12} md={8}>
                  <SectionPaper className="h-full">
                     <SectionTitle title="Supplier Reliability Index" subtitle="Performance scoring based on delivery speed & quality" />
-                    <Chart type="bar" height={360} series={[{ name: 'Lead Time (Days)', data: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : (supplierPerformance.data?.topRatedSuppliers || [])).map(s => Number(s.avgLeadTime || 0)) }, { name: 'Orders Fulfilled', data: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : (supplierPerformance.data?.topRatedSuppliers || [])).map(s => Number(s.orderCount || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#00BAE2'], plotOptions: { bar: { columnWidth: '45%', borderRadius: 6 } }, xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : (supplierPerformance.data?.topRatedSuppliers || [])).map(s => s.name || 'N/A') }, yaxis: [{ title: { text: "Days" } }, { opposite: true, title: { text: "Orders" } }] }} />
+                    <Chart type="bar" height={360} series={[{ name: 'Lead Time (Days)', data: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : topRatedSuppliers).map(s => Number(s.avgLeadTime || 0)) }, { name: 'Orders Fulfilled', data: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : topRatedSuppliers).map(s => Number(s.orderCount || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db', '#00BAE2'], plotOptions: { bar: { columnWidth: '45%', borderRadius: 6 } }, xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : topRatedSuppliers).map(s => s.name || 'N/A') }, yaxis: [{ title: { text: "Days" } }, { opposite: true, title: { text: "Orders" } }] }} />
                  </SectionPaper>
               </Grid>
               <Grid item xs={12} md={4}>
@@ -409,7 +469,7 @@ export default function Analytics() {
            <SectionPaper className="p-6">
               <SectionTitle title="Strategic Partner Matrix" subtitle="Key vendors ranked by engagement and performance" />
               <Grid container spacing={2}>
-                 {(mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : (supplierPerformance.data?.topRatedSuppliers || [])).slice(0, 4).map((sup, i) => (
+                 {(mockMode ? MOCK_DASHBOARD_DATA.supplierPerformance.data.topRatedSuppliers : topRatedSuppliers).slice(0, 4).map((sup, i) => (
                     <Grid item xs={12} sm={6} md={3} key={i}>
                        <Box onClick={() => navigate('/all-suppliers')} sx={{ p: 2.5, borderRadius: '16px', bgcolor: '#f8fafd', border: '1px solid rgba(0,0,0,0.03)', cursor: 'pointer' }}>
                           <Stack direction="row" spacing={2} alignItems="center" mb={2}><div className="w-10 h-10 rounded-full bg-white flex items-center justify-center font-bold text-[#0085db] shadow-sm">{sup.name.charAt(0)}</div><div><Typography sx={{ fontSize: '14px', fontWeight: 700 }}>{sup.name}</Typography><Typography sx={{ fontSize: '11px', color: '#5a6a85' }}>{sup.orderCount} Orders</Typography></div></Stack>
@@ -426,10 +486,10 @@ export default function Analytics() {
       {selectedTab === 3 && (
         <Box>
            <Grid container spacing={3} mb={3}>
-              <Grid item xs={12} md={6}><SectionPaper className="p-6 h-full"><SectionTitle title="Asset Capitalization" /><Chart type="donut" height={320} series={(mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetYearly : (assetYearly || [])).map(a => Number(a.totalPurchaseCost || 0))} options={{ ...getBaseChartOptions, labels: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetYearly : (assetYearly || [])).map(a => a.assets_type || 'General') }} /></SectionPaper></Grid>
-              <Grid item xs={12} md={6}><SectionPaper className="p-6 h-full"><SectionTitle title="Acquisition Trend" /><Chart type="bar" height={320} series={[{ name: 'Cost', data: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetMonthly : (assetMonthly || [])).map(a => Number(a.totalCost || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetMonthly : (assetMonthly || [])).map(a => a.month || 'N/A') } }} /></SectionPaper></Grid>
+              <Grid item xs={12} md={6}><SectionPaper className="p-6 h-full"><SectionTitle title="Asset Capitalization" /><Chart type="donut" height={320} series={(mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetYearly : yearlyAssets).map(a => Number(a.totalPurchaseCost || 0))} options={{ ...getBaseChartOptions, labels: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetYearly : yearlyAssets).map(a => a.assets_type || 'General') }} /></SectionPaper></Grid>
+              <Grid item xs={12} md={6}><SectionPaper className="p-6 h-full"><SectionTitle title="Acquisition Trend" /><Chart type="bar" height={320} series={[{ name: 'Cost', data: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetMonthly : monthlyAssets).map(a => Number(a.totalCost || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.assetMonthly : monthlyAssets).map(a => a.month || 'N/A') } }} /></SectionPaper></Grid>
            </Grid>
-           <SectionPaper className="p-6"><SectionTitle title="Geographic Allocation" /><Chart type="bar" height={360} series={Array.from(new Set((mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : (stationAssets || [])).map(s => s.assets_type))).map((type) => ({ name: type, data: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : (stationAssets || [])).filter(s => s.assets_type === type).map(s => s.assetCount) }))} options={{ ...getBaseChartOptions, chart: { stacked: true }, xaxis: { categories: Array.from(new Set((mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : (stationAssets || [])).map(s => s.station || 'N/A'))) } }} /></SectionPaper>
+           <SectionPaper className="p-6"><SectionTitle title="Geographic Allocation" /><Chart type="bar" height={360} series={Array.from(new Set((mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : stationAssetRows).map(s => s.assets_type))).map((type) => ({ name: type, data: (mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : stationAssetRows).filter(s => s.assets_type === type).map(s => s.assetCount) }))} options={{ ...getBaseChartOptions, chart: { stacked: true }, xaxis: { categories: Array.from(new Set((mockMode ? MOCK_DASHBOARD_DATA.assetAnalytics.stationAssets : stationAssetRows).map(s => s.station || 'N/A'))) } }} /></SectionPaper>
         </Box>
       )}
 
@@ -437,10 +497,10 @@ export default function Analytics() {
       {selectedTab === 4 && (
         <Box>
            <Grid container spacing={3} mb={3}>
-              <Grid item xs={12} md={7}><SectionPaper className="p-6 h-full"><SectionTitle title="Aging Payables" /><Chart type="bar" height={320} series={[{ name: 'Amount', data: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.agingPayables : (financialSummary.data?.agingPayables || [])).map(a => Number(a.total || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.agingPayables : (financialSummary.data?.agingPayables || [])).map(a => a.category || 'N/A') } }} /></SectionPaper></Grid>
-              <Grid item xs={12} md={5}><SectionPaper className="p-6 h-full"><SectionTitle title="Projected Outflow" /><Stack spacing={2}>{(mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.projectedOutflow : (financialSummary.data?.projectedOutflow || [])).map((projection, i) => (<Box key={i} sx={{ p: 2, borderRadius: '16px', bgcolor: i === 0 ? '#EBF3FF' : '#f8fafd', border: '1px solid rgba(0,0,0,0.03)' }}><div className="flex justify-between items-center"><Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{projection.month}</Typography><Typography sx={{ fontSize: '15px', fontWeight: 800 }}>{formatCurrency(projection.total)}</Typography></div></Box>))}</Stack></SectionPaper></Grid>
+              <Grid item xs={12} md={7}><SectionPaper className="p-6 h-full"><SectionTitle title="Aging Payables" /><Chart type="bar" height={320} series={[{ name: 'Amount', data: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.agingPayables : agingPayables).map(a => Number(a.total || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#0085db'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.agingPayables : agingPayables).map(a => a.category || 'N/A') } }} /></SectionPaper></Grid>
+              <Grid item xs={12} md={5}><SectionPaper className="p-6 h-full"><SectionTitle title="Projected Outflow" /><Stack spacing={2}>{(mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.projectedOutflow : projectedOutflow).map((projection, i) => (<Box key={i} sx={{ p: 2, borderRadius: '16px', bgcolor: i === 0 ? '#EBF3FF' : '#f8fafd', border: '1px solid rgba(0,0,0,0.03)' }}><div className="flex justify-between items-center"><Typography sx={{ fontSize: '13px', fontWeight: 700 }}>{projection.month}</Typography><Typography sx={{ fontSize: '15px', fontWeight: 800 }}>{formatCurrency(projection.total)}</Typography></div></Box>))}</Stack></SectionPaper></Grid>
            </Grid>
-           <SectionPaper className="p-6"><SectionTitle title="Cash Flow Intelligence" /><Chart type="area" height={340} series={[{ name: 'Actual Outflow', data: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.cashOutflow : (financialSummary.data?.cashOutflow || [])).map(c => Number(c.total || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#00C853'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.cashOutflow : (financialSummary.data?.cashOutflow || [])).map(c => c.month || 'N/A') } }} /></SectionPaper>
+           <SectionPaper className="p-6"><SectionTitle title="Cash Flow Intelligence" /><Chart type="area" height={340} series={[{ name: 'Actual Outflow', data: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.cashOutflow : cashOutflow).map(c => Number(c.total || 0)) }]} options={{ ...getBaseChartOptions, colors: ['#00C853'], xaxis: { categories: (mockMode ? MOCK_DASHBOARD_DATA.financialSummary.data.cashOutflow : cashOutflow).map(c => c.month || 'N/A') } }} /></SectionPaper>
         </Box>
       )}
     </Box>

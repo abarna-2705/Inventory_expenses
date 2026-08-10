@@ -4,14 +4,14 @@ import {
   Alert,
   Box,
   Button,
-    Card,
-    CardContent,
-    Chip,
-    CircularProgress,
-    Dialog,
-    DialogActions,
-    DialogContent,
-    DialogTitle,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   Fab,
   FormControlLabel,
@@ -33,21 +33,22 @@ import {
   Collapse,
   Pagination,
   MenuItem,
-  Select
+  Select,
+  useMediaQuery
 } from '@mui/material';
-import { 
-  Edit as EditIcon, 
+import {
+  Edit as EditIcon,
   Delete as DeleteIcon,
   Close as CloseIcon,
   KeyboardArrowDown as KeyboardArrowDownIcon,
   KeyboardArrowUp as KeyboardArrowUpIcon
 } from '@mui/icons-material';
-import { 
-  Building2, 
-  Users, 
-  CheckCircle, 
-  Plus, 
-  Search, 
+import {
+  Building2,
+  Users,
+  CheckCircle,
+  Plus,
+  Search,
   XCircle,
   Hash
 } from 'lucide-react';
@@ -92,6 +93,7 @@ const DepartmentManagement = () => {
   const [page, setPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [feedback, setFeedback] = useState(null);
+  const isUltraCompact = useMediaQuery('(max-width:400px)');
 
   const fetchDepartments = useCallback(
     async (options = {}) => {
@@ -121,7 +123,7 @@ const DepartmentManagement = () => {
 
 
   const filteredDepartments = useMemo(() => {
-    return departments.filter(dept => 
+    return departments.filter(dept =>
       dept.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       dept.code.toLowerCase().includes(searchQuery.toLowerCase())
     );
@@ -248,50 +250,50 @@ const DepartmentManagement = () => {
   return (
     <Box sx={{ p: { xs: 2, lg: 4 }, minHeight: '100vh', backgroundColor: 'transparent' }}>
       {/* Header Section */}
-      <Box sx={{ 
-        display: 'flex', 
+      <Box sx={{
+        display: 'flex',
         flexDirection: { xs: 'column', lg: 'row' },
-        justifyContent: 'space-between', 
+        justifyContent: 'space-between',
         alignItems: { xs: 'flex-start', lg: 'center' },
         mb: 4,
         gap: 3
       }}>
-        <Box sx={{ 
-          display: 'flex', 
+        <Box sx={{
+          display: 'flex',
           flexDirection: 'row',
-          alignItems: 'center', 
-          gap: { xs: 2, sm: 3 }, 
-          backgroundColor: 'transparent' 
+          alignItems: 'center',
+          gap: { xs: 2, sm: 3 },
+          backgroundColor: 'transparent'
         }}>
-          <Box 
+          <Box
             component="img"
             src="/assets/department.svg"
-            sx={{ 
-              width: { xs: 60, sm: 120 }, 
-              height: { xs: 60, sm: 120 }, 
+            sx={{
+              width: { xs: 60, sm: 120 },
+              height: { xs: 60, sm: 120 },
               backgroundColor: 'transparent',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               objectFit: 'contain'
-            }} 
+            }}
           />
           <Box>
-            <Typography variant="h4" sx={{ 
-              fontWeight: 700, 
-              color: '#2A3547', 
-              fontFamily: "'Plus Jakarta Sans', sans-serif", 
-              lineHeight: 1.2, 
+            <Typography variant="h4" sx={{
+              fontWeight: 700,
+              color: '#2A3547',
+              fontFamily: "'Plus Jakarta Sans', sans-serif",
+              lineHeight: 1.2,
               textTransform: 'uppercase',
-              fontSize: { xs: '1.1rem', sm: '1.8rem', md: '2.125rem' },
-              whiteSpace: { xs: 'nowrap', sm: 'normal' }
+              fontSize: { xs: '1.2rem', sm: '1.8rem', md: '2.125rem' },
+              whiteSpace: { xs: 'wrap', sm: 'normal' }
             }}>
               DEPARTMENT MANAGEMENT
             </Typography>
-            <Typography variant="body1" sx={{ 
-              color: '#5A6A85', 
-              fontWeight: 400, 
-              mt: 0.5, 
+            <Typography variant="body1" sx={{
+              color: '#5A6A85',
+              fontWeight: 400,
+              mt: 0.5,
               fontFamily: "'Plus Jakarta Sans', sans-serif",
               fontSize: { xs: '0.7rem', sm: '1rem' },
               display: { xs: 'none', sm: 'block' }
@@ -301,55 +303,55 @@ const DepartmentManagement = () => {
           </Box>
         </Box>
         {
-          (currentUser.role==="CEO" && currentUser.role==="ADMIN" && currentUser.role==="MANAGER")?(
-        <Stack direction="row" spacing={2.5} sx={{ width: { xs: '100%', lg: 'auto' } }}>
-          <Button
-            variant="contained"
-            fullWidth
-            startIcon={<Plus size={20} />}
-            onClick={openCreateDialog}
-            sx={{
-              borderRadius: '12px',
-              px: 3.5,
-              py: 1.5,
-              height: '48px',
-              backgroundColor: '#0085db',
-              boxShadow: '0 8px 16px rgba(0, 133, 219, 0.25)',
-              '&:hover': { backgroundColor: '#006bbd', transform: 'translateY(-2px)' },
-              textTransform: 'none',
-              fontWeight: 600,
-              fontSize: '15px',
-              fontFamily: "'Plus Jakarta Sans', sans-serif"
-            }}
-          >
-            Add Department
-          </Button>
-        </Stack>
-          ):null
+          (currentUser.role === "CEO" || currentUser.role === "ADMIN" || currentUser.role === "MANAGER") ? (
+            <Stack direction="row" spacing={2.5} sx={{ width: { xs: '100%', lg: 'auto' } }}>
+              <Button
+                variant="contained"
+                fullWidth
+                startIcon={<Plus size={20} />}
+                onClick={openCreateDialog}
+                sx={{
+                  borderRadius: '12px',
+                  px: 3.5,
+                  py: 1.5,
+                  height: '48px',
+                  backgroundColor: '#0085db',
+                  boxShadow: '0 8px 16px rgba(0, 133, 219, 0.25)',
+                  '&:hover': { backgroundColor: '#006bbd', transform: 'translateY(-2px)' },
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  fontSize: '15px',
+                  fontFamily: "'Plus Jakarta Sans', sans-serif"
+                }}
+              >
+                Add Department
+              </Button>
+            </Stack>
+          ) : null
         }
       </Box>
 
 
       {/* Main Content mesh-surface */}
-      <Box 
-        sx={{ 
-          backgroundColor: 'transparent', 
-          borderRadius: '16px', 
-          p: 0, 
-        }} 
+      <Box
+        sx={{
+          backgroundColor: 'transparent',
+          borderRadius: '16px',
+          p: 0,
+        }}
       >
-        <Box 
-          sx={{ 
-            backgroundColor: 'transparent', 
-            borderRadius: '16px', 
-            p: 4, 
+        <Box
+          sx={{
+            backgroundColor: 'transparent',
+            borderRadius: '16px',
+            p: isUltraCompact ? '15px' : '32px',
             border: '1px solid rgba(255, 255, 255, 0.4)',
             mb: 4
-          }} 
+          }}
           className="mesh-surface"
         >
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
-            <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            <Typography variant="h5" sx={{ fontWeight: 700, color: '#2A3547', textTransform: 'uppercase', fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: isUltraCompact ? '18px' : '22px' }}>
               ALL DEPARTMENTS
             </Typography>
             <FormControlLabel
@@ -373,12 +375,12 @@ const DepartmentManagement = () => {
                 '& .MuiOutlinedInput-root': {
                   borderRadius: '12px',
                   backgroundColor: '#ffffff',
-                  '& fieldset': { 
+                  '& fieldset': {
                     borderWidth: '1px !important',
-                    borderColor: 'rgba(0, 0, 0, 0.1) !important' 
+                    borderColor: 'rgba(0, 0, 0, 0.1) !important'
                   },
                   '&:hover fieldset': { borderColor: 'rgba(0, 0, 0, 0.2) !important' },
-                  '&.Mui-focused fieldset': { 
+                  '&.Mui-focused fieldset': {
                     borderColor: '#0085db !important',
                     borderWidth: '1px !important'
                   },
@@ -388,50 +390,41 @@ const DepartmentManagement = () => {
           </Box>
 
           <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #EAEFF4', borderRadius: '12px', overflow: 'hidden' }}>
-            <Table size="small" sx={{ minWidth: { xs: 300, md: 800 } }}>
-              <TableHead sx={{ 
-                '& .MuiTableCell-head': { 
-                  backgroundColor: '#0085db !important', 
-                  color: 'white !important',
-                  fontWeight: 700,
-                  borderBottom: 'none',
-                  textTransform: 'uppercase',
-                  fontSize: { xs: '11px', md: '13px' },
-                  letterSpacing: '0.05em',
+            <Table size="small" sx={{ minWidth: { lg: 800 } }}>  {/* ← lg only */}
+              <TableHead sx={{
+                '& .MuiTableCell-head': {
+                  backgroundColor: '#0085db !important', color: 'white !important',
+                  fontWeight: 700, borderBottom: 'none', textTransform: 'uppercase',
+                  fontSize: { xs: '11px', md: '13px' }, letterSpacing: '0.05em',
                   fontFamily: "'Plus Jakarta Sans', sans-serif"
-                } 
+                }
               }}>
                 <TableRow sx={{ backgroundColor: '#0085db !important' }}>
                   <TableCell sx={{ width: { xs: 50, md: 80 } }}>S.NO</TableCell>
                   <TableCell>NAME</TableCell>
-                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>CODE</TableCell>
-                  <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>DESIGNATION</TableCell>
+                  {/* Code — tablet+ */}
+                  <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>CODE</TableCell>
+                  {/* Designation — tablet+ */}
+                  <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>DESIGNATION</TableCell>
                   <TableCell>STATUS</TableCell>
-                  {!isStaff && <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>ACTIONS</TableCell>}
-                  <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, width: 40 }}></TableCell>
+                  {/* Actions — desktop only */}
+                  {!isStaff && <TableCell align="right" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>ACTIONS</TableCell>}
+                  {/* Expand toggle — mobile & tablet */}
+                  <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, width: 40 }} />
                 </TableRow>
               </TableHead>
+
               <TableBody>
                 {loading ? (
-                  <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 8 }}>
-                      <CircularProgress size={32} />
-                    </TableCell>
-                  </TableRow>
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 8 }}><CircularProgress size={32} /></TableCell></TableRow>
                 ) : error ? (
-                  <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
-                      <Alert severity="error" sx={{ borderRadius: '8px' }}>{error}</Alert>
-                    </TableCell>
-                  </TableRow>
+                  <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4 }}><Alert severity="error" sx={{ borderRadius: '8px' }}>{error}</Alert></TableCell></TableRow>
                 ) : resolvedDepartments.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} align="center" sx={{ py: 8 }}>
                       <Box sx={{ textAlign: 'center', opacity: 0.5 }}>
                         <Building2 size={48} style={{ marginBottom: '16px' }} />
-                        <Typography variant="body1" sx={{ fontWeight: 600, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                          No departments found matching your search.
-                        </Typography>
+                        <Typography variant="body1" sx={{ fontWeight: 600, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>No departments found matching your search.</Typography>
                       </Box>
                     </TableCell>
                   </TableRow>
@@ -444,9 +437,13 @@ const DepartmentManagement = () => {
                     return (
                       <React.Fragment key={department.id || normalizedCode || index}>
                         <TableRow hover sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
+
+                          {/* S.No — always */}
                           <TableCell sx={{ fontWeight: 600, color: '#5A6A85', fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: { xs: '12px', md: '0.875rem' } }}>
                             {(page - 1) * itemsPerPage + index + 1}
                           </TableCell>
+
+                          {/* Name — always */}
                           <TableCell>
                             <Typography variant="subtitle1" sx={{ fontWeight: 700, color: '#2A3547', fontFamily: "'Plus Jakarta Sans', sans-serif", fontSize: { xs: '13px', md: '0.9375rem' } }}>
                               {department.name}
@@ -457,130 +454,103 @@ const DepartmentManagement = () => {
                               </Typography>
                             )}
                           </TableCell>
-                          <TableCell sx={{ display: { xs: 'none', md: 'table-cell' } }}>
-                            <Chip 
-                              label={normalizedCode} 
-                              size="small" 
-                              sx={{ 
-                                bgcolor: '#F2F6FA', 
-                                color: '#5D87FF', 
-                                fontWeight: 700, 
-                                borderRadius: '6px',
-                                fontFamily: "'Plus Jakarta Sans', sans-serif"
-                              }} 
-                            />
+
+                          {/* Code — tablet+ */}
+                          <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' } }}>
+                            <Chip label={normalizedCode} size="small" sx={{ bgcolor: '#F2F6FA', color: '#5D87FF', fontWeight: 700, borderRadius: '6px', fontFamily: "'Plus Jakarta Sans', sans-serif" }} />
                           </TableCell>
-                          <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, color: '#5A6A85', fontWeight: 600, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+
+                          {/* Designation — tablet+ */}
+                          <TableCell sx={{ display: { xs: 'none', sm: 'table-cell' }, color: '#5A6A85', fontWeight: 600, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                             {department.designation}
                           </TableCell>
+
+                          {/* Status — always */}
                           <TableCell>
                             <Chip
                               size="small"
                               label={department.isActive === false ? 'Inactive' : 'Active'}
                               sx={{
-                                fontWeight: 700,
-                                borderRadius: '6px',
-                                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                                fontWeight: 700, borderRadius: '6px', fontFamily: "'Plus Jakarta Sans', sans-serif",
                                 bgcolor: department.isActive === false ? '#FDEDE8' : '#E8F7FF',
                                 color: department.isActive === false ? '#FA896B' : '#13DEB9',
                                 fontSize: { xs: '10px', md: '12px' }
                               }}
                             />
                           </TableCell>
+
+                          {/* Actions — desktop only */}
                           {!isStaff && (
-                            <TableCell align="right" sx={{ display: { xs: 'none', md: 'table-cell' } }}>
+                            <TableCell align="right" sx={{ display: { xs: 'none', lg: 'table-cell' } }}>
                               <Stack direction="row" spacing={1} justifyContent="flex-end" alignItems="center">
                                 <Tooltip title="Edit">
-                                  <IconButton 
-                                    onClick={() => openEditDialog(department)}
-                                    sx={{ 
-                                      color: '#5D87FF', 
-                                      bgcolor: '#ECF2FF',
-                                      '&:hover': { bgcolor: '#DDE7FF' },
-                                      width: 32,
-                                      height: 32
-                                    }}
-                                  >
+                                  <IconButton onClick={() => openEditDialog(department)} sx={{ color: '#5D87FF', bgcolor: '#ECF2FF', '&:hover': { bgcolor: '#DDE7FF' }, width: 32, height: 32 }}>
                                     <EditIcon sx={{ fontSize: 16 }} />
                                   </IconButton>
                                 </Tooltip>
-
                                 <Tooltip title={isProtectedDepartment ? "Locked" : "Delete"}>
-                                  <IconButton
-                                    onClick={() => setDeleteTarget(department)}
-                                    disabled={isProtectedDepartment}
-                                    sx={{ 
-                                      color: '#FA896B', 
-                                      bgcolor: '#FDEDE8',
-                                      '&:hover': { bgcolor: '#FBDDD3' },
-                                      '&:disabled': { bgcolor: '#F8FAFC', color: '#CBD5E1' },
-                                      width: 32,
-                                      height: 32
-                                    }}
-                                  >
+                                  <IconButton onClick={() => setDeleteTarget(department)} disabled={isProtectedDepartment}
+                                    sx={{ color: '#FA896B', bgcolor: '#FDEDE8', '&:hover': { bgcolor: '#FBDDD3' }, '&:disabled': { bgcolor: '#F8FAFC', color: '#CBD5E1' }, width: 32, height: 32 }}>
                                     <DeleteIcon sx={{ fontSize: 16 }} />
                                   </IconButton>
                                 </Tooltip>
                               </Stack>
                             </TableCell>
                           )}
-                          <TableCell sx={{ display: { xs: 'table-cell', md: 'none' }, px: 1 }}>
+
+                          {/* Expand toggle — mobile & tablet */}
+                          <TableCell sx={{ display: { xs: 'table-cell', lg: 'none' }, px: 1 }}>
                             <IconButton size="small" onClick={() => setExpandedId(isExpanded ? null : department.id)}>
-                              {isExpanded ? <KeyboardArrowDownIcon /> : <KeyboardArrowUpIcon />}
+                              {isExpanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                             </IconButton>
                           </TableCell>
+
                         </TableRow>
+
+                        {/* Expanded row — mobile & tablet */}
                         <TableRow>
                           <TableCell sx={{ p: 0, borderBottom: 'none' }} colSpan={6}>
                             <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                              <Box sx={{ p: 2, bgcolor: '#f8fafc', display: { xs: 'block', md: 'none' }, borderBottom: '1px solid #e2e8f0' }}>
+                              <Box sx={{ p: 2, bgcolor: '#f8fafc', display: { xs: 'block', lg: 'none' }, borderBottom: '1px solid #e2e8f0' }}>
                                 <Grid container spacing={2}>
-                                  <Grid item xs={6}>
+
+                                  {/* Code — mobile only (tablet shows in main row) */}
+                                  <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                     <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>CODE</Typography>
-                                    <Chip 
-                                      label={normalizedCode} 
-                                      size="small" 
-                                      sx={{ 
-                                        bgcolor: '#F2F6FA', 
-                                        color: '#5D87FF', 
-                                        fontWeight: 700, 
-                                        borderRadius: '6px'
-                                      }} 
-                                    />
+                                    <Chip label={normalizedCode} size="small" sx={{ bgcolor: '#F2F6FA', color: '#5D87FF', fontWeight: 700, borderRadius: '6px' }} />
                                   </Grid>
-                                  <Grid item xs={6}>
+
+                                  {/* Designation — mobile only (tablet shows in main row) */}
+                                  <Grid item xs={6} sx={{ display: { sm: 'none' } }}>
                                     <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>DESIGNATION</Typography>
                                     <Typography variant="body2" sx={{ fontWeight: 600 }}>{department.designation}</Typography>
                                   </Grid>
+
+                                  {/* Description — both mobile & tablet */}
                                   {department.description && (
                                     <Grid item xs={12}>
                                       <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 0.5 }}>DESCRIPTION</Typography>
                                       <Typography variant="body2" sx={{ color: '#5A6A85' }}>{department.description}</Typography>
                                     </Grid>
                                   )}
+
+                                  {/* Actions — both mobile & tablet */}
                                   {!isStaff && (
                                     <Grid item xs={12}>
                                       <Typography variant="caption" sx={{ fontWeight: 800, color: '#5A6A85', display: 'block', mb: 1 }}>ACTIONS</Typography>
                                       <Stack direction="row" spacing={1}>
                                         <Button size="small" variant="outlined" startIcon={<EditIcon sx={{ fontSize: 14 }} />} onClick={() => openEditDialog(department)}>Edit</Button>
-                                        <Button 
-                                          size="small" 
-                                          variant="outlined" 
-                                          color="error" 
-                                          startIcon={<DeleteIcon sx={{ fontSize: 14 }} />} 
-                                          disabled={isProtectedDepartment}
-                                          onClick={() => setDeleteTarget(department)}
-                                        >
-                                          Delete
-                                        </Button>
+                                        <Button size="small" variant="outlined" color="error" startIcon={<DeleteIcon sx={{ fontSize: 14 }} />} disabled={isProtectedDepartment} onClick={() => setDeleteTarget(department)}>Delete</Button>
                                       </Stack>
                                     </Grid>
                                   )}
+
                                 </Grid>
                               </Box>
                             </Collapse>
                           </TableCell>
                         </TableRow>
+
                       </React.Fragment>
                     );
                   })
@@ -591,8 +561,10 @@ const DepartmentManagement = () => {
           <Box sx={{
             p: 2,
             display: 'flex',
-            justifyContent: 'space-between',
+            flexDirection: isUltraCompact ? 'column' : 'row',
+            justifyContent: isUltraCompact ? 'center' : 'space-between',
             alignItems: 'center',
+            gap: isUltraCompact ? 1.5 : 0,
             bgcolor: 'white',
             border: '1px solid #EAEFF4',
             borderTop: 'none',
@@ -623,30 +595,30 @@ const DepartmentManagement = () => {
       </Box>
 
       {/* Dialogs */}
-      <Dialog 
-        open={formOpen} 
-        onClose={saving ? undefined : closeForm} 
-        fullWidth 
-        maxWidth="sm" 
-        component="form" 
+      <Dialog
+        open={formOpen}
+        onClose={saving ? undefined : closeForm}
+        fullWidth
+        maxWidth="sm"
+        component="form"
         onSubmit={handleFormSubmit}
         PaperProps={{
           sx: { borderRadius: '16px', p: 1 }
         }}
       >
-        <DialogTitle sx={{ 
-          fontWeight: 800, 
-          color: '#2A3547', 
-          fontSize: '1.25rem', 
+        <DialogTitle sx={{
+          fontWeight: 800,
+          color: '#2A3547',
+          fontSize: '1.25rem',
           fontFamily: "'Plus Jakarta Sans', sans-serif",
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center'
         }}>
           {formMode === 'create' ? 'Create New Department' : 'Edit Department Details'}
-          <IconButton 
-            onClick={closeForm} 
-            size="small" 
+          <IconButton
+            onClick={closeForm}
+            size="small"
             sx={{ color: '#5A6A85' }}
             disabled={saving}
           >
@@ -713,27 +685,27 @@ const DepartmentManagement = () => {
           </Grid>
         </DialogContent>
         <DialogActions sx={{ p: 3, gap: 1 }}>
-          <Button 
-            onClick={closeForm} 
-            disabled={saving} 
-            sx={{ 
-              borderRadius: '8px', 
-              textTransform: 'none', 
-              fontWeight: 600, 
+          <Button
+            onClick={closeForm}
+            disabled={saving}
+            sx={{
+              borderRadius: '8px',
+              textTransform: 'none',
+              fontWeight: 600,
               color: '#5A6A85',
               px: 3
             }}
           >
             Cancel
           </Button>
-          <Button 
-            type="submit" 
-            variant="contained" 
+          <Button
+            type="submit"
+            variant="contained"
             disabled={saving}
-            sx={{ 
-              borderRadius: '8px', 
-              textTransform: 'none', 
-              fontWeight: 600, 
+            sx={{
+              borderRadius: '8px',
+              textTransform: 'none',
+              fontWeight: 600,
               bgcolor: '#0085db',
               px: 4,
               boxShadow: 'none',
@@ -745,10 +717,10 @@ const DepartmentManagement = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog 
-        open={Boolean(deleteTarget)} 
-        onClose={deleting ? undefined : () => setDeleteTarget(null)} 
-        maxWidth="xs" 
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={deleting ? undefined : () => setDeleteTarget(null)}
+        maxWidth="xs"
         fullWidth
         PaperProps={{
           sx: { borderRadius: '16px' }
@@ -768,10 +740,10 @@ const DepartmentManagement = () => {
           <Button onClick={() => setDeleteTarget(null)} disabled={deleting} sx={{ textTransform: 'none', fontWeight: 600 }}>
             Cancel
           </Button>
-          <Button 
-            onClick={handleDelete} 
-            color="error" 
-            variant="contained" 
+          <Button
+            onClick={handleDelete}
+            color="error"
+            variant="contained"
             disabled={deleting}
             sx={{ borderRadius: '8px', textTransform: 'none', fontWeight: 600, bgcolor: '#FA896B', boxShadow: 'none', '&:hover': { bgcolor: '#d32f2f' } }}
           >

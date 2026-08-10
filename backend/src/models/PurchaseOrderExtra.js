@@ -40,6 +40,16 @@ const PurchaseOrderExtra = sequelize.define(
       type: DataTypes.JSON,
       field: 'advanced_options',
     },
+
+    catalogProductInfo: {
+      type: DataTypes.JSON,
+      field: 'catalog_product_info',
+    },
+
+    poID: {
+      type: DataTypes.INTEGER,
+      field: 'po_id',
+    },
   },
   {
     tableName: 'purchase_orders_extra',

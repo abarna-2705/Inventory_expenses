@@ -1,15 +1,36 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
+const { sendEmail } = require('../utils/emailService');
 const User = require('../models/User');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { userValidations, checkValidationResult } = require('../middleware/validation');
 const { auth } = require('../middleware/auth');
 const { notifySuperAdmins, NotificationTypes, resolveActorLabel } = require('../services/notificationService');
+const { sendPushNotification } = require('../services/fcmService');
+const profileUpload = require('../utils/profileUploads');
 const NewUser = require('../models/NewUser');
 const Department = require('../models/Department');
+const profileUploads = require('../utils/profileUploads');
+const { normalizeModulePermission } = require('../utils/modulePermission');
 
 const router = express.Router();
+
+const getFrontendBaseUrl = () => {
+  return (
+    process.env.FRONTEND_URL
+    || process.env.CLIENT_URL
+    || process.env.APP_URL
+    || 'http://localhost:3000'
+  );
+};
+
+const getResetSecret = () => {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('Missing JWT secret configuration');
+  }
+  return process.env.JWT_SECRET;
+};
 
 router.post(
   '/register',
@@ -27,7 +48,8 @@ router.post(
       phone,
       role,
       managerType,
-      managerId
+      managerId,
+      modulePermission
     } = req.body;
 
     // 1️⃣ Check existing user
@@ -86,7 +108,7 @@ router.post(
     let approvedAt = null;
 
     if (role === 'CEO') {
-      isApproved = true;
+      isApproved = false;
       isActive = true;
     }
 
@@ -101,6 +123,7 @@ router.post(
       location,
       phone,
       role,
+      modulePermission: normalizeModulePermission(modulePermission, role),
       managerType: role === 'MANAGER' || role === 'STAFF' ? managerType : null,
       managerId: role === 'STAFF' ? managerId : null,
       isActive,
@@ -110,6 +133,20 @@ router.post(
     });
 
     const safeUser = user.toJSON();
+
+    // Notify all CEO users about the new registration awaiting approval
+    try {
+      const ceos = await NewUser.findAll({ where: { role: 'CEO', isActive: true } });
+      const ceoIds = ceos.map(c => c.id).filter(Boolean);
+      const notifTitle = '👤 New User Registration - Awaiting Approval';
+      const notifBody = `${firstName} ${lastName} (${role}) just registered and is awaiting your approval to login.`;
+      if (ceoIds.length > 0) {
+        sendPushNotification({ userIds: ceoIds, title: notifTitle, body: notifBody, data: { type: 'USER_REGISTRATION', userId: String(user.id) } })
+          .catch(err => console.error('[FCM] CEO registration notification failed:', err.message));
+      }
+    } catch (notifErr) {
+      console.error('[Notification] Failed to notify CEO of self-registration:', notifErr.message);
+    }
 
     res.status(201).json({
       success: true,
@@ -187,7 +224,8 @@ router.post(
         id: user.id,
         username: user.username,
         email: user.email,
-        role: user.role
+        role: user.role,
+        tokenType: 'user'
       },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
@@ -211,11 +249,129 @@ router.post(
           location: safeUser.location,
           managerType: safeUser.managerType,
           managerId: safeUser.managerId,
+          modulePermission: normalizeModulePermission(safeUser.modulePermission, safeUser.role),
           phone: safeUser.phone,
           lastLogin: safeUser.lastLogin,
           profileImage: safeUser.profileImage || null
         }
       }
+    });
+  })
+);
+
+router.post(
+  '/forgot-password',
+  asyncHandler(async (req, res) => {
+    const rawIdentifier = (req.body?.email || req.body?.username || '').trim();
+
+    if (!rawIdentifier) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email is required'
+      });
+    }
+
+    const user = await NewUser.findOne({
+      where: {
+        [Op.or]: [
+          { email: rawIdentifier },
+          { username: rawIdentifier }
+        ]
+      }
+    });
+
+    if (user?.email) {
+      const resetToken = jwt.sign(
+        {
+          sub: user.id,
+          type: 'USER_PASSWORD_RESET',
+          email: user.email,
+          pv: (user.passwordHash || '').slice(-16)
+        },
+        getResetSecret(),
+        { expiresIn: process.env.PASSWORD_RESET_EXPIRES_IN || '30m' }
+      );
+
+      const resetUrl = `${getFrontendBaseUrl()}/reset-password?token=${encodeURIComponent(resetToken)}`;
+
+      await sendEmail({
+        to: user.email,
+        subject: 'Reset your password',
+        html: `
+          <p>Hello ${user.firstName || user.username || 'User'},</p>
+          <p>We received a request to reset your password.</p>
+          <p><a href="${resetUrl}" target="_blank" rel="noopener noreferrer">Create new password</a></p>
+          <p>This link will expire in 30 minutes.</p>
+          <p>If you did not request this, you can safely ignore this email.</p>
+        `,
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'If an account exists for this email, a reset link has been sent.'
+    });
+  })
+);
+
+router.post(
+  '/reset-password',
+  asyncHandler(async (req, res) => {
+    const token = (req.body?.token || '').trim();
+    const newPassword = String(req.body?.newPassword || '').trim();
+
+    if (!token || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Token and new password are required'
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long'
+      });
+    }
+
+    let payload;
+    try {
+      payload = jwt.verify(token, getResetSecret());
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid or expired reset link'
+      });
+    }
+
+    if (payload?.type !== 'USER_PASSWORD_RESET' || !payload?.sub) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid reset token'
+      });
+    }
+
+    const user = await NewUser.findByPk(payload.sub);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Account not found'
+      });
+    }
+
+    if (payload.email !== user.email || payload.pv !== (user.passwordHash || '').slice(-16)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Reset link is no longer valid'
+      });
+    }
+
+    user.passwordHash = newPassword;
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'Password reset successful. Please login with your new password.'
     });
   })
 );
@@ -272,10 +428,11 @@ router.get(
 router.put(
   '/update-profile',
   auth,
+  profileUploads.single('profileImage'),
   userValidations.updateProfile,
   checkValidationResult,
   asyncHandler(async (req, res) => {
-    const { firstName, lastName, department, phone, profileImage } = req.body;
+    const { firstName, lastName, department, phone, removeProfileImage } = req.body;
 
     const updates = {};
 
@@ -295,13 +452,16 @@ router.put(
       updates.phone = phone === null ? null : phone.trim();
     }
 
-    if (profileImage !== undefined) {
-      if (profileImage === null) {
-        updates.profileImage = null;
-      } else if (typeof profileImage === 'string') {
-        const trimmedImage = profileImage.trim();
-        updates.profileImage = trimmedImage.length === 0 ? null : trimmedImage;
+    if (req.file) {
+      if (req.user.profileImage) {
+        fs.unlink(path.join(__dirname, '../../', req.user.profileImage), () => { });
       }
+      updates.profileImage = `uploads/profileImage/${req.file.filename}`;
+    } else if (removeProfileImage === 'true') {
+      if (req.user.profileImage) {
+        fs.unlink(path.join(__dirname, '../../', req.user.profileImage), () => { });
+      }
+      updates.profileImage = null;
     }
 
     if (Object.keys(updates).length > 0) {

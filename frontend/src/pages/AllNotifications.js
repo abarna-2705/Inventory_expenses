@@ -1,7 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { markNotificationRead, resetNotifications, fetchNotifications } from '../store/slices/notificationsSlice';
+import {
+    markNotificationRead as markInventoryNotificationRead,
+    fetchNotifications as fetchInventoryNotifications,
+} from '../store/slices/notificationsSlice';
+import {
+    markNotificationRead as markSupplierNotificationRead,
+    fetchNotifications as fetchSupplierNotifications,
+} from '../store/slices/supplierNotificationSlice';
 import { Box, Typography, Button, IconButton, Badge, Tooltip, Divider } from '@mui/material';
 import { FiBell, FiTrash2, FiCheckCircle, FiChevronDown, FiChevronUp, FiArrowLeft, FiFilter, FiSettings, FiCalendar, FiSearch, FiDollarSign, FiUsers } from 'react-icons/fi';
 import { format } from 'date-fns';
@@ -11,13 +18,30 @@ const AllNotifications = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const [searchParams] = useSearchParams();
-    
+    const [clearAllConfirmOpen, setClearAllConfirmOpen] = useState(false);
+
     // Get module context from query params or navigation state (fallback)
     const moduleContext = searchParams.get('module') || location.state?.module || 'inventory';
-    
-    const { items: notifications = [] } = useSelector((state) => state.notifications);
+
+    const { items: inventoryNotifications = [] } = useSelector((state) => state.notifications);
+    const { items: supplierNotifications = [] } = useSelector((state) => state.supplierNotifications);
     const { user } = useSelector((state) => state.auth);
     const { supplier } = useSelector((state) => state.supplierAuth);
+
+    const notifications = moduleContext === 'supplier' ? supplierNotifications : inventoryNotifications;
+
+    useEffect(() => {
+        if (moduleContext === 'supplier') {
+            if (supplier?.id) {
+                dispatch(fetchSupplierNotifications({ limit: 100 }));
+            }
+            return;
+        }
+
+        if (user?.id) {
+            dispatch(fetchInventoryNotifications({ limit: 100 }));
+        }
+    }, [dispatch, moduleContext, supplier?.id, user?.id]);
 
     const [statusFilter, setStatusFilter] = useState('all'); // all, unread, read
     const [expandedIds, setExpandedIds] = useState(new Set());
@@ -27,15 +51,18 @@ const AllNotifications = () => {
     // Strict Filtering Logic
     const getFilteredNotifications = () => {
         let list = notifications.filter(n => !hiddenNotificationIds.has(n.id));
-        
+
         const expenseKeywords = ['expense', 'petty', 'spend', 'travel'];
-        const supplierKeywords = ['supplier', 'vendor', 'invoice'];
+        // Keep inventory module aligned with Navbar dropdown exclusions only
+        const inventoryExcludeKeywords = ['supplier', 'vendor', 'invoice'];
+        // Supplier module can include broader supplier-portal terms
+        const supplierKeywords = ['supplier', 'vendor', 'invoice', 'purchase order', 'purchase request', 'order', 'delivery', 'delivered', 'catalog', 'product'];
 
         // Phase 1: Filter by Module Context (Mandatory)
         if (moduleContext === 'inventory') {
-            list = list.filter(n => 
-                !expenseKeywords.some(k => n.title?.toLowerCase().includes(k) || n.message?.toLowerCase().includes(k)) && 
-                !supplierKeywords.some(k => n.title?.toLowerCase().includes(k) || n.message?.toLowerCase().includes(k))
+            list = list.filter(n =>
+                !expenseKeywords.some(k => n.title?.toLowerCase().includes(k) || n.message?.toLowerCase().includes(k)) &&
+                !inventoryExcludeKeywords.some(k => n.title?.toLowerCase().includes(k) || n.message?.toLowerCase().includes(k))
             );
         } else if (moduleContext === 'expenses') {
             list = list.filter(n => expenseKeywords.some(k => n.title?.toLowerCase().includes(k) || n.message?.toLowerCase().includes(k)));
@@ -52,8 +79,8 @@ const AllNotifications = () => {
 
         // Phase 3: Filter by Search
         if (searchTerm) {
-            list = list.filter(n => 
-                n.title?.toLowerCase().includes(searchTerm.toLowerCase()) || 
+            list = list.filter(n =>
+                n.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
                 n.message?.toLowerCase().includes(searchTerm.toLowerCase())
             );
         }
@@ -71,7 +98,11 @@ const AllNotifications = () => {
     };
 
     const handleMarkAsRead = (id) => {
-        dispatch(markNotificationRead(id));
+        if (moduleContext === 'supplier') {
+            dispatch(markSupplierNotificationRead(id));
+            return;
+        }
+        dispatch(markInventoryNotificationRead(id));
     };
 
     const handleClear = (id) => {
@@ -79,13 +110,20 @@ const AllNotifications = () => {
     };
 
     const handleClearAll = () => {
-        if (window.confirm('Are you sure you want to clear all notifications?')) {
-            setHiddenNotificationIds(new Set(notifications.map(n => n.id)));
-        }
+        setClearAllConfirmOpen(true);
+    };
+
+    const handleConfirmClearAll = () => {
+        setHiddenNotificationIds(new Set(notifications.map(n => n.id)));
+        setClearAllConfirmOpen(false);
+    };
+
+    const handleCancelClearAll = () => {
+        setClearAllConfirmOpen(false);
     };
 
     const getModuleTitle = () => {
-        switch(moduleContext) {
+        switch (moduleContext) {
             case 'inventory': return 'Inventory Notifications';
             case 'expenses': return 'Expense Notifications';
             case 'supplier': return 'Supplier Notifications';
@@ -99,7 +137,7 @@ const AllNotifications = () => {
             <div className="max-w-6xl mx-auto mb-8">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
-                        <button 
+                        <button
                             onClick={() => navigate(-1)}
                             className="p-2 bg-white rounded-xl shadow-sm hover:bg-gray-50 transition-colors border border-[#E2E8F0]"
                         >
@@ -111,7 +149,7 @@ const AllNotifications = () => {
                         </div>
                     </div>
                     <div className="flex items-center gap-2">
-                        <button 
+                        <button
                             onClick={handleClearAll}
                             className="flex items-center gap-2 px-4 py-2 border border-[#E2E8F0] bg-white rounded-xl text-sm font-semibold text-[#64748B] hover:text-[#EF4444] hover:border-[#FEE2E2] transition-all"
                         >
@@ -140,11 +178,10 @@ const AllNotifications = () => {
                                 <button
                                     key={item.id}
                                     onClick={() => setStatusFilter(item.id)}
-                                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
-                                        statusFilter === item.id 
-                                        ? 'bg-[#F0F7FF] text-[#5D87FF]' 
+                                    className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-semibold transition-all ${statusFilter === item.id
+                                        ? 'bg-[#F0F7FF] text-[#5D87FF]'
                                         : 'text-[#64748B] hover:bg-gray-50'
-                                    }`}
+                                        }`}
                                 >
                                     <div className="flex items-center gap-3">
                                         <item.icon size={18} className={statusFilter === item.id ? 'text-[#5D87FF]' : 'text-[#94A3B8]'} />
@@ -171,9 +208,9 @@ const AllNotifications = () => {
                     <div className="flex items-center gap-4 bg-white p-2 rounded-2xl border border-[#E2E8F0] shadow-sm">
                         <div className="flex-1 flex items-center gap-3 px-4">
                             <FiSearch className="text-[#94A3B8]" />
-                            <input 
-                                type="text" 
-                                placeholder="Search notifications by title or message..." 
+                            <input
+                                type="text"
+                                placeholder="Search notifications by title or message..."
                                 className="w-full bg-transparent border-none outline-none text-sm text-[#1E293B] placeholder:text-[#94A3B8]"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -205,17 +242,16 @@ const AllNotifications = () => {
                                 const bgColor = isEvent ? '#E8F7FF' : isSettings ? '#F2F6FA' : '#FDEDE8';
 
                                 return (
-                                    <div 
+                                    <div
                                         key={notification.id}
-                                        className={`bg-white rounded-2xl border transition-all duration-300 ${
-                                            isExpanded ? 'border-[#5D87FF] shadow-md ring-1 ring-[#5D87FF]/10' : 'border-[#E2E8F0] shadow-sm hover:border-[#CBD5E1]'
-                                        }`}
+                                        className={`bg-white rounded-2xl border transition-all duration-300 ${isExpanded ? 'border-[#5D87FF] shadow-md ring-1 ring-[#5D87FF]/10' : 'border-[#E2E8F0] shadow-sm hover:border-[#CBD5E1]'
+                                            }`}
                                     >
-                                        <div 
+                                        <div
                                             className="p-4 md:p-5 flex items-start gap-4 cursor-pointer"
                                             onClick={() => toggleExpand(notification.id)}
                                         >
-                                            <div 
+                                            <div
                                                 className="w-12 h-12 rounded-xl shrink-0 flex items-center justify-center text-xl"
                                                 style={{ backgroundColor: bgColor, color: iconColor }}
                                             >
@@ -228,19 +264,19 @@ const AllNotifications = () => {
                                                     </h3>
                                                     <span className="text-[12px] font-medium text-[#94A3B8] flex items-center gap-1 shrink-0">
                                                         <FiCalendar size={12} />
-                                                        {notification.createdAt && !isNaN(new Date(notification.createdAt).getTime()) 
-                                                            ? format(new Date(notification.createdAt), 'MMM d, h:mm a') 
+                                                        {notification.createdAt && !isNaN(new Date(notification.createdAt).getTime())
+                                                            ? format(new Date(notification.createdAt), 'MMM d, h:mm a')
                                                             : 'Recently'}
                                                     </span>
                                                 </div>
                                                 <p className={`text-sm leading-relaxed ${isExpanded ? '' : 'truncate'} ${notification.isRead ? 'text-[#94A3B8]' : 'text-[#475569]'}`}>
                                                     {notification.message}
                                                 </p>
-                                                
+
                                                 {isExpanded && (
                                                     <div className="mt-4 pt-4 border-t border-[#F1F5F9] flex flex-wrap items-center gap-3">
                                                         {!notification.isRead && (
-                                                            <button 
+                                                            <button
                                                                 onClick={(e) => { e.stopPropagation(); handleMarkAsRead(notification.id); }}
                                                                 className="flex items-center gap-2 px-3 py-1.5 bg-[#F0F7FF] text-[#5D87FF] rounded-lg text-xs font-bold hover:bg-[#E0EFFF] transition-colors"
                                                             >
@@ -248,7 +284,7 @@ const AllNotifications = () => {
                                                                 Mark as read
                                                             </button>
                                                         )}
-                                                        <button 
+                                                        <button
                                                             onClick={(e) => { e.stopPropagation(); handleClear(notification.id); }}
                                                             className="flex items-center gap-2 px-3 py-1.5 bg-[#FFF1F2] text-[#F43F5E] rounded-lg text-xs font-bold hover:bg-[#FFE4E6] transition-colors"
                                                         >
@@ -265,6 +301,41 @@ const AllNotifications = () => {
                                     </div>
                                 );
                             })}
+                        </div>
+                    )}
+                    {clearAllConfirmOpen && (
+                        <div
+                            className="fixed inset-0 z-[2000] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
+                            onClick={handleCancelClearAll}
+                        >
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full max-w-sm bg-white rounded-[24px] shadow-2xl overflow-hidden"
+                            >
+                                <div className="p-7 pb-2 flex flex-col items-center text-center">
+                                    <div className="w-14 h-14 rounded-full bg-red-50 flex items-center justify-center mb-4">
+                                        <FiTrash2 size={24} className="text-red-500" />
+                                    </div>
+                                    <h3 className="text-lg font-bold text-[#1E293B]">Clear All Notifications?</h3>
+                                    <p className="text-sm text-[#64748B] font-medium mt-2 leading-relaxed">
+                                        This will clear every notification in this list. You can't undo this action.
+                                    </p>
+                                </div>
+                                <div className="p-6 pt-4 flex gap-3">
+                                    <button
+                                        onClick={handleCancelClearAll}
+                                        className="flex-1 h-11 rounded-xl border-2 border-[#E2E8F0] text-[#64748B] font-bold text-sm hover:bg-gray-50 transition-all"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        onClick={handleConfirmClearAll}
+                                        className="flex-1 h-11 rounded-xl bg-[#EF4444] text-white font-bold text-sm hover:bg-red-600 transition-all"
+                                    >
+                                        Clear All
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     )}
                 </div>

@@ -11,11 +11,15 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const NewUser = require('../models/NewUser');
 const Notification = require('../models/Notification');
 const upload = require('../utils/expensesUpload');
+const courierBillUploads = require('../utils/courierBillUploads');
 const { sendEmail } = require('../utils/emailService');
+const { requiresCeoApproval } = require('../services/approvalFlowSettingsService');
 const AdvanceRequest = require('../models/AdvanceRequest');
 const TravelRequest = require('../models/TravelRequest');
 const AccommodationRequest = require('../models/AccommodationRequest');
+const MakeMyTripAccountDetail = require('../models/MakeMyTripAccountDetail');
 const { sequelize } = require('../config/database');
+const { sendPushNotification } = require('../services/fcmService');
 
 /**
  * Utility to notify key stakeholders (CEO, Accounts Manager, Accounts Staff) 
@@ -56,15 +60,177 @@ const notifyStakeholders = async (expense, actionTitle, actionMessage, creator) 
                 type: "expense_broadcast",
                 title: actionTitle,
                 message: actionMessage,
-                expenseId: expense.id,
+                entityType: 'Expense',
+                entityId: expense.id,
                 metadata: { status: expense.status, amount: expense.totalClaim }
             }));
             await Notification.bulkCreate(bulkNotifs);
+
+            const userIdsArray = uniqueRecipients.map(r => r.id);
+            if (userIdsArray.length > 0) {
+                sendPushNotification({
+                    userIds: userIdsArray,
+                    title: actionTitle,
+                    body: actionMessage,
+                    data: { type: 'EXPENSE_UPDATE', expenseId: String(expense.id) }
+                }).catch(err => console.error('FCM expense broadcast error', err.message));
+            }
         }
     } catch (err) {
         console.error('Error in notifyStakeholders:', err);
     }
 };
+
+const parseAmount = (value) => {
+    const numeric = Number(value || 0);
+    return Number.isFinite(numeric) ? numeric : 0;
+};
+
+const normalizeDateKey = (dateVal) => {
+    if (!dateVal) return 'N/A';
+    const str = String(dateVal).trim();
+    const ddmmyyyy = str.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+    if (ddmmyyyy) {
+        const [, dd, mm, yyyy] = ddmmyyyy;
+        return `${yyyy}-${mm}-${dd}`;
+    }
+
+    const parsed = new Date(str);
+    if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString().slice(0, 10);
+    }
+
+    if (str.includes('T')) return str.split('T')[0];
+    return str;
+};
+
+const mapExpenseSummaryCategory = (rawCategory = '', rawType = '', rawDescription = '') => {
+    const cat = String(rawCategory || '').toLowerCase();
+    const type = String(rawType || '').toLowerCase();
+    const desc = String(rawDescription || '').toLowerCase();
+
+    if (cat.includes('lodging') || cat.includes('hotel') || cat.includes('accommodation') || type.includes('hotel') || type.includes('lodging')) {
+        return 'Accommodation';
+    }
+
+    if (
+        cat.includes('meal') || cat.includes('food') || cat.includes('restaurant') ||
+        cat.includes('lunch') || cat.includes('dinner') || cat.includes('breakfast') ||
+        cat.includes('water') || cat.includes('snacks') || cat.includes('beverage') ||
+        type.includes('meal') || type.includes('food') || type.includes('lunch') ||
+        type.includes('dinner') || type.includes('breakfast') || type.includes('water')
+    ) {
+        return 'Food';
+    }
+
+    if (
+        cat.includes('air') || cat.includes('flight') || cat.includes('train') ||
+        (cat.includes('travel') && !cat.includes('local')) ||
+        type.includes('air') || type.includes('flight') || type.includes('train') ||
+        desc.includes('flight') || desc.includes('ticket')
+    ) {
+        if (
+            cat.includes('local') || cat.includes('cab') || cat.includes('auto') || cat.includes('metro') || cat.includes('taxi') ||
+            type.includes('cab') || type.includes('auto') || type.includes('metro') || type.includes('taxi')
+        ) {
+            return 'Miscellaneous';
+        }
+        return 'Travel';
+    }
+
+    return 'Miscellaneous';
+};
+
+const buildDailyBreakdownFromExtractedRows = (rows = []) => {
+    const grouped = new Map();
+
+    rows.forEach((row) => {
+        const dateKey = normalizeDateKey(row?.date || row?.startDate || row?.created_at || row?.createdAt);
+        if (!grouped.has(dateKey)) {
+            grouped.set(dateKey, {
+                date: dateKey,
+                accommodation: 0,
+                food: 0,
+                travel: 0,
+                misc: 0,
+            });
+        }
+
+        const entry = grouped.get(dateKey);
+        const category = mapExpenseSummaryCategory(
+            row?.category || row?.extractedData?.Category,
+            row?.extractedData?.type,
+            row?.merchant || row?.extractedData?.Description || row?.extractedData?.description
+        );
+        const amount = parseAmount(row?.totalAmount || row?.amount);
+
+        if (category === 'Accommodation') entry.accommodation += amount;
+        else if (category === 'Food') entry.food += amount;
+        else if (category === 'Travel') entry.travel += amount;
+        else entry.misc += amount;
+    });
+
+    return Array.from(grouped.values())
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+        .map((entry) => ({
+            Date: entry.date,
+            Accommodation: Number(entry.accommodation.toFixed(2)),
+            Food: Number(entry.food.toFixed(2)),
+            Travel: Number(entry.travel.toFixed(2)),
+            Miscellaneous: Number(entry.misc.toFixed(2)),
+            'Daily Total': Number((entry.accommodation + entry.food + entry.travel + entry.misc).toFixed(2)),
+        }));
+};
+
+const buildDailyBreakdownFromDailyExpenses = (dailyExpenses = []) => {
+    const rows = [];
+
+    const extractAmount = (value) => {
+        if (Array.isArray(value)) {
+            return value.reduce((sum, item) => sum + parseAmount(item?.amount ?? item), 0);
+        }
+        if (value && typeof value === 'object') {
+            return parseAmount(value.amount ?? value.totalAmount ?? 0);
+        }
+        return parseAmount(value);
+    };
+
+    (dailyExpenses || []).forEach((day) => {
+        const dateKey = normalizeDateKey(day?.date);
+        const expensesMap = day?.expenses && typeof day.expenses === 'object' ? day.expenses : {};
+        Object.entries(expensesMap).forEach(([key, val]) => {
+            rows.push({
+                date: dateKey,
+                category: key,
+                totalAmount: extractAmount(val),
+                extractedData: { Category: key, type: key, Description: key }
+            });
+        });
+    });
+    return buildDailyBreakdownFromExtractedRows(rows);
+};
+
+const buildExpenseSummaryMetadata = ({
+    title,
+    city,
+    startDate,
+    endDate,
+    totalClaim,
+    advancePaid,
+    importedSettlement,
+    netAmount,
+    status,
+}) => ([{
+    Title: title || '-',
+    City: city || '-',
+    'Start Date': normalizeDateKey(startDate),
+    'End Date': normalizeDateKey(endDate),
+    'Total Claim': Number(parseAmount(totalClaim).toFixed(2)),
+    'Advance Paid': Number(parseAmount(advancePaid).toFixed(2)),
+    'Pre-paid Requests': Number(parseAmount(importedSettlement).toFixed(2)),
+    'Net Amount': Number(parseAmount(netAmount).toFixed(2)),
+    Status: status || '-',
+}]);
 router.post(
     "/batch-save-extracted",
     auth,
@@ -79,11 +245,27 @@ router.post(
             return res.status(401).json({ success: false, message: "Not authenticated. User ID missing." });
         }
 
-        const { batchData, totalClaim, advancePaid, netAmount, importedSettlement, status, tripPurpose, cityLocation, startDate, endDate, batchId: existingBatchId } = req.body;
+        const { batchData, totalClaim, advancePaid, netAmount, importedSettlement, status, tripPurpose, from, to, startDate, endDate, originalStartDate, originalEndDate, originalTripPurpose, isExtended, extensionReason, batchId: existingBatchId } = req.body;
         let parsedBatchData = [];
+
+        // ── NEW: pull the user's current carry-forward balance ──
+        const userRecord = await NewUser.findByPk(req.user.id, { attributes: ['id', 'carryForwardBalance'] });
+        const priorBalanceDue = parseFloat(userRecord?.carryForwardBalance) || 0;
+
+        // ── NEW: recompute the authoritative net amount ──
+        const computedNetAmount =
+            (parseFloat(totalClaim) || 0)
+            - (parseFloat(advancePaid) || 0)
+            - (parseFloat(importedSettlement) || 0)
+            - priorBalanceDue;
 
         const timestamp = new Date().getTime();
         const batchId = existingBatchId || `BATCH_${timestamp}_${Math.floor(Math.random() * 1000)}`;
+
+        const effectiveOrigStart = originalStartDate || startDate || "";
+        const effectiveOrigEnd = originalEndDate || endDate || "";
+        const effectiveOrigPurpose = originalTripPurpose || tripPurpose || "";
+        const calcIsExtended = isExtended === true || isExtended === 'true' || (Boolean(endDate) && Boolean(effectiveOrigEnd) && new Date(endDate) > new Date(effectiveOrigEnd));
 
         try {
             parsedBatchData = JSON.parse(batchData);
@@ -129,9 +311,15 @@ router.post(
                 {
                     status: 'pending_manager',
                     tripPurpose: tripPurpose || "Personal Expense",
-                    cityLocation: cityLocation || "",
+                    from: from || "",
+                    to: to || "",
                     startDate: startDate || "",
                     endDate: endDate || "",
+                    originalStartDate: effectiveOrigStart,
+                    originalEndDate: effectiveOrigEnd,
+                    originalTripPurpose: effectiveOrigPurpose,
+                    isExtended: calcIsExtended,
+                    extensionReason: extensionReason || null,
                     advancePaid: parseFloat(advancePaid) || 0,
                     totalClaim: parseFloat(totalClaim) || 0,
                     netAmount: parseFloat(netAmount) || 0,
@@ -177,11 +365,18 @@ router.post(
                     totalClaim: parseFloat(totalClaim) || 0,
                     advancePaid: parseFloat(advancePaid) || 0,
                     netAmount: parseFloat(netAmount) || 0,
+                    previousBalanceDue: priorBalanceDue,
                     importedSettlement: parseFloat(importedSettlement) || 0,
                     tripPurpose: tripPurpose || "Personal Expense",
-                    cityLocation: cityLocation || "",
+                    from: from || "",
+                    to: to || "",
                     startDate: startDate || "",
                     endDate: endDate || "",
+                    originalStartDate: effectiveOrigStart,
+                    originalEndDate: effectiveOrigEnd,
+                    originalTripPurpose: effectiveOrigPurpose,
+                    isExtended: calcIsExtended,
+                    extensionReason: extensionReason || null,
                     extractedData: { ...cleanExtractedData },
                     imagePath: file ? `/uploads/expensesFile/${file.filename}` : null,
                     status: normalizedStatus
@@ -200,6 +395,11 @@ router.post(
 
         // Broad notification for submission
         if (savedRecords.length > 0 && normalizedStatus !== 'draft') {
+            const newCarryForward = computedNetAmount < 0 ? Math.abs(computedNetAmount) : 0;
+            await NewUser.update(
+                { carryForwardBalance: newCarryForward },
+                { where: { id: req.user.id } }
+            );
             try {
                 const owner = await NewUser.findByPk(req.user.id);
                 await notifyStakeholders(
@@ -210,6 +410,61 @@ router.post(
                 );
             } catch (err) {
                 console.error('Error in submission broadcast:', err);
+            }
+        }
+
+        // Direct notifications to creator and creator's manager with Daily Breakdown style metadata
+        if (savedRecords.length > 0) {
+            try {
+                const owner = await NewUser.findByPk(req.user.id);
+                const manager = owner?.managerId ? await NewUser.findByPk(owner.managerId) : null;
+
+                const dailyBreakdown = buildDailyBreakdownFromExtractedRows(savedRecords);
+                const summaryMetadata = buildExpenseSummaryMetadata({
+                    title: tripPurpose || 'Expense Batch',
+                    from,
+                    to,
+                    startDate,
+                    endDate,
+                    totalClaim,
+                    advancePaid,
+                    importedSettlement,
+                    netAmount,
+                    status: normalizedStatus,
+                });
+
+                if (owner?.id) {
+                    await Notification.create({
+                        recipientId: owner.id,
+                        type: 'expense_created',
+                        title: 'Expense Created Successfully',
+                        message: `Your expense "${tripPurpose || 'Expense Batch'}" has been created${normalizedStatus === 'draft' ? ' as draft' : ' and submitted'} successfully.`,
+                        expenseId: savedRecords[0].id,
+                        metadata: {
+                            expenseSummary: summaryMetadata,
+                            dailyBreakdown,
+                            batchId
+                        }
+                    });
+                }
+
+                if (manager?.id) {
+                    await Notification.create({
+                        recipientId: manager.id,
+                        type: 'expense_created_for_review',
+                        title: 'New Expense Created',
+                        message: `${owner.firstName} ${owner.lastName} created expense "${tripPurpose || 'Expense Batch'}"${normalizedStatus !== 'draft' ? ' and submitted it for review' : ''}.`,
+                        expenseId: savedRecords[0].id,
+                        metadata: {
+                            employeeName: `${owner.firstName} ${owner.lastName}`,
+                            expenseSummary: summaryMetadata,
+                            dailyBreakdown,
+                            batchId
+                        }
+                    });
+                }
+            } catch (notifyErr) {
+                console.error('Error in direct expense creation notifications:', notifyErr);
             }
         }
 
@@ -233,6 +488,15 @@ router.post(
     })
 );
 
+router.get(
+    "/carry-forward-balance",
+    auth,
+    asyncHandler(async (req, res) => {
+        const user = await NewUser.findByPk(req.user.id, { attributes: ['id', 'carryForwardBalance'] });
+        res.json({ success: true, carryForwardBalance: parseFloat(user?.carryForwardBalance) || 0 });
+    })
+);
+
 // Get Grouped Extracted Drafts
 router.get(
     "/extracted-drafts",
@@ -241,7 +505,8 @@ router.get(
         const drafts = await ExtractedExpense.findAll({
             where: {
                 createdBy: req.user.id,
-                status: 'draft'
+                status: 'draft',
+                isDeleted: 'false'
             },
             order: [['created_at', 'DESC']]
         });
@@ -262,9 +527,15 @@ router.get(
                     advancePaid: parseFloat(exp.advancePaid) || 0,
                     netAmount: parseFloat(exp.netAmount) || 0,
                     tripPurpose: exp.tripPurpose,
-                    cityLocation: exp.cityLocation,
+                    from: exp.from,
+                    to: exp.to,
                     startDate: exp.startDate,
                     endDate: exp.endDate,
+                    originalStartDate: exp.originalStartDate || exp.startDate,
+                    originalEndDate: exp.originalEndDate || exp.endDate,
+                    originalTripPurpose: exp.originalTripPurpose || exp.tripPurpose,
+                    isExtended: exp.isExtended || false,
+                    extensionReason: exp.extensionReason || null,
                     items: [],
                     fromCity: null,
                     toCity: null
@@ -282,6 +553,79 @@ router.get(
         res.json({
             success: true,
             drafts: Object.values(groups)
+        });
+    })
+);
+
+router.get(
+    "/on-hold-expenses",
+    auth,
+    asyncHandler(async (req, res) => {
+        const onHold = await ExtractedExpense.findAll({  // ✅ add include here
+            where: {
+                status: { [Op.in]: ['on_hold', 'rejected'] },
+                isDeleted: false
+            },
+            include: [
+                {
+                    model: NewUser,
+                    as: 'creator',
+                    attributes: ['id', 'firstName', 'lastName', 'email', 'department', 'role']
+                }
+            ],
+            order: [['created_at', 'DESC']]
+        });
+
+        // Group by 1-second window of created_at (as batch proxy) or batchId
+        const groups = {};
+        onHold.forEach(exp => {
+            // If batchId exists, use it. Otherwise, use timestamp truncated to second.
+            const groupId = exp.batchId || new Date(exp.created_at).setMilliseconds(0).toString();
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    createdAt: exp.created_at,
+                    updatedAt: exp.updated_at,
+                    status: exp.status,
+                    totalClaim: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    tripPurpose: exp.tripPurpose,
+                    from: exp.from,
+                    to: exp.to,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    originalStartDate: exp.originalStartDate || exp.startDate,
+                    originalEndDate: exp.originalEndDate || exp.endDate,
+                    originalTripPurpose: exp.originalTripPurpose || exp.tripPurpose,
+                    isExtended: exp.isExtended || false,
+                    extensionReason: exp.extensionReason || null,
+                    creator: {
+                        id: exp.creator?.id || null,
+                        firstName: exp.creator?.firstName || 'Unknown',  // ✅
+                        lastName: exp.creator?.lastName || '',           // ✅
+                        email: exp.creator?.email || '',
+                        department: exp.creator?.department || '',
+                        role: exp.creator?.role || ''
+                    },
+                    items: [],
+                    fromCity: null,
+                    toCity: null
+                };
+            }
+            groups[groupId].items.push(exp);
+
+            // Collect cities for "From - To"
+            const from = exp.extractedData?.From;
+            const to = exp.extractedData?.To;
+            if (from && !groups[groupId].fromCity) groups[groupId].fromCity = from;
+            if (to) groups[groupId].toCity = to;
+        });
+
+        res.json({
+            success: true,
+            onHold: Object.values(groups)
         });
     })
 );
@@ -306,61 +650,68 @@ router.get(
         const purposePattern = purpose ? `%${purpose}%` : null;
         const cityPattern = city ? `%${city}%` : null;
 
-        // Fetch Approved Advance Requests
+        // Build AND conditions — only include a clause if the corresponding param was provided
+        const buildAndConditions = ({ purposeField, cityCondition, includeDate = true }) => {
+            const conditions = [];
+            if (purposePattern) {
+                conditions.push({ [purposeField]: { [Op.like]: purposePattern } });
+            }
+            if (cityPattern && cityCondition) {
+                conditions.push(cityCondition);
+            }
+            if (includeDate && startDate && endDate) {
+                conditions.push({
+                    startDate: { [Op.lte]: endDate },
+                    endDate: { [Op.gte]: startDate }
+                });
+            }
+            return conditions;
+        };
+
+        // Fetch Approved Advance Requests (purpose + location + date must ALL match)
+        const advanceConditions = buildAndConditions({
+            purposeField: 'tripPurpose',
+            cityCondition: cityPattern ? { location: { [Op.like]: cityPattern } } : null
+        });
+
         const advanceRequests = await AdvanceRequest.findAll({
             where: {
                 userId: targetUserId,
                 status: 'approved',
-                [Op.and]: [
-                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
-                    cityPattern ? { location: { [Op.like]: cityPattern } } : null,
-                    (startDate && endDate) ? {
-                        [Op.or]: [
-                            { startDate: { [Op.between]: [startDate, endDate] } },
-                            { endDate: { [Op.between]: [startDate, endDate] } }
-                        ]
-                    } : null
-                ].filter(Boolean)
+                ...(advanceConditions.length > 0 ? { [Op.and]: advanceConditions } : {})
             }
         });
 
+        // Fetch Approved Travel Requests (purpose + location-in-lineItems + date must ALL match)
+        const travelConditions = buildAndConditions({
+            purposeField: 'tripPurpose',
+            cityCondition: cityPattern
+                ? Sequelize.where(
+                    Sequelize.cast(Sequelize.col('line_items'), 'CHAR'),
+                    { [Op.like]: cityPattern }
+                )
+                : null
+        });
 
-        // Fetch Approved Travel Requests
         const travelRequests = await TravelRequest.findAll({
             where: {
                 userId: targetUserId,
                 status: 'approved',
-                [Op.and]: [
-                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
-                    cityPattern ? Sequelize.where(
-                        Sequelize.literal(`JSON_SEARCH(line_items, 'one', ${sequelize.escape(city)}, NULL, '$[*].to')`),
-                        { [Op.ne]: null }
-                    ) : null,
-                    (startDate && endDate) ? {
-                        [Op.or]: [
-                            { startDate: { [Op.between]: [startDate, endDate] } },
-                            { endDate: { [Op.between]: [startDate, endDate] } }
-                        ]
-                    } : null
-                ].filter(Boolean)
+                ...(travelConditions.length > 0 ? { [Op.and]: travelConditions } : {})
             }
         });
 
-        // Fetch Approved Accommodation Requests
+        // Fetch Approved Accommodation Requests (purpose + `to` location + date must ALL match)
+        const accommodationConditions = buildAndConditions({
+            purposeField: 'tripPurpose',
+            cityCondition: cityPattern ? { to: { [Op.like]: cityPattern } } : null
+        });
+
         const accommodationRequests = await AccommodationRequest.findAll({
             where: {
                 userId: targetUserId,
                 status: 'approved',
-                [Op.and]: [
-                    purposePattern ? { tripPurpose: { [Op.like]: purposePattern } } : null,
-                    cityPattern ? { to: { [Op.like]: cityPattern } } : null,
-                    (startDate && endDate) ? {
-                        [Op.or]: [
-                            { startDate: { [Op.between]: [startDate, endDate] } },
-                            { endDate: { [Op.between]: [startDate, endDate] } }
-                        ]
-                    } : null
-                ].filter(Boolean)
+                ...(accommodationConditions.length > 0 ? { [Op.and]: accommodationConditions } : {})
             }
         });
 
@@ -370,6 +721,391 @@ router.get(
             travelRequests,
             accommodationRequests
         });
+    })
+);
+
+router.get(
+    "/imported-request-ids",
+    auth,
+    asyncHandler(async (req, res) => {
+        const normalize = (value) => String(value ?? '').trim();
+        const usedByType = {
+            AdvanceRequest: new Set(),
+            TravelRequest: new Set(),
+            AccommodationRequest: new Set(),
+        };
+
+        const addUsed = (type, id) => {
+            const normalizedType = normalize(type);
+            const normalizedId = normalize(id);
+            if (!normalizedId) return;
+
+            if (normalizedType === 'AdvanceRequest' || normalizedType === 'advance' || normalizedType === 'advance_request') {
+                usedByType.AdvanceRequest.add(normalizedId);
+                return;
+            }
+            if (normalizedType === 'TravelRequest' || normalizedType === 'travel' || normalizedType === 'travel_request') {
+                usedByType.TravelRequest.add(normalizedId);
+                return;
+            }
+            if (normalizedType === 'AccommodationRequest' || normalizedType === 'accommodation' || normalizedType === 'accommodation_request') {
+                usedByType.AccommodationRequest.add(normalizedId);
+            }
+        };
+
+        const approvedStatuses = ['approved', 'paid'];
+
+        const [approvedLegacyExpenses, approvedExtractedRows] = await Promise.all([
+            Expense.findAll({
+                where: {
+                    userId: req.user.id,
+                    status: { [Op.in]: approvedStatuses },
+                    isDeleted: { [Op.not]: true }
+                },
+                attributes: ['id', 'dailyExpenses']
+            }),
+            ExtractedExpense.findAll({
+                where: {
+                    createdBy: req.user.id,
+                    status: { [Op.in]: approvedStatuses },
+                    isDeleted: { [Op.not]: true }
+                },
+                attributes: ['id', 'extractedData']
+            })
+        ]);
+
+        // Legacy Expense flow: parse imported metadata from day.extractedItems and day.expenses entries.
+        for (const expense of approvedLegacyExpenses) {
+            const days = Array.isArray(expense.dailyExpenses) ? expense.dailyExpenses : [];
+            for (const day of days) {
+                const extractedItems = Array.isArray(day?.extractedItems) ? day.extractedItems : [];
+                for (const item of extractedItems) {
+                    addUsed(item?.importedFromType, item?.importedFromId);
+                }
+
+                const expenseMap = day?.expenses && typeof day.expenses === 'object' ? day.expenses : {};
+                for (const value of Object.values(expenseMap)) {
+                    if (Array.isArray(value)) {
+                        value.forEach((entry) => addUsed(entry?.importedFromType, entry?.importedFromId));
+                    } else if (value && typeof value === 'object') {
+                        addUsed(value?.importedFromType, value?.importedFromId);
+                    }
+                }
+            }
+        }
+
+        // ExtractedExpense flow: imported metadata is stored in extractedData payload.
+        for (const row of approvedExtractedRows) {
+            const data = row.extractedData && typeof row.extractedData === 'object' ? row.extractedData : {};
+            addUsed(data?.importedFromType, data?.importedFromId);
+        }
+
+        res.json({
+            success: true,
+            importedRequestIdsByType: {
+                AdvanceRequest: Array.from(usedByType.AdvanceRequest),
+                TravelRequest: Array.from(usedByType.TravelRequest),
+                AccommodationRequest: Array.from(usedByType.AccommodationRequest),
+            }
+        });
+    })
+);
+
+router.get(
+    "/make-my-trip-ledger",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+        const isAdmin = role === 'ADMIN';
+
+        if (!isCEO && !isFinanceDept && !isAdmin) {
+            return res.status(403).json({
+                success: false,
+                message: 'Only Finance Department, CEO, and Admin can access MakeMyTrip account details.'
+            });
+        }
+
+        const latestAccountDetail = await MakeMyTripAccountDetail.findOne({
+            order: [['created_at', 'DESC']],
+        });
+        const latestCreatedByUser = latestAccountDetail?.createdBy
+            ? await NewUser.findByPk(latestAccountDetail.createdBy, { attributes: ['firstName', 'lastName'] })
+            : null;
+
+        const openingAmount = latestAccountDetail
+            ? Number(latestAccountDetail.totalAmount || 0)
+            : Number(process.env.MMT_OPENING_BALANCE || 100000);
+        const accountDetails = latestAccountDetail
+            ? {
+                fullName: latestAccountDetail.fullName,
+                totalAmount: Number(latestAccountDetail.totalAmount || 0),
+                rechargeDate: latestAccountDetail.rechargeDate,
+                rechargeScreenshotPath: latestAccountDetail.rechargeScreenshotPath || null,
+                createdBy: `${latestCreatedByUser?.firstName || ''} ${latestCreatedByUser?.lastName || ''}`.trim() || '-',
+                updatedBy: latestAccountDetail.updatedBy,
+                updatedAt: latestAccountDetail.updated_at,
+            }
+            : {
+                fullName: process.env.MMT_ACCOUNT_NAME || 'MakeMyTrip Corporate Account',
+                totalAmount: openingAmount,
+                rechargeDate: null,
+                rechargeScreenshotPath: null,
+            };
+
+        const [approvedTravel, approvedAccommodation] = await Promise.all([
+            TravelRequest.findAll({
+                where: {
+                    status: 'approved',
+                    isDeleted: { [Op.not]: true }
+                },
+                include: [{ model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName'] }],
+                order: [['updated_at', 'ASC']]
+            }),
+            AccommodationRequest.findAll({
+                where: {
+                    status: { [Op.in]: ['approved', 'confirmed'] },
+                    isDeleted: { [Op.not]: true }
+                },
+                include: [{ model: NewUser, as: 'requester', attributes: ['id', 'firstName', 'lastName'] }],
+                order: [['updated_at', 'ASC']]
+            })
+        ]);
+
+        const rows = [];
+
+        const getTravelMode = (request) => {
+            const lineItems = Array.isArray(request.lineItems)
+                ? request.lineItems
+                : (typeof request.lineItems === 'string' ? JSON.parse(request.lineItems || '[]') : []);
+
+            const textBlob = lineItems.map((item) => `${item?.category || ''} ${item?.type || ''} ${item?.mode || ''}`).join(' ').toLowerCase();
+            if (textBlob.includes('air') || textBlob.includes('flight')) return 'Air Travel';
+            if (textBlob.includes('train')) return 'Train Travel';
+            if (textBlob.includes('bus')) return 'Bus Travel';
+            return 'Travel';
+        };
+
+        const getRequestBookingDate = (request) => request.financeApproval?.ticketBookedAt || request.updated_at || request.updatedAt || request.created_at || request.createdAt || null;
+
+        const getTravelRouteValue = (request, key) => {
+            const lineItems = Array.isArray(request.lineItems)
+                ? request.lineItems
+                : (typeof request.lineItems === 'string' ? JSON.parse(request.lineItems || '[]') : []);
+
+            const candidates = key === 'from'
+                ? [request.from, request.fromLocation, request.origin, lineItems?.[0]?.from, lineItems?.[0]?.fromLocation, lineItems?.[0]?.origin]
+                : [request.to, request.toLocation, request.destination, lineItems?.[0]?.to, lineItems?.[0]?.toLocation, lineItems?.[0]?.destination];
+
+            return candidates.find((value) => String(value || '').trim()) || '-';
+        };
+
+        const getAccommodationLineValues = (request, key) => {
+            let rawLines = [];
+            if (Array.isArray(request.accomLines)) {
+                rawLines = request.accomLines;
+            } else if (typeof request.accomLines === 'string') {
+                try {
+                    const parsed = JSON.parse(request.accomLines || '[]');
+                    rawLines = Array.isArray(parsed) ? parsed : [];
+                } catch (error) {
+                    rawLines = [];
+                }
+            }
+
+            const uniqueValues = [];
+            for (const line of rawLines) {
+                const value = key === 'location'
+                    ? (line?.location || line?.Location)
+                    : (line?.hotel_name || line?.hotelName || line?.hotel || line?.name);
+
+                const normalized = String(value || '').trim();
+                if (normalized && !uniqueValues.includes(normalized)) {
+                    uniqueValues.push(normalized);
+                }
+            }
+
+            return uniqueValues.length > 0 ? uniqueValues.join(', ') : '-';
+        };
+
+        approvedTravel.forEach((request) => {
+            rows.push({
+                kind: 'TravelRequest',
+                requestId: request.id,
+                requestCode: request.TRnumber || `TR-${request.id}`,
+                passengerName: `${request.requester?.firstName || ''} ${request.requester?.lastName || ''}`.trim() || 'N/A',
+                mode: getTravelMode(request),
+                bookingDate: getRequestBookingDate(request),
+                startDate: request.startDate,
+                endDate: request.endDate,
+                travelDate: `${request.startDate || '-'} to ${request.endDate || '-'}`,
+                from: getTravelRouteValue(request, 'from'),
+                to: getTravelRouteValue(request, 'to'),
+                amount: Number(request.paymentCleared?.finalAmount || request.totalAmount || 0),
+                approvedAt: getRequestBookingDate(request),
+            });
+        });
+
+        approvedAccommodation.forEach((request) => {
+            rows.push({
+                kind: 'AccommodationRequest',
+                requestId: request.id,
+                requestCode: request.requestCode || `ACM-${request.id}`,
+                passengerName: `${request.requester?.firstName || ''} ${request.requester?.lastName || ''}`.trim() || 'N/A',
+                mode: 'Hotel',
+                bookingDate: getRequestBookingDate(request),
+                startDate: request.startDate,
+                endDate: request.endDate,
+                travelDate: `${request.startDate || '-'} to ${request.endDate || '-'}`,
+                from: getAccommodationLineValues(request, 'location'),
+                to: getAccommodationLineValues(request, 'hotel_name'),
+                amount: Number(request.totalAmount || 0),
+                approvedAt: getRequestBookingDate(request),
+            });
+        });
+
+        rows.sort((a, b) => new Date(a.bookingDate || a.approvedAt || 0) - new Date(b.bookingDate || b.approvedAt || 0));
+
+        let runningBalance = openingAmount;
+        const ledgerRows = rows.map((row, index) => {
+            const amount = Number(row.amount || 0);
+            runningBalance -= amount;
+            return {
+                ...row,
+                sno: index + 1,
+                amount,
+                balanceAfter: runningBalance,
+            };
+        });
+
+        const totalSpent = ledgerRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+
+        res.json({
+            success: true,
+            openingAmount,
+            totalSpent,
+            closingBalance: openingAmount - totalSpent,
+            accountDetails,
+            ledgerRows,
+        });
+    })
+);
+
+router.get(
+    "/make-my-trip-account-detail",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+        const isAdmin = role === 'ADMIN';
+
+        if (!isCEO && !isFinanceDept && !isAdmin) {
+            return res.status(403).json({ success: false, message: 'Only Finance Department, CEO, and Admin can view MakeMyTrip account details.' });
+        }
+
+        const detail = await MakeMyTripAccountDetail.findOne({
+            order: [['created_at', 'DESC']],
+        });
+
+        if (!detail) {
+            return res.json({ success: true, data: null });
+        }
+
+        const createdByUser = detail.createdBy
+            ? await NewUser.findByPk(detail.createdBy, { attributes: ['firstName', 'lastName'] })
+            : null;
+
+        const detailData = {
+            ...detail.toJSON(),
+            createdBy: `${createdByUser?.firstName || ''} ${createdByUser?.lastName || ''}`.trim() || '-',
+        };
+
+        res.json({ success: true, data: detailData });
+    })
+);
+
+router.get(
+    "/make-my-trip-account-history",
+    auth,
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isCEO = role === 'CEO';
+        const isFinanceDept = department === 'accounts';
+        const isAdmin = role === 'ADMIN';
+
+        if (!isCEO && !isFinanceDept && !isAdmin) {
+            return res.status(403).json({ success: false, message: 'Only Finance Department, CEO, and Admin can view MakeMyTrip account details.' });
+        }
+
+        const records = await MakeMyTripAccountDetail.findAll({
+            order: [['created_at', 'DESC']],
+        });
+
+        const createdByIds = [...new Set(records.map((record) => record.createdBy).filter(Boolean))];
+        const users = createdByIds.length > 0
+            ? await NewUser.findAll({
+                where: { id: { [Op.in]: createdByIds } },
+                attributes: ['id', 'firstName', 'lastName'],
+            })
+            : [];
+
+        const userNameById = new Map(users.map((user) => [
+            user.id,
+            `${user.firstName || ''} ${user.lastName || ''}`.trim() || '-',
+        ]));
+
+        const recordsData = records.map((record) => ({
+            ...record.toJSON(),
+            createdBy: userNameById.get(record.createdBy) || '-',
+        }));
+
+        res.json({ success: true, data: recordsData });
+    })
+);
+
+router.post(
+    "/make-my-trip-account-detail",
+    auth,
+    upload.any(),
+    asyncHandler(async (req, res) => {
+        const role = String(req.user?.role || '').toUpperCase();
+        const department = String(req.user?.department || '').toLowerCase();
+        const isFinanceEditor = department === 'accounts' && (role === 'STAFF' || role === 'MANAGER');
+        const isAdmin = role === 'ADMIN';
+
+        if (!isFinanceEditor && !isAdmin) {
+            return res.status(403).json({ success: false, message: 'Only Finance staff or manager and Admin can create MakeMyTrip account details.' });
+        }
+
+        const fullName = String(req.body?.fullName || '').trim();
+        const totalAmount = Number(req.body?.totalAmount || 0);
+        const rechargeDate = String(req.body?.rechargeDate || '').trim();
+
+        if (!fullName || !totalAmount || totalAmount <= 0 || !rechargeDate) {
+            return res.status(400).json({ success: false, message: 'Full Name, Total Amount and Recharge Date are required.' });
+        }
+
+        const uploadedScreenshot = Array.isArray(req.files)
+            ? req.files.find((file) => String(file.fieldname || '') === 'rechargeScreenshot')
+            : null;
+
+        const rechargeScreenshotPath = uploadedScreenshot ? `/uploads/expensesFile/${uploadedScreenshot.filename}` : null;
+
+        const created = await MakeMyTripAccountDetail.create({
+            fullName,
+            totalAmount,
+            rechargeDate,
+            rechargeScreenshotPath,
+            createdBy: req.user.id,
+            updatedBy: req.user.id,
+        });
+
+        return res.status(201).json({ success: true, message: 'MakeMyTrip account details saved successfully', data: created });
     })
 );
 
@@ -492,6 +1228,31 @@ router.post(
         try {
             const user = await NewUser.findByPk(req.user.id);
             const manager = await NewUser.findByPk(user.managerId);
+            const dailyBreakdown = buildDailyBreakdownFromDailyExpenses(dailyExpenses);
+            const summaryMetadata = buildExpenseSummaryMetadata({
+                title,
+                city,
+                startDate,
+                endDate,
+                totalClaim: totalAmount,
+                advancePaid,
+                importedSettlement: 0,
+                netAmount: balance,
+                status: finalStatus,
+            });
+
+            // Notify creator
+            await Notification.create({
+                recipientId: user.id,
+                type: 'expense_created',
+                title: 'Expense Created Successfully',
+                message: `Your expense "${title || 'Expense Report'}" has been created${finalStatus === 'draft' ? ' as draft' : ' and submitted'} successfully.`,
+                expenseId: expense.id,
+                metadata: {
+                    expenseSummary: summaryMetadata,
+                    dailyBreakdown,
+                }
+            });
 
             if (manager) {
                 // In-App
@@ -503,8 +1264,8 @@ router.post(
                     expenseId: expense.id,
                     metadata: {
                         employeeName: `${user.firstName} ${user.lastName}`,
-                        amount: totalAmount,
-                        status: finalStatus
+                        expenseSummary: summaryMetadata,
+                        dailyBreakdown
                     }
                 });
 
@@ -566,6 +1327,7 @@ router.post(
         const creatorDept = expense.creator?.department;
         const isFinanceOrSalesCreator =
             creatorDept === 'Accounts' || creatorDept === 'Sales';
+        const shouldRequireCeo = await requiresCeoApproval('Expense', expense.totalClaim || expense.totalAmount || 0);
 
         const now = new Date();
         let nextStatus = null;
@@ -583,7 +1345,7 @@ router.post(
                     (role === 'MANAGER' && department === creatorDept) ||
                     role === 'ADMIN' || role === 'CEO'
                 ) {
-                    nextStatus = isFinanceOrSalesCreator ? 'pending_ceo' : 'pending_finance';
+                    nextStatus = isFinanceOrSalesCreator ? (shouldRequireCeo ? 'pending_ceo' : 'pending_payment') : 'pending_finance';
                     updateData.managerApproval = {
                         approvedBy: req.user.id,
                         approvedByName: `${req.user.firstName} ${req.user.lastName}`,
@@ -604,7 +1366,7 @@ router.post(
                     (role === 'STAFF' && department === 'Accounts') ||
                     role === 'ADMIN'
                 ) {
-                    nextStatus = 'pending_ceo';
+                    nextStatus = shouldRequireCeo ? 'pending_ceo' : 'pending_payment';
                     updateData.financeApproval = {
                         approvedBy: req.user.id,
                         approvedByName: `${req.user.firstName} ${req.user.lastName}`,
@@ -666,16 +1428,40 @@ router.post(
                 });
         }
 
-        // Update all expenses in the batch
+        // Update all active expenses in the batch (exclude rejected ones from status bumps)
         await ExtractedExpense.update(
             { ...updateData, status: nextStatus },
-            { where: { batchId: expense.batchId } }
+            { where: { batchId: expense.batchId, status: { [Op.ne]: 'rejected' } } }
         );
+
+        const batchRows = await ExtractedExpense.findAll({
+            where: { batchId: expense.batchId },
+            attributes: [
+                'id', 'tripPurpose', 'from', 'to', 'startDate', 'endDate', 'date', 'category', 'totalAmount',
+                'totalClaim', 'advancePaid', 'importedSettlement', 'netAmount', 'status'
+            ]
+        });
+
+        const representativeRow = batchRows[0] || expense;
+        const dailyBreakdown = buildDailyBreakdownFromExtractedRows(batchRows);
+        const summaryMetadata = buildExpenseSummaryMetadata({
+            title: representativeRow.tripPurpose,
+            from: representativeRow.from,
+            to: representativeRow.to,
+            startDate: representativeRow.startDate,
+            endDate: representativeRow.endDate,
+            totalClaim: representativeRow.totalClaim,
+            advancePaid: representativeRow.advancePaid,
+            importedSettlement: representativeRow.importedSettlement,
+            netAmount: representativeRow.netAmount,
+            status: nextStatus,
+        });
 
         // ── Notifications ──
         try {
             const owner = await NewUser.findByPk(expense.createdBy);
             const approver = await NewUser.findByPk(req.user.id);
+            const isBillPendingForAccounts = nextStatus === 'pending_payment' && expense.billSent !== 'Sent';
 
             // 1. Notify Next Stage Approvers
             let nextRecipients = [];
@@ -693,7 +1479,8 @@ router.post(
                     type: "expense_approval_needed",
                     title: "Expense Approval Needed",
                     message: `${approver.firstName} ${approver.lastName} has approved "${expense.tripPurpose || 'Expense Batch'}" and it now requires your review.`,
-                    expenseId: expense.id,
+                    entityType: 'Expense',
+                    entityId: expense.id,
                     metadata: { stage: nextStatus, amount: expense.totalClaim }
                 }));
                 await Notification.bulkCreate(bulkNotifs);
@@ -726,22 +1513,28 @@ router.post(
             await Notification.create({
                 recipientId: owner.id,
                 type: "expense_status_update",
-                title: nextStatus === 'approved' ? "Expense Fully Approved" : "Expense Status Updated",
+                title: nextStatus === 'approved' ? "Expense Received Fully" : "Expense Status Updated",
                 message: nextStatus === 'approved'
-                    ? `Good news! Your expense "${expense.tripPurpose || 'Expense Batch'}" has been fully approved and payment has been cleared.`
+                    ? `Good news! Your expense "${expense.tripPurpose || 'Expense Batch'}" is received fully and payment has been cleared.`
                     : `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been approved by ${approver.firstName} and is now at the ${nextStatus.replace(/_/g, ' ')} stage.`,
-                expenseId: expense.id,
-                metadata: { status: nextStatus, approver: approver.firstName }
+                entityType: 'Expense',
+                entityId: expense.id,
+                metadata: {
+                    status: nextStatus,
+                    approver: approver.firstName,
+                    expenseSummary: summaryMetadata,
+                    dailyBreakdown
+                }
             });
 
             await sendEmail({
                 to: owner.email,
-                subject: nextStatus === 'approved' ? `Expense Approved: ${expense.tripPurpose || 'Expense Batch'}` : `Status Update: ${expense.tripPurpose || 'Expense Batch'}`,
+                subject: nextStatus === 'approved' ? `Expense Received Fully: ${expense.tripPurpose || 'Expense Batch'}` : `Status Update: ${expense.tripPurpose || 'Expense Batch'}`,
                 html: `
                     <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-                        <h2 style="color: ${nextStatus === 'approved' ? '#10b981' : '#3b82f6'};">${nextStatus === 'approved' ? 'Expense Approved!' : 'Status Updated'}</h2>
+                        <h2 style="color: ${nextStatus === 'approved' ? '#10b981' : '#3b82f6'};">${nextStatus === 'approved' ? 'Expense Received Fully' : 'Status Updated'}</h2>
                         <p>Hello ${owner.firstName},</p>
-                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been ${nextStatus === 'approved' ? 'fully approved' : 'moved to the next stage'}.</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been ${nextStatus === 'approved' ? 'received fully and payment is cleared' : 'moved to the next stage'}.</p>
                         
                         <div style="background-color: #f8fafc; padding: 15px; border-radius: 6px; margin: 20px 0;">
                             <p><strong>Current Status:</strong> ${nextStatus.replace(/_/g, ' ').toUpperCase()}</p>
@@ -751,6 +1544,43 @@ router.post(
                     </div>
                 `
             });
+
+            if (isBillPendingForAccounts) {
+                await Notification.create({
+                    recipientId: owner.id,
+                    type: "expense_bill_reminder",
+                    title: "Bill Not Sent To Accounts Team",
+                    message: `Your bill is not yet sent to the Accounts Team. Please send the bill to complete the payment process for "${expense.tripPurpose || 'Expense Batch'}".`,
+                    entityType: 'Expense',
+                    entityId: expense.id,
+                    metadata: {
+                        status: nextStatus,
+                        billSent: expense.billSent || 'Not Sent',
+                        approver: approver.firstName
+                    }
+                });
+
+                await sendEmail({
+                    to: owner.email,
+                    subject: `Action Required: Send Bill To Accounts Team (${expense.tripPurpose || 'Expense Batch'})`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #f59e0b; margin-bottom: 20px;">Bill Pending Submission</h2>
+                            <p>Hello ${owner.firstName},</p>
+                            <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has moved to the <strong>PENDING PAYMENT</strong> stage.</p>
+                            <p>However, your bill is still marked as <strong>Not Sent</strong>.</p>
+
+                            <div style="background-color: #fff7ed; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #fed7aa;">
+                                <p style="margin: 5px 0;"><strong>Status:</strong> PENDING PAYMENT</p>
+                                <p style="margin: 5px 0;"><strong>Bill Status:</strong> Not Sent</p>
+                                <p style="margin: 5px 0;"><strong>Action Required:</strong> Please send the bill to the Accounts Team. Payment can only be completed after the bill is sent.</p>
+                            </div>
+
+                            <p>Please login to the portal and update the bill sent status once the bill has been shared with the Accounts Team.</p>
+                        </div>
+                    `
+                });
+            }
 
             // 3. Broad Broadcast (CEO, Accounts, etc)
             await notifyStakeholders(
@@ -776,8 +1606,9 @@ router.post(
 router.put(
     '/:id/bill-sent',
     auth,
+    courierBillUploads.single('courierBill'),
     asyncHandler(async (req, res) => {
-        const { billSent } = req.body;
+        const { billSent, trackId } = req.body;
 
         if (!['Sent', 'Not Sent'].includes(billSent)) {
             return res.status(400).json({
@@ -794,26 +1625,37 @@ router.put(
             });
         }
 
+        const updateData = { billSent };
+
+        if (billSent === 'Sent') {
+            if (req.file) {
+                updateData.courierBillPath = `/uploads/CourierBills/${req.file.filename}`; // camelCase
+            }
+            updateData.trackId = trackId && trackId.trim() ? trackId.trim() : null; // camelCase
+        } else {
+            updateData.courier_bill_path = null; // snake_case
+            updateData.track_id = null; // snake_case
+        }
+
         const where = expense.batchId ? { batchId: expense.batchId } : { id: expense.id };
 
-        await ExtractedExpense.update(
-            { billSent },
-            { where }
-        );
+        await ExtractedExpense.update(updateData, { where });
 
         return res.status(200).json({
             success: true,
             message: 'Bill sent status updated',
-            billSent
+            billSent,
+            courierBillPath: updateData.courier_bill_path,
+            trackId: updateData.track_id
         });
     })
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// REJECT / ON HOLD   POST /expenses/:id/reject
+// onHold / ON HOLD   POST /expenses/:id/onHold
 // ─────────────────────────────────────────────────────────────────────────────
 router.post(
-    '/:id/reject',
+    '/:id/onHold',
     auth,
     asyncHandler(async (req, res) => {
         const { comments } = req.body;
@@ -836,7 +1678,7 @@ router.post(
             });
         }
 
-        // Only authorised approvers at the current stage can reject
+        // Only authorised approvers at the current stage can onHold
         const canAct =
             role === 'ADMIN' || role === 'CEO' ||
             (expense.status === 'pending_manager' && role === 'MANAGER' && department === expense.creator?.department) ||
@@ -845,17 +1687,39 @@ router.post(
             (expense.status === 'pending_payment' && role === 'MANAGER' && department === 'Accounts');
 
         if (!canAct) {
-            return res.status(403).json({ success: false, message: 'Not authorized to reject at this stage' });
+            return res.status(403).json({ success: false, message: 'Not authorized to onHold at this stage' });
+        }
+
+        const now = new Date();
+        const stageComments = comments || null;
+        let updateData = {
+            status: 'on_hold',
+            approvalComments: stageComments,
+            approvedBy: req.user.id,
+            approvalDate: now
+        };
+
+        const holdData = {
+            status: 'on_hold',
+            heldBy: req.user.id,
+            heldByName: `${req.user.firstName} ${req.user.lastName}`,
+            heldAt: now,
+            comments: stageComments
+        };
+
+        if (expense.status === 'pending_manager') {
+            updateData.managerApproval = holdData;
+        } else if (expense.status === 'pending_finance') {
+            updateData.financeApproval = holdData;
+        } else if (expense.status === 'pending_ceo') {
+            updateData.ceoApproval = holdData;
+        } else if (expense.status === 'pending_payment') {
+            updateData.paymentCleared = holdData;
         }
 
         await ExtractedExpense.update(
-            {
-                status: 'on_hold',
-                approvalComments: comments || null,
-                approvedBy: req.user.id,
-                approvalDate: new Date()
-            },
-            { where: { batchId: expense.batchId } }
+            updateData,
+            { where: { batchId: expense.batchId, status: { [Op.ne]: 'rejected' } } }
         );
 
         // ── Notifications ──
@@ -898,7 +1762,7 @@ router.post(
                 owner
             );
         } catch (notifErr) {
-            console.error('Error sending rejection notifications:', notifErr);
+            console.error('Error sending onHold notifications:', notifErr);
         }
 
         res.status(200).json({
@@ -906,6 +1770,379 @@ router.post(
             message: 'Expense batch put on hold',
             batchId: expense.batchId
         });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REJECT EXPENSE   POST /expenses/:id/reject
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/reject',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { id } = req.params;
+        const { reason } = req.body;
+
+        const expense = await ExtractedExpense.findByPk(id, {
+            include: [
+                { model: User, as: 'creator' }
+            ]
+        });
+
+        if (!expense) {
+            return res.status(404).json({
+                success: false,
+                message: 'Expense not found'
+            });
+        }
+
+        if (expense.isDeleted) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot modify a deleted expense'
+            });
+        }
+
+        const isAuthorized = ['SUPERADMIN', 'ADMIN', 'CEO', 'MANAGER'].includes(req.user.role) || req.user.department === 'Accounts';
+        if (!isAuthorized) {
+            return res.status(403).json({
+                success: false,
+                message: 'You are not authorized to reject expenses'
+            });
+        }
+
+        expense.status = 'rejected';
+        expense.rejectedBy = req.user.id;
+        expense.rejectedOn = new Date();
+        expense.rejectedReason = reason;
+
+        await expense.save();
+
+        try {
+            const owner = expense.creator;
+            await notifyStakeholders(
+                expense,
+                "Expense Rejected",
+                `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been rejected by ${req.user.firstName}. Reason: ${reason || 'None'}.`,
+                owner
+            );
+        } catch (notifErr) {
+            console.error('Error sending reject notifications:', notifErr);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Expense rejected',
+            batchId: expense.batchId
+        });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// APPROVE FROM HOLD   POST /expenses/:id/approveFromHold
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/approveFromHold',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { comments } = req.body;
+        const { role, department, id: userId } = req.user;
+
+        if (!comments || !comments.trim()) {
+            return res.status(400).json({ success: false, message: 'A reason is required to approve this expense from hold.' });
+        }
+
+        const expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'role', 'department'] }]
+        });
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        if (expense.status !== 'on_hold') {
+            return res.status(400).json({
+                success: false,
+                message: `Only on-hold expenses can be approved this way. Current status: ${expense.status}`
+            });
+        }
+
+        if (expense.createdBy === userId) {
+            return res.status(403).json({ success: false, message: 'You cannot approve your own expense.' });
+        }
+
+        // Only the person who put it on hold should be able to resume it
+        if (expense.approvedBy && expense.approvedBy !== userId && role !== 'ADMIN') {
+            return res.status(403).json({ success: false, message: 'Only the person who put this expense on hold can approve it.' });
+        }
+
+        const creatorDept = expense.creator?.department;
+        const isFinanceOrSalesCreator = creatorDept === 'Accounts' || creatorDept === 'Sales';
+
+        let nextStatus = null;
+
+        if (role === 'MANAGER' && department === 'Accounts') {
+            nextStatus = 'approved';
+        } else if (role === 'CEO') {
+            nextStatus = 'pending_payment';
+        } else if (role === 'STAFF' && department === 'Accounts') {
+            nextStatus = 'pending_ceo';
+        } else if (role === 'MANAGER' && department === creatorDept) {
+            nextStatus = isFinanceOrSalesCreator ? 'pending_ceo' : 'pending_finance';
+        } else {
+            // Default Admin fallback
+            nextStatus = isFinanceOrSalesCreator ? 'pending_ceo' : 'pending_finance';
+        }
+
+        const now = new Date();
+        const stageComments = comments.trim();
+        let updateData = {
+            status: nextStatus,
+            approvalComments: stageComments,
+            approvedBy: userId,
+            approvalDate: now
+        };
+
+        const parseJson = (field) => {
+            if (!field) return null;
+            if (typeof field === 'string') {
+                try { return JSON.parse(field); } catch (e) { return null; }
+            }
+            return field;
+        };
+
+        const managerApp = parseJson(expense.managerApproval);
+        const financeApp = parseJson(expense.financeApproval);
+        const ceoApp = parseJson(expense.ceoApproval);
+        const pCleared = parseJson(expense.paymentCleared);
+
+        if (managerApp && managerApp.status === 'on_hold') {
+            updateData.managerApproval = {
+                status: 'approved',
+                approvedBy: userId,
+                approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                approvedAt: now,
+                comments: stageComments,
+                onHold: {
+                    heldBy: managerApp.heldBy,
+                    heldByName: managerApp.heldByName,
+                    heldAt: managerApp.heldAt,
+                    comments: managerApp.comments
+                }
+            };
+        } else if (financeApp && financeApp.status === 'on_hold') {
+            updateData.financeApproval = {
+                status: 'approved',
+                approvedBy: userId,
+                approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                approvedAt: now,
+                comments: stageComments,
+                onHold: {
+                    heldBy: financeApp.heldBy,
+                    heldByName: financeApp.heldByName,
+                    heldAt: financeApp.heldAt,
+                    comments: financeApp.comments
+                }
+            };
+        } else if (ceoApp && ceoApp.status === 'on_hold') {
+            updateData.ceoApproval = {
+                status: 'approved',
+                approvedBy: userId,
+                approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                approvedAt: now,
+                comments: stageComments,
+                onHold: {
+                    heldBy: ceoApp.heldBy,
+                    heldByName: ceoApp.heldByName,
+                    heldAt: ceoApp.heldAt,
+                    comments: ceoApp.comments
+                }
+            };
+        } else if (pCleared && pCleared.status === 'on_hold') {
+            updateData.paymentCleared = {
+                status: 'approved',
+                clearedBy: userId,
+                clearedByName: `${req.user.firstName} ${req.user.lastName}`,
+                clearedAt: now,
+                comments: stageComments,
+                onHold: {
+                    heldBy: pCleared.heldBy,
+                    heldByName: pCleared.heldByName,
+                    heldAt: pCleared.heldAt,
+                    comments: pCleared.comments
+                }
+            };
+        } else {
+            const holdMetadata = {
+                heldBy: expense.approvedBy || userId,
+                heldByName: 'Reviewer',
+                heldAt: expense.approvalDate || now,
+                comments: expense.approvalComments || 'Resumed'
+            };
+
+            if (role === 'MANAGER' && department === creatorDept) {
+                updateData.managerApproval = {
+                    status: 'approved',
+                    approvedBy: userId,
+                    approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                    approvedAt: now,
+                    comments: stageComments,
+                    onHold: holdMetadata
+                };
+            } else if (role === 'STAFF' && department === 'Accounts') {
+                updateData.financeApproval = {
+                    status: 'approved',
+                    approvedBy: userId,
+                    approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                    approvedAt: now,
+                    comments: stageComments,
+                    onHold: holdMetadata
+                };
+            } else if (role === 'CEO') {
+                updateData.ceoApproval = {
+                    status: 'approved',
+                    approvedBy: userId,
+                    approvedByName: `${req.user.firstName} ${req.user.lastName}`,
+                    approvedAt: now,
+                    comments: stageComments,
+                    onHold: holdMetadata
+                };
+            } else if (role === 'MANAGER' && department === 'Accounts') {
+                updateData.paymentCleared = {
+                    status: 'approved',
+                    clearedBy: userId,
+                    clearedByName: `${req.user.firstName} ${req.user.lastName}`,
+                    clearedAt: now,
+                    comments: stageComments,
+                    onHold: holdMetadata
+                };
+            }
+        }
+
+        await ExtractedExpense.update(
+            updateData,
+            { where: { batchId: expense.batchId, status: { [Op.ne]: 'rejected' } } }
+        );
+
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy);
+            const approver = await NewUser.findByPk(userId);
+
+            await Notification.create({
+                recipientId: owner.id,
+                type: 'expense_resumed',
+                title: 'Expense Approved From Hold',
+                message: `Your expense "${expense.tripPurpose || 'Expense Batch'}" has been approved and moved forward by ${approver.firstName}. Reason: ${comments}`,
+                expenseId: expense.id,
+                metadata: { status: nextStatus, approver: approver.firstName, comments }
+            });
+
+            await sendEmail({
+                to: owner.email,
+                subject: `Update: Expense Resumed (${expense.tripPurpose || 'Expense Batch'})`,
+                html: `
+                    <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        <h2 style="color: #10b981;">Expense Approved From Hold</h2>
+                        <p>Hello ${owner.firstName},</p>
+                        <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been reviewed and moved forward.</p>
+                        <div style="background-color: #f0fdf4; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #dcfce7;">
+                            <p><strong>Action By:</strong> ${approver.firstName} ${approver.lastName}</p>
+                            <p><strong>Reason:</strong> ${comments}</p>
+                        </div>
+                    </div>
+                `
+            });
+
+            await notifyStakeholders(
+                expense,
+                'Expense Approved From Hold',
+                `${req.user.firstName} ${req.user.lastName} approved "${expense.tripPurpose || 'Expense Batch'}" and moved it forward. Reason: ${comments}.`,
+                owner
+            );
+        } catch (notifErr) {
+            console.error('Error sending approveFromHold notifications:', notifErr);
+        }
+
+        res.status(200).json({ success: true, message: 'Expense moved forward', batchId: expense.batchId, newStatus: nextStatus });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REJECT EXPENSE   POST /expenses/:id/reject
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/:id/reject',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { comments } = req.body;
+        const { id: userId, firstName, lastName, role } = req.user;
+
+        if (!comments?.trim()) {
+            return res.status(400).json({ success: false, message: 'Rejection reason is required' });
+        }
+
+        const expense = await ExtractedExpense.findByPk(req.params.id, {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'email', 'firstName'] }]
+        });
+        if (!expense) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        if (expense.status === 'paid' || expense.status === 'rejected') {
+            return res.status(400).json({ success: false, message: `Cannot reject an expense that is already ${expense.status}` });
+        }
+
+        await ExtractedExpense.update(
+            {
+                status: 'rejected',
+                rejectedBy: userId,
+                rejectedOn: new Date(),
+                rejectedReason: comments.trim()
+            },
+            { where: { batchId: expense.batchId } }
+        );
+
+        try {
+            const owner = await NewUser.findByPk(expense.createdBy);
+
+            await Notification.create({
+                recipientId: owner.id,
+                type: 'expense_rejected',
+                title: 'Expense Rejected',
+                message: `Your expense "${expense.tripPurpose || 'Expense Batch'}" was rejected by ${firstName} ${lastName}. Reason: ${comments.trim()}`,
+                expenseId: expense.id,
+                metadata: { status: 'rejected', rejectedBy: firstName, comments: comments.trim() }
+            });
+
+            if (owner.email) {
+                await sendEmail({
+                    to: owner.email,
+                    subject: `Expense Rejected: ${expense.tripPurpose || 'Expense Batch'}`,
+                    html: `
+                        <div style="font-family: sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                            <h2 style="color: #ef4444;">Expense Rejected</h2>
+                            <p>Hello ${owner.firstName},</p>
+                            <p>Your expense report <strong>"${expense.tripPurpose || 'Expense Batch'}"</strong> has been rejected.</p>
+                            <div style="background-color: #fef2f2; padding: 15px; border-radius: 6px; margin: 20px 0; border: 1px solid #fee2e2;">
+                                <p><strong>Rejected By:</strong> ${firstName} ${lastName}</p>
+                                <p><strong>Reason:</strong> ${comments.trim()}</p>
+                            </div>
+                        </div>
+                    `
+                }).catch(err => console.warn('Could not send reject email:', err));
+            }
+
+            await notifyStakeholders(
+                expense,
+                'Expense Rejected',
+                `${firstName} ${lastName} rejected "${expense.tripPurpose || 'Expense Batch'}". Reason: ${comments.trim()}.`,
+                owner
+            ).catch(() => { });
+        } catch (notifErr) {
+            console.error('Error sending reject notifications:', notifErr);
+        }
+
+        res.status(200).json({ success: true, message: 'Expense rejected successfully', batchId: expense.batchId });
     })
 );
 
@@ -1074,7 +2311,9 @@ router.get(
         const extractedRows = await ExtractedExpense.findAll({
             where: whereExtracted,
             include: [
-                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] }
+                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] },
+                { model: NewUser, as: "approver", attributes: ["id", "firstName", "lastName", "role"] },
+                { model: NewUser, as: "returner", attributes: ["id", "firstName", "lastName", "role"] }
             ],
             order: [["created_at", "DESC"]]
         });
@@ -1115,8 +2354,8 @@ router.get(
                     batchId: exp.batchId,
                     title: exp.tripPurpose,
                     tripPurpose: exp.tripPurpose,
-                    city: exp.cityLocation,
-                    cityLocation: exp.cityLocation,
+                    from: exp.from,
+                    to: exp.to,
                     startDate: exp.startDate,
                     endDate: exp.endDate,
                     totalAmount: parseFloat(exp.totalClaim) || 0,
@@ -1126,6 +2365,23 @@ router.get(
                     status: exp.status,
                     created_at: exp.created_at,
                     isExtracted: true,
+                    approvalComments: exp.approvalComments,
+                    approvalDate: exp.approvalDate,
+                    returnComments: exp.returnComments,
+                    returnedAt: exp.returnedAt,
+                    returnedBy: exp.returnedBy,
+                    approver: exp.approver ? {
+                        id: exp.approver.id,
+                        firstName: exp.approver.firstName,
+                        lastName: exp.approver.lastName,
+                        role: exp.approver.role
+                    } : null,
+                    returner: exp.returner ? {
+                        id: exp.returner.id,
+                        firstName: exp.returner.firstName,
+                        lastName: exp.returner.lastName,
+                        role: exp.returner.role
+                    } : null,
                     // ✅ NEW file adds this, OLD file does NOT
                     categoryAmounts: { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 }
                 };
@@ -1155,6 +2411,264 @@ router.get(
     })
 );
 
+router.get(
+    "/overall-request",
+    auth,
+    asyncHandler(async (req, res) => {
+        const { userId, page = 1, limit = 20 } = req.query;
+
+        // Same role-based visibility rules as the ExtractedExpense route:
+        // CEO/ADMIN and Accounts can see everyone (optionally filtered by userId),
+        // MANAGER is scoped to their department, everyone else sees only their own.
+        // NOTE: All three request models (AdvanceRequest, TravelRequest, AccommodationRequest)
+        // use `userId` (not `createdBy`) as their FK, and the association alias is `requester`.
+        const buildWhere = () => {
+            const where = { isDeleted: false, status: "approved" };
+            if (req.user.role === "CEO" || req.user.role === "ADMIN") {
+                if (userId) where.userId = userId;
+            } else if (req.user.department === "Accounts") {
+                if (userId) where.userId = userId;
+            } else if (req.user.role === "MANAGER") {
+                where["$requester.department$"] = req.user.department;
+                if (userId) where.userId = userId;
+            } else {
+                where.userId = req.user.id;
+            }
+            return where;
+        };
+
+        const creatorAdvInclude = [
+            {
+                model: NewUser,
+                as: "requester",
+                attributes: ["id", "firstName", "lastName", "email", "department"],
+            },
+        ];
+
+        const creatorTRInclude = [
+            {
+                model: NewUser,
+                as: "requester",
+                attributes: ["id", "firstName", "lastName", "email", "department"],
+            }
+        ];
+
+        const creatorAccInclude = [
+            {
+                model: NewUser,
+                as: "requester",
+                attributes: ["id", "firstName", "lastName", "email", "department"],
+            }
+        ];
+
+
+        // Fetch all three approved request types in parallel.
+        const [advanceRows, travelRows, accommodationRows] = await Promise.all([
+            AdvanceRequest.findAll({
+                where: buildWhere(),
+                include: creatorAdvInclude,
+                order: [["created_at", "DESC"]],
+            }),
+            TravelRequest.findAll({
+                where: buildWhere(),
+                include: creatorTRInclude,
+                order: [["created_at", "DESC"]],
+            }),
+            AccommodationRequest.findAll({
+                where: buildWhere(),
+                include: creatorAccInclude,
+                order: [["created_at", "DESC"]],
+            }),
+        ]);
+
+        // Merge the three sets into one row per trip, keyed by tripId.
+        // Falls back to a composite key if a record has no tripId, so it
+        // still shows up as its own row rather than getting silently merged.
+        const groups = {};
+
+        const upsertGroup = (record, amountField) => {
+            // Use userId as the grouping key since all three models use userId (not tripId).
+            // Group by userId + tripPurpose + startDate to keep trips from different users separate.
+            const key = record.tripId
+                ? `TRIP_${record.tripId}`
+                : `USER_${record.userId}_${record.tripPurpose || 'x'}_${record.startDate || ''}`;
+
+            if (!groups[key]) {
+                groups[key] = {
+                    id: key,
+                    userId: record.userId,
+                    // Association is `as: 'requester'` — NOT `creator`
+                    userName: record.requester
+                        ? `${record.requester.firstName || ""} ${record.requester.lastName || ""}`.trim() || "Unknown"
+                        : "Unknown",
+                    dept: record.requester?.department || record.department || "-",
+                    tripPurpose: record.tripPurpose || "-",
+                    from: record.from || record.location || "-",
+                    to: record.to || record.location || "-",
+                    startDate: record.startDate,
+                    endDate: record.endDate,
+                    advanceReq: 0,
+                    travelReq: 0,
+                    accommodationReq: 0,
+                };
+            }
+
+            groups[key][amountField] += parseFloat(record.totalAmount) || 0;
+
+            // Backfill trip-level metadata in case one of the three request
+            // types is missing it but another has it.
+            if (groups[key].tripPurpose === "-" && record.tripPurpose) groups[key].tripPurpose = record.tripPurpose;
+            if (groups[key].from === "-" && record.from) groups[key].from = record.from;
+            if (groups[key].to === "-" && record.to) groups[key].to = record.to;
+            if (!groups[key].startDate && record.startDate) groups[key].startDate = record.startDate;
+            if (!groups[key].endDate && record.endDate) groups[key].endDate = record.endDate;
+        };
+
+        advanceRows.forEach((r) => upsertGroup(r, "advanceReq"));
+        travelRows.forEach((r) => upsertGroup(r, "travelReq"));
+        accommodationRows.forEach((r) => upsertGroup(r, "accommodationReq"));
+
+        const allRequests = Object.values(groups).sort(
+            (a, b) => new Date(b.startDate) - new Date(a.startDate)
+        );
+
+        const pageNumber = parseInt(page);
+        const limitNumber = parseInt(limit);
+        const offset = (pageNumber - 1) * limitNumber;
+        const rows = allRequests.slice(offset, offset + limitNumber);
+
+        res.status(200).json({
+            success: true,
+            total: allRequests.length,
+            count: rows.length,
+            page: pageNumber,
+            pages: Math.ceil(allRequests.length / limitNumber),
+            requests: rows,
+        });
+    })
+);
+
+router.get(
+    "/extracted",
+    auth,
+    asyncHandler(async (req, res) => {
+        const {
+            status,
+            startDate,
+            endDate,
+            userId,
+            page = 1,
+            limit = 20,
+        } = req.query;
+
+        // --- Role-based visibility (same rules as your main "/" route) ---
+        let whereExtracted = { isDeleted: false, status: { [Op.ne]: 'draft' } };
+
+        if (req.user.role === "CEO" || req.user.role === "ADMIN") {
+            if (userId) whereExtracted.createdBy = userId;
+        } else if (req.user.department === "Accounts") {
+            if (userId) whereExtracted.createdBy = userId;
+        } else if (req.user.role === "MANAGER") {
+            whereExtracted['$creator.department$'] = req.user.department;
+            if (userId) whereExtracted.createdBy = userId;
+        } else {
+            whereExtracted.createdBy = req.user.id;
+        }
+
+        if (status) whereExtracted.status = status;
+        if (startDate) whereExtracted.startDate = { [Op.gte]: startDate };
+        if (endDate) whereExtracted.endDate = { [Op.lte]: endDate };
+
+        const extractedRows = await ExtractedExpense.findAll({
+            where: whereExtracted,
+            include: [
+                { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "department"] },
+                { model: NewUser, as: "approver", attributes: ["id", "firstName", "lastName", "role"] },
+                { model: NewUser, as: "returner", attributes: ["id", "firstName", "lastName", "role"] },
+            ],
+            order: [["created_at", "DESC"]],
+        });
+
+        // --- Category mapping (unchanged from your existing route) ---
+        const mapCategory = (raw) => {
+            if (!raw) return 'Other';
+            const r = raw.toLowerCase().replace(/[\s_\-\/]/g, '').trim();
+
+            if (['airtravel', 'autorickshaw', 'bustravel', 'traintravel'].includes(r)) return 'Transportation';
+            if (['breakfast', 'dinner', 'juice', 'lunch', 'snacks', 'teacoffee', 'tea', 'coffee', 'waterbottle'].includes(r)) return 'Food';
+            if (['hotelroomrent', 'hotel', 'lodging', 'accommodation'].includes(r)) return 'Accommodation';
+            if (['auto', 'bike', 'bus', 'cab', 'cabolaуberrapido', 'cabólauberrapido', 'localtrain', 'metro', 'taxi'].includes(r)) return 'Local Travel';
+            if (['courier', 'stationary', 'stationery', 'entertainment', 'internetcharges'].includes(r)) return 'Miscellaneous';
+            if (['other', 'petrol', 'parking', 'toll'].includes(r)) return 'Other';
+
+            return 'Other';
+        };
+
+        // --- Group by batchId (single-row expenses get their own group) ---
+        const groups = {};
+        extractedRows.forEach(exp => {
+            const groupId = exp.batchId || `SINGLE_${exp.id}`;
+            if (!groups[groupId]) {
+                groups[groupId] = {
+                    id: exp.id,
+                    batchId: exp.batchId,
+                    title: exp.tripPurpose,
+                    tripPurpose: exp.tripPurpose,
+                    from: exp.from,
+                    to: exp.to,
+                    startDate: exp.startDate,
+                    endDate: exp.endDate,
+                    totalAmount: parseFloat(exp.totalClaim) || 0,
+                    advancePaid: parseFloat(exp.advancePaid) || 0,
+                    netAmount: parseFloat(exp.netAmount) || 0,
+                    user: exp.creator,
+                    status: exp.status,
+                    created_at: exp.created_at,
+                    isExtracted: true,
+                    approvalComments: exp.approvalComments,
+                    approvalDate: exp.approvalDate,
+                    returnComments: exp.returnComments,
+                    returnedAt: exp.returnedAt,
+                    returnedBy: exp.returnedBy,
+                    approver: exp.approver ? {
+                        id: exp.approver.id,
+                        firstName: exp.approver.firstName,
+                        lastName: exp.approver.lastName,
+                        role: exp.approver.role,
+                    } : null,
+                    returner: exp.returner ? {
+                        id: exp.returner.id,
+                        firstName: exp.returner.firstName,
+                        lastName: exp.returner.lastName,
+                        role: exp.returner.role,
+                    } : null,
+                    categoryAmounts: { Transportation: 0, Food: 0, Accommodation: 0, 'Local Travel': 0, Miscellaneous: 0, Other: 0 },
+                };
+            }
+            const cat = mapCategory(exp.category);
+            groups[groupId].categoryAmounts[cat] += parseFloat(exp.totalAmount) || 0;
+        });
+
+        const allExpenses = Object.values(groups).sort((a, b) =>
+            new Date(b.created_at) - new Date(a.created_at)
+        );
+
+        // --- Paginate the grouped (not raw) results ---
+        const pageNumber = parseInt(page);
+        const limitNumber = parseInt(limit);
+        const offset = (pageNumber - 1) * limitNumber;
+        const rows = allExpenses.slice(offset, offset + limitNumber);
+
+        res.status(200).json({
+            success: true,
+            total: allExpenses.length,
+            count: rows.length,
+            page: pageNumber,
+            pages: Math.ceil(allExpenses.length / limitNumber) || 1,
+            expenses: rows,
+        });
+    })
+);
 
 router.delete(
     "/:id",
@@ -1352,7 +2866,8 @@ router.get(
             const extractedRows = await ExtractedExpense.findAll({
                 where: whereExtracted,
                 include: [
-                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "role"] }
+                    { model: NewUser, as: "creator", attributes: ["id", "firstName", "lastName", "email", "role"] },
+                    { model: NewUser, as: "deleter", attributes: ["id", "firstName", "lastName", "role"] }
                 ],
                 order: [["deletedAt", "DESC"]]
             });
@@ -1367,8 +2882,8 @@ router.get(
                         batchId: exp.batchId,
                         title: exp.tripPurpose,
                         tripPurpose: exp.tripPurpose,
-                        city: exp.cityLocation,
-                        cityLocation: exp.cityLocation,
+                        from: exp.from,
+                        to: exp.to,
                         startDate: exp.startDate,
                         endDate: exp.endDate,
                         totalAmount: parseFloat(exp.totalClaim) || 0,
@@ -1377,6 +2892,14 @@ router.get(
                         deletedAt: exp.deletedAt,
                         deletedBy: exp.deletedBy,
                         deletedReason: exp.deletedReason,
+                        deleter: exp.deleter ? {
+                            id: exp.deleter.id,
+                            firstName: exp.deleter.firstName,
+                            lastName: exp.deleter.lastName,
+                            role: exp.deleter.role
+                        } : null,
+                        approvalComments: exp.approvalComments,
+                        returnComments: exp.returnComments,
                         isExtracted: true
                     };
                 }
@@ -1872,7 +3395,8 @@ router.put(
                                     createdBy: req.user.id,
                                     status: updateData.status || expense.status,
                                     tripPurpose: updateData.title || updateData.tripPurpose || expense.tripPurpose,
-                                    cityLocation: updateData.city || updateData.cityLocation || expense.cityLocation,
+                                    from: updateData.from || expense.from,
+                                    to: updateData.to || expense.to,
                                     startDate: updateData.startDate || expense.startDate,
                                     endDate: updateData.endDate || expense.endDate,
                                     advancePaid: parseFloat(updateData.advancePaid) || expense.advancePaid || 0,
@@ -1893,10 +3417,43 @@ router.put(
             const finalImportedSettlement = parseFloat(updateData.importedSettlement) || expense.importedSettlement || 0;
             const finalNetAmount = totalClaimValue - (finalAdvancePaid + finalImportedSettlement);
 
+            const incomingItemIds = new Set();
+            if (Array.isArray(dailyExpenses)) {
+                for (const day of dailyExpenses) {
+                    for (const categoryValue of Object.values(day.expenses || {})) {
+                        const items = Array.isArray(categoryValue) ? categoryValue : [];
+                        for (const item of items) {
+                            if (item?.id && !String(item.id).startsWith('custom-') && !String(item.id).startsWith('imp-')) {
+                                incomingItemIds.add(String(item.id));
+                            }
+                        }
+                    }
+                }
+            }
+
+            const existingBatchRows = await ExtractedExpense.findAll({
+                where: { batchId },
+                attributes: ['id', 'imagePath']
+            });
+
+            const rowsToDelete = existingBatchRows.filter(row => !incomingItemIds.has(String(row.id)));
+
+            for (const row of rowsToDelete) {
+                if (row.imagePath) {
+                    const filePath = path.join(process.cwd(), row.imagePath.replace(/^\//, ''));
+                    fs.unlink(filePath, () => { }); // best-effort cleanup, ignore errors
+                }
+            }
+
+            if (rowsToDelete.length > 0) {
+                await ExtractedExpense.destroy({ where: { id: rowsToDelete.map(r => r.id) } });
+            }
+
             // Update common fields for ALL records in the batch (Atomic replacement to prevent duplication)
             const batchUpdateData = {
                 tripPurpose: updateData.title || updateData.tripPurpose || expense.tripPurpose,
-                cityLocation: updateData.city || updateData.cityLocation || expense.cityLocation,
+                from: updateData.from || expense.from,
+                to: updateData.to || expense.to,
                 startDate: updateData.startDate || expense.startDate,
                 endDate: updateData.endDate || expense.endDate,
                 advancePaid: finalAdvancePaid,
@@ -2081,8 +3638,8 @@ router.get(
                         batchId: exp.batchId,
                         title: exp.tripPurpose,
                         tripPurpose: exp.tripPurpose,
-                        city: exp.cityLocation,
-                        cityLocation: exp.cityLocation,
+                        from: exp.from,
+                        to: exp.to,
                         startDate: exp.startDate,
                         endDate: exp.endDate,
                         totalAmount: parseFloat(exp.totalClaim) || 0,
@@ -2092,7 +3649,10 @@ router.get(
                         created_at: exp.created_at,
                         updated_at: exp.updated_at,
                         user: exp.creator,
-                        isExtracted: true
+                        isExtracted: true,
+                        billSent: exp.billSent,
+                        courierBillPath: exp.courierBillPath,
+                        trackId: exp.trackId
                     };
                 }
             });
@@ -2142,8 +3702,8 @@ router.get(
                         batchId: exp.batchId,
                         title: exp.tripPurpose,
                         tripPurpose: exp.tripPurpose,
-                        city: exp.cityLocation,
-                        cityLocation: exp.cityLocation,
+                        from: exp.from,
+                        to: exp.to,
                         startDate: exp.startDate,
                         endDate: exp.endDate,
                         totalAmount: parseFloat(exp.totalClaim) || 0,
@@ -2153,7 +3713,10 @@ router.get(
                         created_at: exp.created_at,
                         updated_at: exp.updated_at,
                         user: exp.creator,
-                        isExtracted: true
+                        isExtracted: true,
+                        billSent: exp.billSent,
+                        courierBillPath: exp.courierBillPath,
+                        trackId: exp.trackId
                     };
                 }
             });
@@ -2176,7 +3739,7 @@ router.get(
             total: total,
             page: parseInt(page),
             pages: Math.ceil(total / parseInt(limit)),
-            expenses: rows
+            expenses: rows,
         });
     })
 );
@@ -2187,27 +3750,69 @@ router.get(
     auth,
     asyncHandler(async (req, res) => {
         const batchId = req.params.batchId;
-        const expense = await ExtractedExpense.findOne({
+        const expenses = await ExtractedExpense.findAll({
             where: {
                 batchId,
                 isDeleted: false
-            }
+            },
+            include: [
+                {
+                    model: NewUser,
+                    as: 'creator',
+                    attributes: ['id', 'username', 'email', 'role', 'department', 'firstName', 'lastName']
+                }
+            ],
+            order: [['date', 'ASC']]
         });
 
-        if (!expense) {
+        if (!expenses || expenses.length === 0) {
             return res.status(404).json({ success: false, message: 'Expense batch not found' });
         }
 
+        const parsedExpenses = expenses.map(item => {
+            const plainItem = item.get({ plain: true });
+            if (typeof plainItem.extractedData === 'string') {
+                try {
+                    plainItem.extractedData = JSON.parse(plainItem.extractedData);
+                } catch (e) {
+                    plainItem.extractedData = {};
+                }
+            }
+            return plainItem;
+        });
+
+        const representation = parsedExpenses[0];
+
         return res.json({
             success: true,
+            expenses: parsedExpenses,
             batch: {
-                batchId: expense.batchId,
-                tripPurpose: expense.tripPurpose,
-                cityLocation: expense.cityLocation,
-                startDate: expense.startDate,
-                endDate: expense.endDate,
-                advancePaid: parseFloat(expense.advancePaid) || 0,
-                totalClaim: parseFloat(expense.totalClaim) || 0
+                batchId: representation.batchId,
+                tripPurpose: representation.tripPurpose,
+                from: representation.from,
+                to: representation.to,
+                startDate: representation.startDate,
+                endDate: representation.endDate,
+                advancePaid: parseFloat(representation.advancePaid) || 0,
+                totalClaim: parseFloat(representation.totalClaim) || 0,
+                netAmount: parseFloat(representation.netAmount) || 0,
+                status: representation.status,
+                extractedData: representation.extractedData,
+                managerApproval: representation.managerApproval,
+                financeApproval: representation.financeApproval,
+                ceoApproval: representation.ceoApproval,
+                paymentCleared: representation.paymentCleared,
+                approvalComments: representation.approvalComments,
+                returnComments: representation.returnComments,
+                billSent: representation.billSent,
+                categoryAmounts: {
+                    Transportation: 0,
+                    Food: 0,
+                    Accommodation: 0,
+                    'Local Travel': 0,
+                    Miscellaneous: 0,
+                    Other: 0
+                }
             }
         });
     })
@@ -2231,12 +3836,20 @@ router.get(
         let expenseData = null;
 
         if (mainRecord) {
-            // Fetch the whole batch
+            // Fetch the whole batch. If this record is deleted, include deleted items
+            // so deleted reports still show full summary + daily breakdown in MyExpenses view.
+            const batchWhere = mainRecord.batchId
+                ? { batchId: mainRecord.batchId }
+                : { id: mainRecord.id };
+
+            if (mainRecord.isDeleted) {
+                batchWhere.isDeleted = true;
+            } else {
+                batchWhere.isDeleted = false;
+            }
+
             const batchItems = await ExtractedExpense.findAll({
-                where: {
-                    batchId: mainRecord.batchId,
-                    isDeleted: false
-                },
+                where: batchWhere,
                 order: [['date', 'ASC']]
             });
 
@@ -2295,13 +3908,20 @@ router.get(
                     BillSource: findField(exd, ['BillSource', 'billsource', 'billSource']) || 'No',
                     imagePath: item.imagePath || '',
                     TravelRoute: findField(exd, ['Travel Route', 'travelroute', 'travelRoute', 'TravelRoute', 'route', 'Route']) || '',
+                    // Item-level approval status — used by MyExpenses.js to show rejected bills in red
+                    _itemStatus: item.status || 'draft',
+                    _rejectedReason: item.rejectedReason || '',
+                    _isDeclined: item.status === 'rejected',
+                    isDeleted: item.isDeleted,
                 };
 
                 dailyGroups[dateKey].extractedItems.push(itemDetail);
 
-                // Add to specific category (or sum if multiple items in same category on same day)
-                dailyGroups[dateKey].expenses[item.category] = (dailyGroups[dateKey].expenses[item.category] || 0) + amount;
-                dailyGroups[dateKey].dailyTotal += amount;
+                // Only count non-rejected items towards category/daily totals
+                if (item.status !== 'rejected') {
+                    dailyGroups[dateKey].expenses[item.category] = (dailyGroups[dateKey].expenses[item.category] || 0) + amount;
+                    dailyGroups[dateKey].dailyTotal += amount;
+                }
 
                 if (item.imagePath) {
                     const existingAttachment = dailyGroups[dateKey].billAttachments.find(
@@ -2325,8 +3945,8 @@ router.get(
                 tripPurpose: mainRecord.tripPurpose,
                 category: mainRecord.category, // needed for isRenewal detection
                 date: mainRecord.date,           // recharge/billing date for renewals
-                city: mainRecord.cityLocation, // UI uses city
-                cityLocation: mainRecord.cityLocation,
+                from: mainRecord.from,
+                to: mainRecord.to,
                 startDate: mainRecord.startDate,
                 endDate: mainRecord.endDate,
                 totalAmount: parseFloat(mainRecord.totalAmount) || parseFloat(mainRecord.totalClaim) || 0,
@@ -2334,6 +3954,7 @@ router.get(
                 advancePaid: parseFloat(mainRecord.advancePaid) || 0,
                 importedSettlement: parseFloat(mainRecord.importedSettlement) || 0,
                 netAmount: parseFloat(mainRecord.netAmount) || 0,
+                previousBalanceDue: parseFloat(mainRecord.previousBalanceDue) || 0,
                 status: mainRecord.status,
                 notes: mainRecord.notes,
                 imagePath: mainRecord.imagePath,
@@ -2501,8 +4122,8 @@ router.get(
                     batchId: exp.batchId,
                     title: exp.tripPurpose,
                     tripPurpose: exp.tripPurpose,
-                    city: exp.cityLocation,
-                    cityLocation: exp.cityLocation,
+                    from: exp.from,
+                    to: exp.to,
                     startDate: exp.startDate,
                     endDate: exp.endDate,
                     totalAmount: parseFloat(exp.totalClaim) || 0,
@@ -2550,6 +4171,365 @@ router.get(
             pages: Math.ceil(allGroups.length / limitNumber),
             expenses: rows
         });
+    })
+);
+
+router.get(
+    '/status-counts',
+    auth,
+    asyncHandler(async (req, res) => {
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({ success: false, message: 'Not authenticated' });
+        }
+
+        try {
+            const role = (req.user.role || '').toUpperCase();
+            const dept = (req.user.department || '').toLowerCase();
+            const isAccounts = dept === 'accounts' || dept === 'finance';
+
+            const PENDING_STATUSES = ['pending_manager', 'pending_finance', 'pending_ceo', 'pending_payment'];
+
+            // Resolve department user IDs once, only needed for MANAGER
+            let deptUserIds = null;
+            if (role === 'MANAGER') {
+                const deptUsers = await NewUser.findAll({
+                    where: { department: req.user.department },
+                    attributes: ['id'],
+                });
+                deptUserIds = deptUsers.map((u) => u.id);
+            }
+
+            // --- Scope for returned / onHold (broad visibility, unchanged) ---
+            let scopeWhere = { isDeleted: false };
+            if (role === 'CEO' || role === 'ADMIN' || isAccounts) {
+                // see all
+            } else if (role === 'MANAGER') {
+                scopeWhere.createdBy = { [Op.in]: deptUserIds.length ? deptUserIds : [0] };
+            } else {
+                scopeWhere.createdBy = req.user.id;
+            }
+
+            // --- Pending logic: stage-specific per role ---
+            let pendingWhere = { isDeleted: false };
+            let pendingStatus;
+
+            if (isAccounts) {
+                // Accounts/Finance handle both the finance-review AND payment stage, across everyone
+                pendingStatus = { [Op.in]: ['pending_finance', 'pending_payment'] };
+            } else if (role === 'CEO') {
+                // CEO: only their stage, across everyone
+                pendingStatus = 'pending_ceo';
+            } else if (role === 'ADMIN') {
+                // Assumption: admin sees the full pending backlog, all stages, all users
+                pendingStatus = { [Op.in]: PENDING_STATUSES };
+            } else if (role === 'MANAGER') {
+                // Manager: only their stage, scoped to their own department's expenses
+                pendingStatus = 'pending_manager';
+                pendingWhere.createdBy = { [Op.in]: deptUserIds.length ? deptUserIds : [0] };
+            } else {
+                // Regular staff (any other department): their own expenses, any pending stage
+                pendingStatus = { [Op.in]: PENDING_STATUSES };
+                pendingWhere.createdBy = req.user.id;
+            }
+
+            const [pending, returned, onHold] = await Promise.all([
+                ExtractedExpense.count({ where: { ...pendingWhere, status: pendingStatus } }),
+                ExtractedExpense.count({ where: { ...scopeWhere, status: 'returned' } }),
+                ExtractedExpense.count({ where: { ...scopeWhere, status: 'on_hold' } }),
+            ]);
+
+            return res.status(200).json({
+                success: true,
+                data: { pending, returned, onHold },
+            });
+        } catch (error) {
+            console.error('Error fetching expense status counts:', error);
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to fetch status counts',
+                error: error.message,
+            });
+        }
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GET REJECTED EXPENSES
+// ─────────────────────────────────────────────────────────────────────────────
+router.get(
+    '/rejected',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { role, department, id: userId } = req.user;
+        const isAccounts = department && department.toLowerCase() === 'accounts';
+
+        let whereClause = { status: 'rejected', isDeleted: false };
+        let deptUserIds = [];
+        if (role === 'MANAGER' && !isAccounts) {
+            const users = await NewUser.findAll({ where: { department }, attributes: ['id'] });
+            deptUserIds = users.map(u => u.id);
+            if (!deptUserIds.includes(userId)) deptUserIds.push(userId);
+            whereClause.createdBy = { [Op.in]: deptUserIds };
+        } else if (role === 'STAFF' && !isAccounts) {
+            whereClause.createdBy = userId;
+        }
+        // CEO or Accounts: see all defaults
+
+        const expenses = await ExtractedExpense.findAll({
+            where: whereClause,
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'username', 'email', 'role', 'department', 'firstName', 'lastName'] }],
+            order: [['updated_at', 'DESC']]
+        });
+
+        const rejectorIds = [...new Set(expenses.map(e => e.rejectedBy).filter(Boolean))];
+        let rejectedByMap = {};
+        if (rejectorIds.length > 0) {
+            const rejectedByUsers = await NewUser.findAll({
+                where: { id: { [Op.in]: rejectorIds } },
+                attributes: ['id', 'firstName', 'lastName']
+            });
+            rejectedByUsers.forEach(u => {
+                rejectedByMap[u.id] = { firstName: u.firstName, lastName: u.lastName };
+            });
+        }
+
+        const result = expenses.map(e => {
+            const exp = e.toJSON();
+            if (exp.rejectedBy && rejectedByMap[exp.rejectedBy]) {
+                exp.rejector = rejectedByMap[exp.rejectedBy];
+            }
+            return exp;
+        });
+
+        res.json({ success: true, expenses: result });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GET BATCH BY BATCH ID   GET /expenses/batch/:batchId
+// Returns all individual expense line items belonging to a batch
+// ─────────────────────────────────────────────────────────────────────────────
+router.get(
+    '/batch/:batchId',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { batchId } = req.params;
+        if (!batchId) {
+            return res.status(400).json({ success: false, message: 'batchId is required' });
+        }
+
+        const rows = await ExtractedExpense.findAll({
+            where: { batchId, isDeleted: false },
+            include: [
+                {
+                    model: NewUser,
+                    as: 'creator',
+                    attributes: ['id', 'firstName', 'lastName', 'email', 'department']
+                }
+            ],
+            order: [['created_at', 'ASC']]
+        });
+
+        if (!rows.length) {
+            return res.status(404).json({ success: false, message: 'No expenses found for this batch' });
+        }
+
+        return res.status(200).json({ success: true, expenses: rows });
+    })
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DECLINE INDIVIDUAL BILLS   POST /expenses/decline-bills
+// Marks specific expense items as rejected and notifies the creator
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+    '/decline-bills',
+    auth,
+    asyncHandler(async (req, res) => {
+        const { billIds, reason } = req.body;
+        const { id: approverId, firstName: approverFirst, lastName: approverLast, role: approverRole, department: approverDept } = req.user;
+
+        if (!Array.isArray(billIds) || billIds.length === 0) {
+            return res.status(400).json({ success: false, message: 'billIds array is required' });
+        }
+
+        // ── Authorization: only the direct department MANAGER of the bill creator may decline ──
+        const firstBill = await ExtractedExpense.findByPk(billIds[0], {
+            include: [{ model: NewUser, as: 'creator', attributes: ['id', 'department'] }]
+        });
+
+        if (!firstBill) {
+            return res.status(404).json({ success: false, message: 'Expense not found' });
+        }
+
+        const creatorDept = firstBill.creator?.department;
+        const isCreatorsManager = approverRole === 'MANAGER' && approverDept && creatorDept && approverDept === creatorDept && approverDept !== 'Accounts';
+
+        if (!isCreatorsManager) {
+            return res.status(403).json({ success: false, message: 'Only the direct manager of the expense creator can decline individual bills.' });
+        }
+
+        const now = new Date();
+        const declineReason = reason || 'Not approved by manager during review';
+        const errors = [];
+        const processed = [];
+
+        for (const billId of billIds) {
+            try {
+                const expense = await ExtractedExpense.findByPk(billId, {
+                    include: [
+                        {
+                            model: NewUser,
+                            as: 'creator',
+                            attributes: ['id', 'firstName', 'lastName', 'email']
+                        }
+                    ]
+                });
+
+                if (!expense) {
+                    errors.push({ id: billId, error: 'Expense not found' });
+                    continue;
+                }
+
+                // Mark as rejected (individual bill — NOT full batch)
+                await ExtractedExpense.update(
+                    {
+                        status: 'rejected',
+                        rejectedBy: approverId,
+                        rejectedOn: now,
+                        rejectedReason: declineReason
+                    },
+                    { where: { id: billId } }
+                );
+
+                // Build a human-readable location string from extractedData
+                const extractedData = expense.extractedData || {};
+                const fromLoc = extractedData.From || extractedData.from || extractedData.fromLocation || '';
+                const toLoc = extractedData.To || extractedData.to || extractedData.toLocation || expense.to || '';
+                const locationStr = fromLoc && toLoc
+                    ? `${fromLoc} to ${toLoc}`
+                    : (toLoc || fromLoc || expense.to || 'N/A');
+
+                const startDateStr = expense.startDate || 'N/A';
+                const endDateStr = expense.endDate || 'N/A';
+                const categoryStr = expense.category || extractedData.Category || 'Expense';
+                const typeStr = extractedData.type || extractedData.Type || extractedData.Description || expense.merchant || categoryStr;
+                const totalAmtStr = `₹${Number(expense.totalAmount || 0).toLocaleString('en-IN')}`;
+
+                const notifMessage = `Your expense of ${categoryStr} - ${typeStr} - ${totalAmtStr} doesn't approve the bill in your trip expenses of ${startDateStr} - ${endDateStr} - ${locationStr}`;
+
+                // In-app notification to creator
+                const owner = expense.creator;
+                if (owner?.id) {
+                    await Notification.create({
+                        recipientId: owner.id,
+                        actorId: approverId,
+                        type: 'expense_bill_declined',
+                        title: 'Expense Bill Not Approved',
+                        message: notifMessage,
+                        expenseId: expense.id,
+                        metadata: {
+                            category: categoryStr,
+                            type: typeStr,
+                            totalAmount: expense.totalAmount,
+                            startDate: startDateStr,
+                            endDate: endDateStr,
+                            location: locationStr,
+                            declinedBy: `${approverFirst} ${approverLast}`,
+                            reason: declineReason
+                        }
+                    });
+
+                    // Email notification to creator
+                    if (owner.email) {
+                        await sendEmail({
+                            to: owner.email,
+                            subject: `Expense Bill Not Approved: ${categoryStr} - ${typeStr}`,
+                            html: `
+                                <div style="font-family: 'Segoe UI', sans-serif; max-width: 600px; margin: auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff;">
+                                    <div style="background: linear-gradient(135deg, #ef4444, #dc2626); padding: 20px 24px; border-radius: 8px; margin-bottom: 24px;">
+                                        <h2 style="color: #fff; margin: 0; font-size: 20px; font-weight: 800;">Expense Bill Not Approved</h2>
+                                    </div>
+                                    <p style="color: #475569; font-size: 15px;">Hello <strong>${owner.firstName}</strong>,</p>
+                                    <p style="color: #475569; font-size: 15px;">${notifMessage}</p>
+                                    <div style="background-color: #fef2f2; padding: 16px; border-radius: 8px; margin: 20px 0; border: 1px solid #fee2e2;">
+                                        <table style="width: 100%; border-collapse: collapse;">
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px; width: 140px;"><strong>Category:</strong></td><td style="color: #1e293b; font-size: 13px;">${categoryStr}</td></tr>
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Type:</strong></td><td style="color: #1e293b; font-size: 13px;">${typeStr}</td></tr>
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Amount:</strong></td><td style="color: #ef4444; font-size: 14px; font-weight: 700;">${totalAmtStr}</td></tr>
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Trip Dates:</strong></td><td style="color: #1e293b; font-size: 13px;">${startDateStr} — ${endDateStr}</td></tr>
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Location:</strong></td><td style="color: #1e293b; font-size: 13px;">${locationStr}</td></tr>
+                                            <tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Declined By:</strong></td><td style="color: #1e293b; font-size: 13px;">${approverFirst} ${approverLast}</td></tr>
+                                            ${declineReason ? `<tr><td style="padding: 4px 0; color: #64748b; font-size: 13px;"><strong>Reason:</strong></td><td style="color: #1e293b; font-size: 13px;">${declineReason}</td></tr>` : ''}
+                                        </table>
+                                    </div>
+                                    <p style="color: #94a3b8; font-size: 12px; margin-top: 24px; text-align: center;">This is an automated notification. Please contact your manager for clarification.</p>
+                                </div>
+                            `
+                        }).catch(err => console.warn(`Could not send decline email for bill ${billId}:`, err.message));
+                    }
+                }
+
+                processed.push({ id: billId, batchId: expense.batchId });
+            } catch (err) {
+                console.error(`Error declining bill ${billId}:`, err.message);
+                errors.push({ id: billId, error: err.message });
+            }
+        }
+
+        // ── Recalculate batch totals after declines ───────────────────────────
+        // Collect all unique batchIds from the processed bills so we can
+        // recompute totalAmount and totalClaim for each affected batch.
+        const affectedBatchIds = [...new Set(
+            processed.filter(p => p.batchId).map(p => p.batchId)
+        )];
+
+        for (const batchId of affectedBatchIds) {
+            try {
+                const remainingItems = await ExtractedExpense.findAll({
+                    where: { batchId, isDeleted: false }
+                });
+
+                const newTotal = remainingItems.reduce((sum, item) => {
+                    if (item.status === 'rejected') return sum;
+                    return sum + (parseFloat(item.totalAmount) || 0);
+                }, 0);
+
+                const representativeItem = remainingItems.find(i => i.status !== 'rejected') || remainingItems[0];
+                const advancePaid = parseFloat(representativeItem?.advancePaid) || 0;
+                const importedSettlement = parseFloat(representativeItem?.importedSettlement) || 0;
+                const newNet = newTotal - advancePaid - importedSettlement;
+
+                // Update ALL items in the batch with the new totals so every
+                // approval-level view (finance, CEO, payment) reflects the correct amount.
+                await ExtractedExpense.update(
+                    { totalClaim: newTotal, netAmount: newNet > 0 ? newNet : 0 },
+                    { where: { batchId, isDeleted: false, status: { [Op.ne]: 'rejected' } } }
+                );
+            } catch (recalcErr) {
+                console.error(`Error recalculating totals for batch ${batchId}:`, recalcErr.message);
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: `${processed.length} bill(s) declined successfully${errors.length ? `, ${errors.length} failed` : ''}`,
+            processed: processed.map(p => p.id || p),
+            errors: errors.length ? errors : undefined
+        });
+    })
+);
+
+router.get(
+    "/approved-users",
+    auth,
+    asyncHandler(async (req, res) => {
+        const users = await NewUser.findAll({
+            attributes: ['id', 'firstName', 'lastName', 'department', 'role'],
+            order: [['firstName', 'ASC'], ['lastName', 'ASC']]
+        });
+
+        res.json({ success: true, users });
     })
 );
 

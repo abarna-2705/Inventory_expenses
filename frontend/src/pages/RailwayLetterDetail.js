@@ -126,7 +126,7 @@ const RailwayLetterDetail = () => {
 
     const getDocUrl = (path) => {
         if (!path) return '';
-        const baseUrl = (process.env.REACT_APP_API_URL || 'http://localhost:5000').replace(/\/$/, '');
+        const baseUrl = (process.env.REACT_APP_API_URL || 'https://api.inventory.indianrailwayads.com').replace(/\/$/, '');
         const cleanPath = path.replace(/^\//, '');
         return `${baseUrl}/${cleanPath}`;
     };
@@ -250,7 +250,7 @@ const RailwayLetterDetail = () => {
                 doc.setFont('helvetica', 'bold');
                 doc.setTextColor(0, 133, 219); // #0085db
                 
-                const docUrl = `http://localhost:5000/${letter.letterDocument}`;
+                const docUrl = `https://api.inventory.indianrailwayads.com/${letter.letterDocument}`;
                 doc.text('View Original Letter Attachment', 14, linkY);
                 
                 // Add actual link area
@@ -357,7 +357,7 @@ const RailwayLetterDetail = () => {
                     </button>
                     {letter.letterDocument && (
                         <a 
-                            href={getDocUrl(letter.letterDocument)} 
+                            href={`https://api.inventory.indianrailwayads.com/${letter.letterDocument}`} 
                             target="_blank" 
                             rel="noopener noreferrer"
                             className="flex-1 flex items-center justify-center gap-3 border-2 border-[#0085db] text-[#0085db] py-3.5 rounded-2xl font-black uppercase tracking-wider hover:bg-[#0085db]/5 transition-all"

@@ -1,9 +1,11 @@
 const { Op, fn, col, where } = require('sequelize');
 const Supplier = require('../models/Supplier');
+const SupplierNotification = require('../models/SupplierNotification');
 const { PurchaseOrder, PurchaseOrderItem } = require('../models/Procurement');
 const SupplierCategories = require('../models/SupplierCategories');
 const SupplierDepartment = require('../models/SupplierDepartment');
 const { sendEmail } = require('./emailService');
+const { sendPushNotification } = require('./fcmService');
 
 const mapSupplier = (supplier, categoriesMap = {}) => {
   if (!supplier) {
@@ -111,7 +113,7 @@ const listSuppliers = async query => {
     where.isActive = true;
   }
 
-  if (query.isPoSupplier !== 'all') {
+  if (query.isPoSupplier == 'all') {
     where.isPoSupplier = (query.isPoSupplier === 'true' || query.isPoSupplier === true);
   }
 
@@ -148,7 +150,7 @@ const listSuppliers = async query => {
 
     where.id = { [Op.in]: supplierIds };
   }
-  
+
   if (categoryId) {
     // category column stores a stringified JSON array like '[6,1,2]' (numeric IDs)
     // We use Op.or with multiple LIKE patterns to account for all positions in the array string
@@ -238,7 +240,26 @@ const createSupplier = async payload => {
 
   const cats = await SupplierCategories.findAll({ attributes: ['id', 'name'] });
   const categoriesMap = Object.fromEntries(cats.map(c => [c.id, c.name]));
-  return mapSupplier(supplier, categoriesMap);
+  const result = mapSupplier(supplier, categoriesMap);
+
+  // Notify CEOs about the new supplier created via admin panel
+  try {
+    const NewUser = require('../models/NewUser');
+    const ceos = await NewUser.findAll({ where: { role: 'CEO', isActive: true }, attributes: ['id'] });
+    const ceoIds = ceos.map(c => c.id).filter(Boolean);
+    if (ceoIds.length > 0) {
+      sendPushNotification({
+        userIds: ceoIds,
+        title: '🏪 New Supplier Added',
+        body: `A new supplier "${supplier.name}" has been added to the system.`,
+        data: { type: 'SUPPLIER_CREATED', supplierId: String(supplier.id) }
+      }).catch(err => console.error('[FCM] CEO supplier created notification failed:', err.message));
+    }
+  } catch (notifErr) {
+    console.error('[Notification] Failed to notify CEO of supplier creation:', notifErr.message);
+  }
+
+  return result;
 };
 
 const updateSupplier = async (id, payload) => {
@@ -294,7 +315,9 @@ const approveSupplier = async id => {
 
   await supplier.update({
     isActive: true,
-    approvedAt: new Date()
+    approvedAt: new Date(),
+    pendingReason: null,
+    rejectedAt: null
   });
 
   // Send approval email
@@ -306,9 +329,75 @@ const approveSupplier = async id => {
         <h1>Congratulations!</h1>
         <p>Dear ${supplier.name},</p>
         <p>Your profile has been approved successfully. You can now log in to the system using your registered credentials.</p>
-        <p>Best regards,<br>The Management Team</p>
+        <p>Regards,<br>Ninjacorp Team</p>
       `
     });
+  }
+
+  // Send push notification to the supplier
+  sendPushNotification({
+    supplierIds: [supplier.id],
+    title: '✅ Supplier Account Approved!',
+    body: `Congratulations! Your supplier account "${supplier.name}" has been approved. You can now log in.`,
+    data: { type: 'SUPPLIER_APPROVED', supplierId: String(supplier.id) }
+  }).catch(err => console.error('[FCM] Supplier approval push failed:', err.message));
+
+  const approvalCats = await SupplierCategories.findAll({ attributes: ['id', 'name'] });
+  const approvalCatMap = Object.fromEntries(approvalCats.map(c => [c.id, c.name]));
+  return mapSupplier(supplier, approvalCatMap);
+};
+
+const setSupplierPendingReason = async (id, pendingReason, actor = null) => {
+  const supplier = await Supplier.findByPk(id);
+
+  if (!supplier) {
+    const error = new Error('Supplier not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  await supplier.update({
+    pendingReason,
+    isActive: false,
+    approvedAt: null,
+    rejectedAt: null
+  });
+
+  if (supplier.email) {
+    await sendEmail({
+      to: supplier.email,
+      subject: 'Supplier Account Pending Approval',
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 16px; background: #f9fafb;">
+          <div style="background: linear-gradient(135deg, #5B21B6, #2563EB); padding: 20px; border-radius: 12px; color: #fff;">
+            <h2 style="margin: 0; font-size: 20px;">Ninja media Creation</h2>
+            <p style="margin: 8px 0 0; font-size: 14px;">Your supplier account is pending approval.</p>
+          </div>
+          <div style="background: #ffffff; padding: 20px; border-radius: 12px; margin-top: 16px;">
+            <p style="margin: 0 0 12px; color: #111827; font-size: 15px;">Hello <strong>${supplier.name}</strong>,</p>
+            <p style="margin: 0 0 12px; color: #374151; font-size: 14px; line-height: 1.6;">Your supplier account is currently pending approval. Review the reason below and update your profile if needed.</p>
+            <p style="margin: 0; color: #111827; font-size: 14px; font-weight: 700;">Pending reason:</p>
+            <p style="margin: 8px 0 0; color: #374151; font-size: 14px; line-height: 1.6;">${pendingReason}</p>
+            <p style="margin: 20px 0 0; color: #6B7280; font-size: 13px;">If you have questions, please contact the procurement team.</p>
+          </div>
+        </div>
+      `
+    });
+  }
+
+  try {
+    await SupplierNotification.create({
+      recipientId: supplier.id,
+      actorId: actor?.id || null,
+      type: 'SUPPLIER_PENDING_REASON',
+      title: 'Pending approval reason',
+      message: `Your supplier account is pending approval: ${pendingReason}`,
+      entityType: 'supplier',
+      entityId: supplier.id,
+      metadata: { pendingReason }
+    });
+  } catch (notificationErr) {
+    console.warn('Failed to create supplier pending reason notification', notificationErr);
   }
 
   const approvalCats = await SupplierCategories.findAll({ attributes: ['id', 'name'] });
@@ -412,5 +501,6 @@ module.exports = {
   approveSupplier,
   rejectSupplier,
   getAllpoItem,
-  getSupDepartment
+  getSupDepartment,
+  setSupplierPendingReason
 };

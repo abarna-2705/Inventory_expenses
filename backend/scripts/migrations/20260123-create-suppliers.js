@@ -110,6 +110,11 @@ module.exports = {
         defaultValue: 0,
       },
 
+      pending_reason: {
+        type: Sequelize.TEXT,
+        allowNull: true,
+      },
+
       is_active: {
         type: Sequelize.BOOLEAN,
         allowNull: false,

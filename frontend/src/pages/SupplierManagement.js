@@ -300,18 +300,35 @@ const SupplierManagement = () => {
     }
   };
 
-  const handleDeleteSupplier = async (id) => {
-    const confirmDelete = window.confirm('Deactivate this supplier? They will no longer appear in active lists.');
-    if (!confirmDelete) {
-      return;
-    }
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [pendingDeleteSupplier, setPendingDeleteSupplier] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
+  const handleDeleteSupplier = (supplier) => {
+    const supplierObj = typeof supplier === 'object' ? supplier : supplierList.find(s => (s.id || s._id) === supplier) || { id: supplier };
+    setPendingDeleteSupplier(supplierObj);
+    setDeleteConfirmOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteSupplier) return;
+    setIsDeleting(true);
+    const id = pendingDeleteSupplier.id || pendingDeleteSupplier._id;
     try {
       await dispatch(deleteSupplier(id)).unwrap();
       refreshSuppliers();
     } catch (err) {
       setFormError(typeof err === 'string' ? err : 'Failed to deactivate supplier.');
+    } finally {
+      setIsDeleting(false);
+      setDeleteConfirmOpen(false);
+      setPendingDeleteSupplier(null);
     }
+  };
+
+  const handleCancelDelete = () => {
+    setDeleteConfirmOpen(false);
+    setPendingDeleteSupplier(null);
   };
 
   return (
@@ -486,7 +503,7 @@ const SupplierManagement = () => {
                       <div className="relative group flex items-center justify-center">
                         <IconButton
                           size="small"
-                          onClick={() => handleDeleteSupplier(supplier.id || supplier._id)}
+                          onClick={() => handleDeleteSupplier(supplier)}
                           disabled={!supplier.isActive}
                           sx={{ 
                             color: '#ef4444',
@@ -821,6 +838,42 @@ const SupplierManagement = () => {
             }}
           >
             {editingSupplier ? 'Update Supplier' : 'Create Supplier'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Delete / Deactivate Confirmation Dialog */}
+      <Dialog
+        open={deleteConfirmOpen}
+        onClose={handleCancelDelete}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '16px', p: 1 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: '#1A335E', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+          Deactivate Supplier?
+        </DialogTitle>
+        <DialogContent>
+          <Typography sx={{ color: '#64748B', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            Are you sure you want to deactivate <strong>"{pendingDeleteSupplier?.name || 'this supplier'}"</strong>? They will no longer appear in active lists.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <Button
+            onClick={handleCancelDelete}
+            disabled={isDeleting}
+            sx={{ color: '#64748B', fontWeight: 600, textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleConfirmDelete}
+            disabled={isDeleting}
+            sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600 }}
+          >
+            {isDeleting ? 'Deactivating...' : 'Deactivate'}
           </Button>
         </DialogActions>
       </Dialog>

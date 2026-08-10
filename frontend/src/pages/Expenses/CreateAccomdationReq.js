@@ -42,6 +42,7 @@ const calcDays = (checkIn, checkOut) => {
 };
 
 const defaultAccomLine = {
+    hotel_name: '',
     location: '',
     checkIn: '',
     checkOut: '',
@@ -454,10 +455,21 @@ const CreateAccomdationReq = () => {
                                                             <TextField
                                                                 fullWidth
                                                                 size="small"
-                                                                label="Location (Hotel / City)"
+                                                                label="Hotel Name"
+                                                                value={line.hotel_name}
+                                                                onChange={(e) => handleLineChange(index, 'hotel_name', e.target.value)}
+                                                                placeholder="e.g. Hotel Taj"
+                                                            />
+                                                        </Grid>
+
+                                                        <Grid item xs={12} md={6}>
+                                                            <TextField
+                                                                fullWidth
+                                                                size="small"
+                                                                label="Location"
                                                                 value={line.location}
                                                                 onChange={(e) => handleLineChange(index, 'location', e.target.value)}
-                                                                placeholder="e.g. Hotel Taj, Coimbatore"
+                                                                placeholder="e.g. Coimbatore"
                                                             />
                                                         </Grid>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -8,15 +8,11 @@ import {
   Typography,
   Alert,
   Snackbar,
-  Container,
-  Paper,
   CircularProgress,
   InputAdornment,
   IconButton,
-  Zoom,
-  Slide,
-  Grow,
-  Link
+  Link,
+  useMediaQuery
 } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 
@@ -29,9 +25,11 @@ const SupplierLogin = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { loading, error, success, isSupplierAuthenticated } = useSelector((state) => state.supplierAuth);
+  const isMobile = useMediaQuery('(max-width:600px)');
   const [formData, setFormData] = useState({
     email: '',
     password: '',
+    rememberMe: true,
   });
   const [showPassword, setShowPassword] = useState(false);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'error' });
@@ -73,9 +71,10 @@ const SupplierLogin = () => {
     if (error || success) {
       dispatch(clearError());
     }
+    const { name, type, value, checked } = e.target;
     setFormData({
       ...formData,
-      [e.target.name]: e.target.value,
+      [name]: type === 'checkbox' ? checked : value,
     });
   };
 
@@ -83,12 +82,8 @@ const SupplierLogin = () => {
     setShowPassword(!showPassword);
   };
 
-  return (
-    <AuthLayout
-      title="Sign in"
-      subtitle="Welcome to the Supplier Portal. Empower your business with Ninja Media."
-      illustration={supplierIllustration}
-    >
+  const formContent = (
+    <>
       <Box component="form" onSubmit={handleSubmit} noValidate>
         <Typography
           variant="subtitle2"
@@ -140,6 +135,9 @@ const SupplierLogin = () => {
           <Box
             component="input"
             type="checkbox"
+            name="rememberMe"
+            checked={formData.rememberMe}
+            onChange={handleChange}
             sx={{
               width: '18px',
               height: '18px',
@@ -149,8 +147,23 @@ const SupplierLogin = () => {
             }}
           />
           <Typography variant="body2" sx={{ color: '#6B7280', fontWeight: 500 }}>
-            Remember password
+            Keep me signed in
           </Typography>
+        </Box>
+
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 3 }}>
+          <Link
+            component={RouterLink}
+            to="/supplier-forgot-password"
+            sx={{
+              color: '#1E96FF',
+              fontWeight: 600,
+              textDecoration: 'none',
+              '&:hover': { textDecoration: 'underline' },
+            }}
+          >
+            Forgot Password?
+          </Link>
         </Box>
 
         <Button
@@ -215,6 +228,79 @@ const SupplierLogin = () => {
           {snackbar.message}
         </Alert>
       </Snackbar>
+    </>
+  );
+
+  return isMobile ? (
+    <Box
+      sx={{
+        minHeight: '100dvh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'linear-gradient(180deg, #4a49c6 0%, #5958cf 100%)',
+      }}
+    >
+      <Box
+        sx={{
+          position: 'relative',
+          width: '100%',
+          minHeight: '100dvh',
+          bgcolor: '#f6f7fb',
+          overflow: 'hidden',
+          px: 4,
+          py: 4,
+        }}
+      >
+        <Box
+          sx={{
+            position: 'absolute',
+            insetY: 0,
+            left: 0,
+            width: 24,
+            background: 'linear-gradient(90deg, #4342be 0%, rgba(67, 66, 190, 0) 100%)',
+            pointerEvents: 'none',
+          }}
+        />
+
+        <Box
+          component="img"
+          src={supplierIllustration}
+          alt="Supplier Login"
+          sx={{
+            width: '100%',
+            maxWidth: 250,
+            display: 'block',
+            mx: 'auto',
+            mt: 1,
+            mb: 4,
+            filter: 'grayscale(8%)',
+          }}
+        />
+
+        <Typography
+          sx={{
+            fontSize: '2.8rem',
+            fontWeight: 800,
+            color: '#262733',
+            textAlign: 'center',
+            letterSpacing: '-0.02em',
+            mb: 4,
+          }}
+        >
+          Login
+        </Typography>
+
+        {formContent}
+      </Box>
+    </Box>
+  ) : (
+    <AuthLayout
+      title="Sign in"
+      subtitle="Welcome to the Supplier Portal. Empower your business with Ninja Media."
+      illustration={supplierIllustration}
+    >
+      {formContent}
     </AuthLayout>
   );
 };

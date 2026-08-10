@@ -526,7 +526,7 @@ const CreateRailwayLetter = () => {
                                             </div>
                                             <h3 className="text-sm font-black text-[#1E293B]">Existing Document</h3>
                                             <a 
-                                                href={`http://localhost:5000/${existingDocument}`}
+                                                href={`https://api.inventory.indianrailwayads.com/${existingDocument}`}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 onClick={(e) => e.stopPropagation()}

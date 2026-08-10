@@ -2,10 +2,10 @@ import React from "react";
 import { useState, useEffect, useCallback } from 'react';
 import { pettyCashAPI } from '../../services/api';
 import { format } from 'date-fns';
-import { FiPlus, FiDollarSign, FiTrendingUp, FiTrendingDown, FiList, FiFilter, FiRefreshCw, FiEye, FiEdit, FiCheck, FiX, FiTrash2, FiSearch, FiFileText, FiDownload, FiArrowLeft, FiChevronDown, FiChevronUp, FiAlertCircle } from 'react-icons/fi';
+import { FiPlus, FiDollarSign, FiTrendingUp, FiTrendingDown, FiList, FiFilter, FiRefreshCw, FiEye, FiEdit, FiCheck, FiX, FiTrash2, FiSearch, FiFileText, FiDownload, FiArrowLeft, FiChevronDown, FiChevronUp, FiAlertCircle, FiRepeat } from 'react-icons/fi';
 import { useSelector } from "react-redux";
 import CustomTailwindSelect from '../../components/CustomTailwindSelect';
-import { Snackbar, Alert } from '@mui/material';
+import { Snackbar, Alert, useMediaQuery } from '@mui/material';
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
     AreaChart, Area, PieChart, Pie, Cell
@@ -116,6 +116,8 @@ const PettyCash = () => {
     const [loading, setLoading] = useState(true);
     const [summaryLoading, setSummaryLoading] = useState(true);
     const authUser = useSelector((state) => state.auth.user);
+    const isUltraCompact = useMediaQuery('(max-width:400px)');
+    const isDelTableCompact = useMediaQuery('(max-width:382px)');
 
     // Modal state
     const [showModal, setShowModal] = useState(false);
@@ -134,6 +136,22 @@ const PettyCash = () => {
         startDate: '',
         endDate: '',
     });
+
+    // ── Sort state ──
+    const [sortBy, setSortBy] = useState('date');       // 'date' | 'amount' | 'category' | 'status'
+    const [sortOrder, setSortOrder] = useState('desc');  // 'asc' | 'desc'
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
+    const sortMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (sortMenuRef.current && !sortMenuRef.current.contains(e.target)) {
+                setSortMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const toggleRow = (id) => {
         setExpandedRow(expandedRow === id ? null : id);
@@ -179,8 +197,19 @@ const PettyCash = () => {
         }
     }, [filters, itemsPerPage]);
 
-    const handleRecalculate = async () => {
-        if (!window.confirm('This will recalculate all historical running balances. Proceed?')) return;
+    const [recalculateConfirmOpen, setRecalculateConfirmOpen] = useState(false);
+    const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
+    const [pendingApproveId, setPendingApproveId] = useState(null);
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [pendingDeleteId, setPendingDeleteId] = useState(null);
+    const [isProcessingAction, setIsProcessingAction] = useState(false);
+
+    const handleRecalculate = () => {
+        setRecalculateConfirmOpen(true);
+    };
+
+    const handleConfirmRecalculate = async () => {
+        setIsProcessingAction(true);
         try {
             setLoading(true);
             await pettyCashAPI.recalculateBalances();
@@ -191,9 +220,10 @@ const PettyCash = () => {
             setSnackbar({ open: true, message: 'Failed to recalculate balances: ' + (e.response?.data?.message || e.message), severity: 'error' });
         } finally {
             setLoading(false);
+            setIsProcessingAction(false);
+            setRecalculateConfirmOpen(false);
         }
     };
-
 
     useEffect(() => {
         fetchSummary();
@@ -271,14 +301,26 @@ const PettyCash = () => {
     };
 
     // ── Approve ────────────────────────────────────────────────────────────────
-    const handleApprove = async (id) => {
-        if (!window.confirm('Approve this petty cash entry?')) return;
+    const handleApprove = (id) => {
+        setPendingApproveId(id);
+        setApproveConfirmOpen(true);
+    };
+
+    const handleConfirmApprove = async () => {
+        if (!pendingApproveId) return;
+        setIsProcessingAction(true);
         try {
-            await pettyCashAPI.approve(id);
+            await pettyCashAPI.approve(pendingApproveId);
             fetchSummary();
             fetchEntries(page);
+            setSnackbar({ open: true, message: 'Petty cash entry approved!', severity: 'success' });
         } catch (e) {
             console.error('Approve error', e);
+            setSnackbar({ open: true, message: e.response?.data?.message || 'Failed to approve entry', severity: 'error' });
+        } finally {
+            setIsProcessingAction(false);
+            setApproveConfirmOpen(false);
+            setPendingApproveId(null);
         }
     };
 
@@ -296,14 +338,26 @@ const PettyCash = () => {
     };
 
     // ── Delete ─────────────────────────────────────────────────────────────────
-    const handleDelete = async (id) => {
-        if (!window.confirm('Delete this entry? This cannot be undone.')) return;
+    const handleDelete = (id) => {
+        setPendingDeleteId(id);
+        setDeleteConfirmOpen(true);
+    };
+
+    const handleConfirmDelete = async () => {
+        if (!pendingDeleteId) return;
+        setIsProcessingAction(true);
         try {
-            await pettyCashAPI.remove(id);
+            await pettyCashAPI.remove(pendingDeleteId);
             fetchSummary();
             fetchEntries(page);
+            setSnackbar({ open: true, message: 'Entry deleted successfully.', severity: 'success' });
         } catch (e) {
             console.error('Delete error', e);
+            setSnackbar({ open: true, message: e.response?.data?.message || 'Failed to delete entry', severity: 'error' });
+        } finally {
+            setIsProcessingAction(false);
+            setDeleteConfirmOpen(false);
+            setPendingDeleteId(null);
         }
     };
 
@@ -315,6 +369,24 @@ const PettyCash = () => {
     };
 
     const totalPages = Math.ceil(total / itemsPerPage);
+
+    const sortedEntries = React.useMemo(() => {
+        const arr = [...entries];
+        arr.sort((a, b) => {
+            let cmp = 0;
+            if (sortBy === 'amount') {
+                cmp = (Number(a.amount) || 0) - (Number(b.amount) || 0);
+            } else if (sortBy === 'category') {
+                cmp = String(a.category || '').localeCompare(String(b.category || ''));
+            } else if (sortBy === 'status') {
+                cmp = String(a.approvalStatus || '').localeCompare(String(b.approvalStatus || ''));
+            } else { // 'date'
+                cmp = new Date(a.date || 0) - new Date(b.date || 0);
+            }
+            return sortOrder === 'asc' ? cmp : -cmp;
+        });
+        return arr;
+    }, [entries, sortBy, sortOrder]);
 
     return (
         <div className="min-h-screen bg-page p-4 md:p-8 font-sans" style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
@@ -330,7 +402,7 @@ const PettyCash = () => {
                             />
                         </div>
                         <div>
-                            <h1 className="text-[32px] md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none">Petty Cash Management</h1>
+                            <h1 className={`${isUltraCompact ? 'text-[22px]' : 'text-[32px]'} md:text-[40px] font-black text-[#1E293B] uppercase tracking-tight leading-none`}>Petty Cash Management</h1>
                             <p className="text-[#64748B] text-base md:text-lg font-medium mt-2">
                                 Monitor micro-expenditures, replenishments, and real-time running balances.
                             </p>
@@ -348,7 +420,7 @@ const PettyCash = () => {
                 </div>
 
                 {/* KPI Section */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-8">
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 md:gap-8">
                     <StatCard
                         title="Available"
                         value={`₹${summary?.currentBalance?.toLocaleString('en-IN', { minimumFractionDigits: 2 }) ?? '0.00'}`}
@@ -438,6 +510,59 @@ const PettyCash = () => {
                                 </div>
 
                                 <div className="flex items-center gap-3">
+                                    {/* Sort dropdown */}
+                                    <div className="relative shrink-0" ref={sortMenuRef}>
+                                        <button
+                                            onClick={() => setSortMenuOpen(prev => !prev)}
+                                            className="flex-1 lg:flex-none flex items-center justify-center gap-2 bg-white border border-eef0f8 text-[#334155] px-6 h-[64px] rounded-2xl font-black text-xs uppercase tracking-widest hover:border-brand hover:text-brand transition-all active:scale-95"
+                                        >
+                                            <FiRepeat className="rotate-90" size={18} />
+                                            <span>Sort</span>
+                                            <FiChevronDown size={16} className={`transition-transform ${sortMenuOpen ? 'rotate-180' : ''}`} />
+                                        </button>
+
+                                        {sortMenuOpen && (
+                                            <div className="absolute right-0 mt-2 w-64 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl z-50 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+                                                <p className="px-4 pt-1 pb-1.5 text-[10px] font-black text-[#94A3B8] uppercase tracking-widest">Sort by</p>
+                                                {[
+                                                    { key: 'date', label: 'Date' },
+                                                    { key: 'amount', label: 'Amount' },
+                                                    { key: 'category', label: 'Category' },
+                                                    { key: 'status', label: 'Review Status' },
+                                                ].map(opt => (
+                                                    <button
+                                                        key={opt.key}
+                                                        onClick={() => setSortBy(opt.key)}
+                                                        className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                    >
+                                                        <span className="w-4 flex justify-center">
+                                                            {sortBy === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                        </span>
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+
+                                                <div className="my-1.5 border-t border-[#F1F5F9]" />
+
+                                                {[
+                                                    { key: 'asc', label: 'Ascending' },
+                                                    { key: 'desc', label: 'Descending' },
+                                                ].map(opt => (
+                                                    <button
+                                                        key={opt.key}
+                                                        onClick={() => setSortOrder(opt.key)}
+                                                        className="w-full flex items-center gap-2 px-4 py-2 text-[13px] font-semibold text-[#334155] hover:bg-slate-50 transition-colors text-left"
+                                                    >
+                                                        <span className="w-4 flex justify-center">
+                                                            {sortOrder === opt.key && <FiCheck size={14} className="text-[#0085db]" />}
+                                                        </span>
+                                                        {opt.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
                                     <button
                                         onClick={() => {
                                             setFilters({ type: '', category: '', approvalStatus: '', startDate: '', endDate: '' });
@@ -478,7 +603,7 @@ const PettyCash = () => {
                                 <thead className="bg-[#0085db]">
                                     <tr>
                                         <th className="px-4 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider w-[25%] md:w-auto">Date</th>
-                                        <th className="px-2 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider w-[25%] md:w-auto">S.No</th>
+                                        <th className={`${isDelTableCompact ? 'hidden' : ''} px-2 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider w-[25%] md:w-auto`}>S.No</th>
                                         <th className="px-4 md:px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider w-[40%] md:w-auto">Category</th>
                                         <th className="hidden md:table-cell px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider">Description</th>
                                         <th className="hidden md:table-cell px-8 py-5 text-[12px] font-bold text-white uppercase tracking-wider text-right whitespace-nowrap">Amount (₹)</th>
@@ -489,7 +614,7 @@ const PettyCash = () => {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-eef0f8">
-                                    {entries.map(entry => {
+                                    {sortedEntries.map(entry => {
                                         const isExpanded = expandedRow === entry.id;
                                         return (
                                             <React.Fragment key={entry.id}>
@@ -500,7 +625,7 @@ const PettyCash = () => {
                                                     <td className="px-4 md:px-8 py-6 text-[11px] md:text-[13px] font-bold text-card-text whitespace-nowrap">
                                                         {format(new Date(entry.date), 'dd MMM, yyyy')}
                                                     </td>
-                                                    <td className="px-2 md:px-8 py-6">
+                                                    <td className={`${isDelTableCompact ? 'hidden' : ''} px-2 md:px-8 py-6`}>
                                                         <span className="text-[10px] md:text-[12px] font-bold text-brand bg-brand/5 px-2 md:px-3 py-1 md:py-1.5 rounded-lg border border-brand/10">
                                                             #{entry.voucherNumber}
                                                         </span>
@@ -550,6 +675,13 @@ const PettyCash = () => {
                                                     <tr className="md:hidden bg-slate-50 border-b border-eef0f8 shadow-inner animate-in fade-in slide-in-from-top-2 duration-200">
                                                         <td colSpan={4} className="px-4 py-4">
                                                             <div className="flex flex-col gap-3">
+                                                                {isDelTableCompact && (
+                                                                    <td className="px-2 md:px-8 py-6">
+                                                                        <span className="text-[10px] md:text-[12px] font-bold text-brand bg-brand/5 px-2 md:px-3 py-1 md:py-1.5 rounded-lg border border-brand/10">
+                                                                            #{entry.voucherNumber}
+                                                                        </span>
+                                                                    </td>
+                                                                )}
                                                                 {/* Narrative */}
                                                                 <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm">
                                                                     <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1">Narrative</span>
@@ -770,7 +902,7 @@ const PettyCash = () => {
                                 </div>
 
                                 {/* Monthly Summary Cards (Col span 1) */}
-                                <div className="lg:col-span-1 flex flex-col gap-8">
+                                <div className="lg:col-span-1 flex min-[468px]:flex-row flex-col gap-8">
                                     {/* Monthly Income Card */}
                                     <div className="flex-1 bg-white rounded-[24px] shadow-card p-8 border border-eef0f8 flex flex-col justify-between group">
                                         <div className="flex items-center justify-between">
@@ -834,8 +966,8 @@ const PettyCash = () => {
                                                         data={summary.categoryBreakdown}
                                                         cx="50%"
                                                         cy="50%"
-                                                        innerRadius={80}
-                                                        outerRadius={120}
+                                                        innerRadius="55%"
+                                                        outerRadius="85%"
                                                         paddingAngle={5}
                                                         dataKey="amount"
                                                         nameKey="category"
@@ -1010,7 +1142,7 @@ const PettyCash = () => {
                                 </div>
                             </div>
                             <span className="w-2 h-8 bg-amber-400 rounded-full" />
-                            
+
                         </div>
 
                     </>
@@ -1018,141 +1150,177 @@ const PettyCash = () => {
             </div>
 
             {/* Add / Edit Modal */}
-            {
-                showModal && (
-                    <div className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center p-4 sm:p-6 overflow-y-auto">
-                        <div className="absolute inset-0 bg-card-text/10" onClick={() => setShowModal(false)} />
-                        <div className="bg-white rounded-[40px] shadow-[0px_20px_60px_rgba(0,0,0,0.15)] w-full max-w-xl relative border border-eef0f8 overflow-hidden my-4 sm:my-0 max-h-[calc(100vh-2rem)] sm:max-h-[calc(100vh-3rem)] overflow-y-auto">
-                            <div className="p-10 border-b border-eef0f8 flex items-center justify-between bg-page/30">
-                                <div>
-                                    <h2 className="text-2xl font-black text-card-text tracking-tight flex items-center gap-3">
-                                        <span className="w-2 h-8 bg-brand rounded-full" />
-                                        {editEntry ? 'Update Entry' : 'New Transaction'}
-                                    </h2>
-                                    <p className="text-[#5A6A85] text-[11px] font-black uppercase tracking-widest ml-5 opacity-60">Ledger Modification</p>
+            {showModal && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-hidden">
+                    {/* Backdrop */}
+                    <div className="absolute inset-0 bg-card-text/10" onClick={() => setShowModal(false)} />
+
+                    {/* Modal */}
+                    <div className="bg-white rounded-[40px] shadow-[0px_20px_60px_rgba(0,0,0,0.15)] w-full max-w-xl relative border border-eef0f8 overflow-hidden flex flex-col"
+                        style={{ maxHeight: 'calc(100vh - 2rem)' }}
+                    >
+                        {/* Header — fixed inside modal */}
+                        <div className="p-6 sm:p-10 border-b border-eef0f8 flex items-center justify-between bg-page/30 flex-shrink-0">
+                            <div>
+                                <h2 className="text-xl sm:text-2xl font-black text-card-text tracking-tight flex items-center gap-3">
+                                    <span className="w-2 h-8 bg-brand rounded-full" />
+                                    {editEntry ? 'Update Entry' : 'New Transaction'}
+                                </h2>
+                                <p className="text-[#5A6A85] text-[11px] font-black uppercase tracking-widest ml-5 opacity-60">Ledger Modification</p>
+                            </div>
+                            <button
+                                onClick={() => setShowModal(false)}
+                                className="w-12 h-12 flex items-center justify-center bg-white text-[#5A6A85] rounded-2xl hover:bg-red-50 hover:text-red-500 transition-all border border-eef0f8 shadow-sm flex-shrink-0"
+                            >
+                                <FiX size={24} />
+                            </button>
+                        </div>
+
+                        {/* Form — scrollable */}
+                        <form
+                            onSubmit={handleSubmit}
+                            className="p-6 sm:p-10 space-y-6 overflow-y-auto custom-scrollbar flex-1"
+                        >
+                            <div className="grid grid-cols-2 gap-6">
+                                <div className="col-span-2 sm:col-span-1">
+                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Flow Type</label>
+                                    <div className="relative">
+                                        <select
+                                            value={form.transactionType}
+                                            onChange={e => setForm(f => ({ ...f, transactionType: e.target.value }))}
+                                            disabled={!!editEntry}
+                                            className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text appearance-none outline-none transition-all disabled:opacity-50"
+                                        >
+                                            <option value="expense">Expense (Debit)</option>
+                                            <option value="opening_balance">Opening Bal (Credit)</option>
+                                            <option value="replenishment">Top-up (Credit)</option>
+                                        </select>
+                                    </div>
                                 </div>
-                                <button onClick={() => setShowModal(false)} className="w-12 h-12 flex items-center justify-center bg-white text-[#5A6A85] rounded-2xl hover:bg-red-50 hover:text-red-500 transition-all border border-eef0f8 shadow-sm">
-                                    <FiX size={24} />
-                                </button>
+                                <div className="col-span-2 sm:col-span-1">
+                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Amount (₹)</label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={form.amount}
+                                        onKeyDown={(e) => {
+                                            // Block -, +, e and E
+                                            if (["-", "+", "e", "E"].includes(e.key)) {
+                                                e.preventDefault();
+                                            }
+                                        }}
+                                        onChange={(e) => {
+                                            const value = e.target.value;
+
+                                            // Allow empty value while editing
+                                            if (value === "") {
+                                                setForm((f) => ({
+                                                    ...f,
+                                                    amount: ""
+                                                }));
+                                                return;
+                                            }
+
+                                            // Allow only positive values
+                                            if (Number(value) >= 0) {
+                                                setForm((f) => ({
+                                                    ...f,
+                                                    amount: value
+                                                }));
+                                            }
+                                        }}
+                                        className="w-full h-14 px-6 bg-brand/5 border-2 border-brand/10 focus:border-brand rounded-2xl text-[16px] font-black text-brand outline-none transition-all"
+                                        required
+                                    />
+                                </div>
                             </div>
 
-                            <form onSubmit={handleSubmit} className="p-10 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar">
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div className="col-span-2 sm:col-span-1">
-                                        <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Flow Type</label>
-                                        <div className="relative">
-                                            <select
-                                                value={form.transactionType}
-                                                onChange={e => setForm(f => ({ ...f, transactionType: e.target.value }))}
-                                                disabled={!!editEntry}
-                                                className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text appearance-none outline-none transition-all disabled:opacity-50"
-                                            >
-                                                <option value="expense">Expense (Debit)</option>
-                                                <option value="opening_balance">Opening Bal (Credit)</option>
-                                                <option value="replenishment">Top-up (Credit)</option>
-                                            </select>
-                                        </div>
-                                    </div>
-                                    <div className="col-span-2 sm:col-span-1">
-                                        <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Amount (₹)</label>
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0.01"
-                                            value={form.amount}
-                                            onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
-                                            className="w-full h-14 px-6 bg-brand/5 border-2 border-brand/10 focus:border-brand rounded-2xl text-[16px] font-black text-brand outline-none transition-all"
-                                            required
-                                        />
-                                    </div>
-                                </div>
-
-                                {form.transactionType === 'expense' && (
-                                    <div>
-                                        <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Functional Category</label>
-                                        <CustomTailwindSelect
-                                            options={[
-                                                { value: '', label: 'Select Category' },
-                                                ...CATEGORIES
-                                            ]}
-                                            value={form.category}
-                                            onChange={(e) => setForm(f => ({ ...f, category: e.target.value }))}
-                                            placeholder="Select Category"
-                                        />
-                                    </div>
-                                )}
-
+                            {form.transactionType === 'expense' && (
                                 <div>
-                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Primary Narrative</label>
+                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Functional Category</label>
+                                    <CustomTailwindSelect
+                                        options={[
+                                            { value: '', label: 'Select Category' },
+                                            ...CATEGORIES
+                                        ]}
+                                        value={form.category}
+                                        onChange={(e) => setForm(f => ({ ...f, category: e.target.value }))}
+                                        placeholder="Select Category"
+                                    />
+                                </div>
+                            )}
+
+                            <div>
+                                <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Primary Narrative</label>
+                                <input
+                                    type="text"
+                                    value={form.description}
+                                    onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                                    placeholder="Enter concise transaction detail..."
+                                    className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text outline-none transition-all"
+                                    required
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-6">
+                                <div>
+                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Recipient / Entity</label>
                                     <input
                                         type="text"
-                                        value={form.description}
-                                        onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                                        placeholder="Enter concise transaction detail..."
+                                        value={form.paidTo}
+                                        onChange={e => setForm(f => ({ ...f, paidTo: e.target.value }))}
+                                        className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text outline-none transition-all"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Transaction Date</label>
+                                    <input
+                                        type="date"
+                                        value={form.date}
+                                        onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
                                         className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text outline-none transition-all"
                                         required
                                     />
                                 </div>
+                            </div>
 
-                                <div className="grid grid-cols-2 gap-6">
-                                    <div>
-                                        <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Recipient / Entity</label>
-                                        <input
-                                            type="text"
-                                            value={form.paidTo}
-                                            onChange={e => setForm(f => ({ ...f, paidTo: e.target.value }))}
-                                            className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text outline-none transition-all"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Transaction Date</label>
-                                        <input
-                                            type="date"
-                                            value={form.date}
-                                            onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
-                                            className="w-full h-14 px-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-2xl text-[14px] font-bold text-card-text outline-none transition-all"
-                                            required
-                                        />
-                                    </div>
+                            <div>
+                                <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Administrative Remarks</label>
+                                <textarea
+                                    value={form.remarks}
+                                    onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
+                                    rows={3}
+                                    className="w-full p-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-[24px] text-[14px] font-bold text-card-text outline-none transition-all resize-none shadow-inner"
+                                />
+                            </div>
+
+                            {formError && (
+                                <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-center gap-3 text-red-600 text-[12px] font-bold">
+                                    <FiX /> {formError}
                                 </div>
+                            )}
 
-                                <div>
-                                    <label className="text-[11px] font-black text-[#5A6A85] uppercase tracking-widest mb-3 block">Administrative Remarks</label>
-                                    <textarea
-                                        value={form.remarks}
-                                        onChange={e => setForm(f => ({ ...f, remarks: e.target.value }))}
-                                        rows={3}
-                                        className="w-full p-6 bg-page border-2 border-transparent focus:border-brand/20 rounded-[24px] text-[14px] font-bold text-card-text outline-none transition-all resize-none shadow-inner"
-                                    />
-                                </div>
-
-                                {formError && (
-                                    <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex items-center gap-3 text-red-600 text-[12px] font-bold">
-                                        <FiX /> {formError}
-                                    </div>
-                                )}
-
-                                <div className="flex gap-4 pt-4">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowModal(false)}
-                                        className="flex-1 h-14 bg-page text-[#5A6A85] rounded-2xl text-[12px] font-black uppercase tracking-widest hover:bg-eef0f8 transition-all"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        disabled={formLoading}
-                                        className="flex-1 h-14 bg-brand text-white rounded-2xl text-[12px] font-black uppercase tracking-widest shadow-xl shadow-brand/20 hover:shadow-brand/30 transition-all hover:-translate-y-0.5 active:scale-95"
-                                    >
-                                        {formLoading ? 'Executing...' : 'Commit Changes'}
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
+                            <div className="flex gap-4 pt-4">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowModal(false)}
+                                    className="flex-1 h-14 bg-page text-[#5A6A85] rounded-2xl text-[12px] font-black uppercase tracking-widest hover:bg-eef0f8 transition-all"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={formLoading}
+                                    className="flex-1 h-14 bg-brand text-white rounded-2xl text-[12px] font-black uppercase tracking-widest shadow-xl shadow-brand/20 hover:shadow-brand/30 transition-all hover:-translate-y-0.5 active:scale-95"
+                                >
+                                    {formLoading ? 'Executing...' : 'Commit Changes'}
+                                </button>
+                            </div>
+                        </form>
                     </div>
-                )
-            }
+                </div>
+            )}
 
             {/* View Detail Modal */}
             {
@@ -1257,6 +1425,105 @@ const PettyCash = () => {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
+
+            {/* Recalculate Confirmation Modal */}
+            {recalculateConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
+                                <FiRefreshCw className="text-amber-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Recalculate Balances?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">This will recalculate all historical running balances.</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => setRecalculateConfirmOpen(false)}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmRecalculate}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#0085db] text-white rounded-xl font-bold text-[13px] hover:bg-blue-600 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Processing...' : 'Proceed'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Approve Confirmation Modal */}
+            {approveConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center shrink-0">
+                                <FiCheck className="text-emerald-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Approve Entry?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">Are you sure you want to approve this petty cash entry?</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => { setApproveConfirmOpen(false); setPendingApproveId(null); }}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmApprove}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-[13px] hover:bg-emerald-700 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Approving...' : 'Approve'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Delete Confirmation Modal */}
+            {deleteConfirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-[24px] shadow-2xl w-full max-w-sm p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-200">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center shrink-0">
+                                <FiTrash2 className="text-red-600" size={20} />
+                            </div>
+                            <div>
+                                <h3 className="text-[16px] font-black text-[#1E293B]">Delete Entry?</h3>
+                                <p className="text-[12px] text-[#64748B] font-medium">This entry will be removed permanently.</p>
+                            </div>
+                        </div>
+                        <div className="flex gap-3 mt-2">
+                            <button
+                                onClick={() => { setDeleteConfirmOpen(false); setPendingDeleteId(null); }}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-[#F1F5F9] text-[#64748B] rounded-xl font-bold text-[13px] hover:bg-[#E2E8F0] transition-colors"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                disabled={isProcessingAction}
+                                className="flex-1 py-2.5 bg-red-600 text-white rounded-xl font-bold text-[13px] hover:bg-red-700 transition-colors shadow-sm disabled:opacity-50"
+                            >
+                                {isProcessingAction ? 'Deleting...' : 'Delete'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div >
     );
 };

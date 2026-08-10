@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import api, { advanceRequestAPI } from "../../services/api";
 import {
-    FiChevronLeft, FiLayers, FiDollarSign, FiClock,FiDownload,
-    FiCheckCircle, FiSave, FiLoader, FiX, FiCalendar, FiCheck, FiEye, FiChevronDown, FiChevronUp, FiFileText
+    FiChevronLeft, FiLayers, FiDollarSign, FiClock, FiDownload,
+    FiCheckCircle, FiAlertCircle, FiSave, FiLoader, FiX, FiCalendar, FiCheck, FiEye, FiChevronDown, FiChevronUp, FiFileText
 } from 'react-icons/fi';
 import { format, parseISO, isValid } from 'date-fns';
 import { Snackbar, Alert } from '@mui/material';
@@ -18,14 +18,18 @@ const ReviewExpenses = () => {
         imageQueue = [],
         advancePaid: initialAdvance = 0,
         tripPurpose = "",
-        cityLocation = "",
+        from = "",
+        to = "",
         startDate = "",
         endDate = "",
         matrixDailyExpenses = [],
         activeRows = [],
         importedRequestIds = [],
-        importedSettlement: initialImportedSettlement = 0
+        importedSettlement: initialImportedSettlement = 0,
+        previousBalanceDue: initialPreviousBalanceDue = 0
     } = location.state || {};
+
+    const [previousBalanceDue, setPreviousBalanceDue] = useState(initialPreviousBalanceDue);
 
     const [advancePaid, setAdvancePaid] = useState(initialAdvance);
     const [importedSettlement, setImportedSettlement] = useState(initialImportedSettlement);
@@ -37,11 +41,35 @@ const ReviewExpenses = () => {
     const [currentResultsQueue, setCurrentResultsQueue] = useState(resultsQueue);
     const [currentManualEntries, setCurrentManualEntries] = useState(manualEntries);
     const [expandedMobileExpenseRow, setExpandedMobileExpenseRow] = useState(null);
-    const [expandedRows, setExpandedRows] = useState({}); // Track expanded rows for the main table
+    const [expandedRows, setExpandedRows] = useState({}); // Track expanded rows for the main table (balance data)
+    const [expandedMidRow, setExpandedMidRow] = useState(null); // Track expanded rows for mid-range (768px–1279px)
+    const submitLockRef = useRef(false);
+    const [submitCompleted, setSubmitCompleted] = useState(false);
+    const [isTableCompact, setIsTableCompact] = useState(() => window.innerWidth < 1280);
+
+    useEffect(() => {
+        const check = () => setIsTableCompact(window.innerWidth < 1280);
+        check(); // ✅ immediate call
+        window.addEventListener('resize', check);
+        return () => window.removeEventListener('resize', check);
+    }, []);
+
+    useEffect(() => {
+        api.get('/expenses/carry-forward-balance')
+            .then(res => { if (res.data.success) setPreviousBalanceDue(res.data.carryForwardBalance || 0); })
+            .catch(() => { });
+    }, []);
 
     // State for draft batch data (only when appending to existing draft)
     const [draftBatchData, setDraftBatchData] = useState(null);
+    const [draftExpensesList, setDraftExpensesList] = useState([]);
     const [loadingDraftData, setLoadingDraftData] = useState(false);
+
+    // State for fraud detection: image-hash based duplicate flags
+    const [fileHashes, setFileHashes] = useState({});       // { expenseId: sha256hash }
+    const [duplicateFlags, setDuplicateFlags] = useState({}); // { expenseId: true }
+    const [hashingInProgress, setHashingInProgress] = useState(true);
+    const [duplicateAgainstDraft, setDuplicateAgainstDraft] = useState({});
 
     // State for Bill Verification Checklist
     const [billSourceMap, setBillSourceMap] = useState(() => {
@@ -61,6 +89,26 @@ const ReviewExpenses = () => {
         setBillSourceMap(prev => ({ ...prev, [key]: !prev[key] }));
     };
 
+    const formatDate = (date) => {
+        if (!date) return null;
+        return format(new Date(date), 'dd-MM-yyyy'); // date-fns
+    };
+
+    const formatExpandedDateValue = (rawVal) => {
+        if (!rawVal) return '';
+        const raw = String(rawVal).trim();
+        try {
+            const parsedIso = parseISO(raw);
+            if (isValid(parsedIso)) return format(parsedIso, 'dd-MM-yyyy');
+
+            const parsed = new Date(raw);
+            if (isValid(parsed)) return format(parsed, 'dd-MM-yyyy');
+            return raw;
+        } catch {
+            return raw;
+        }
+    };
+
     // Fetch draft batch data when appending to existing draft
     useEffect(() => {
         const appendBatchId = location.state?.appendBatchId;
@@ -70,6 +118,7 @@ const ReviewExpenses = () => {
                 .then(response => {
                     if (response.data.success) {
                         setDraftBatchData(response.data.batch);
+                        setDraftExpensesList(response.data.expenses || []);
                     }
                 })
                 .catch(err => {
@@ -87,7 +136,7 @@ const ReviewExpenses = () => {
             try {
                 const response = await advanceRequestAPI.getMyRequests();
                 if (response.data.success) {
-                    const validRequests = response.data.data.filter(r => 
+                    const validRequests = response.data.data.filter(r =>
                         r.status === 'approved' || r.paymentCleared || r.status === 'pending_payment'
                     );
                     setMyAdvanceRequests(validRequests);
@@ -178,7 +227,8 @@ const ReviewExpenses = () => {
         'autoRickshaw': { category: 'Transportation', type: 'Auto Rickshaw' },
         'busTravel': { category: 'Transportation', type: 'Bus Travel' },
         'trainTravel': { category: 'Transportation', type: 'Train Travel' },
-        'hotelRoomRent': { category: 'Lodging', type: 'Hotel Room Rent' },
+        'hotelRoom': { category: 'Accommodation', type: 'Hotel Room' },
+        'hotelRoomRent': { category: 'Accommodation', type: 'Hotel Room Rent' },
         'breakfast': { category: 'Food', type: 'Breakfast' },
         'dinner': { category: 'Food', type: 'Dinner' },
         'juice': { category: 'Food', type: 'Juice' },
@@ -203,6 +253,71 @@ const ReviewExpenses = () => {
         'toll': { category: 'Others', type: 'Toll' }
     }), []);
 
+    const isLodgingCategory = (category = '', rawCategory = '') => {
+        const cat = String(category).toLowerCase().trim();
+        const rawCat = String(rawCategory).toLowerCase().trim();
+        return cat === 'lodging' || cat === 'lodge' || cat === 'accommodation' || rawCat === 'hotelroomrent' || rawCat === 'hotelroom';
+    };
+
+    const getCheckInValue = (data = {}) => data['Check In'] || data['Check-in'] || data.checkIn || data['Check In Date'] || '';
+    const getCheckOutValue = (data = {}) => data['Check Out'] || data['Check-out'] || data.checkOut || data['Check Out Date'] || '';
+
+    const formatFoodItemsSummary = (rawItems) => {
+        const text = String(rawItems || '').replace(/\s+/g, ' ').trim();
+        if (!text) return '';
+
+        const itemRegex = /(\d+(?:\.\d+)?)\s*[xXx×]\s*(.*?)\s*-\s*([0-9]+(?:\.[0-9]+)?)(?=\s+\d+(?:\.\d+)?\s*[xXx×]\s*|$)/g;
+        const parts = [];
+        let match;
+
+        while ((match = itemRegex.exec(text)) !== null) {
+            const qty = match[1];
+            const itemName = String(match[2] || '').trim();
+            const amount = match[3];
+            if (!itemName) continue;
+            parts.push(`${itemName} * ${qty} = ${amount}`);
+        }
+
+        return parts.length ? parts.join(' | ') : text;
+    };
+
+    // ── Fraud check: hash the actual bill image bytes (not the AI-extracted fields) ──
+    // This catches the case where the same photo is re-uploaded with the date/amount
+    // manually edited afterward, which the field-based dedupe above cannot catch.
+    const computeFileHash = async (file) => {
+        if (!file) return null;
+        try {
+            const buffer = await file.arrayBuffer();
+            const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        } catch (e) {
+            console.error('Hash computation failed:', e);
+            return null;
+        }
+    };
+
+    const buildDraftDedupeKey = (row) => {
+        const ed = row.extractedData || {};
+        const cat = (row.category || ed.Category || '').toLowerCase().trim();
+        const type = (ed.Type || ed.type || '').toLowerCase().trim();
+        const isLodging = cat === 'lodging' || cat === 'lodge' || cat === 'accommodation';
+
+        const checkIn = getCheckInValue(ed);
+        const checkOut = getCheckOutValue(ed);
+        const datePart = isLodging ? `${checkIn}|${checkOut}` : (row.date || ed.Date || ed.date || '');
+
+        const from = ed.From || ed.from || '';
+        const to = ed.To || ed.to || '';
+        const location = ed.Location || ed.location || '';
+        const placePart = isLodging ? location : `${from}|${to}`;
+
+        const amt = parseFloat(row.totalAmount || ed['Total Amount'] || ed.totalAmount || 0);
+        const amountPart = isNaN(amt) ? '' : amt.toFixed(2);
+
+        return [cat, type, String(datePart).toLowerCase().trim(), amountPart, String(placePart).toLowerCase().trim()].join('|');
+    };
+
     const allExpenses = useMemo(() => {
         const arr = [];
         const seenDescriptions = new Set(); // Deduplicate imported items
@@ -224,16 +339,18 @@ const ReviewExpenses = () => {
             const type = res.Type || res.type || '';
             let dateStr = formatDateSync(res.Date || res.date) || '—';
 
-            const isLodging = cat.toLowerCase() === 'lodging' || cat.toLowerCase() === 'lodge';
+            const isLodging = isLodgingCategory(cat, res.Category || res.category);
             let location = '';
 
             if (isLodging) {
-                const checkIn = res['Check In'] || res['Check-in'] || res.checkIn || '';
-                const checkOut = res['Check Out'] || res['Check-out'] || res.checkOut || '';
+                const checkIn = getCheckInValue(res);
+                const checkOut = getCheckOutValue(res);
                 location = res.Location || res.location || '';
                 if (checkIn && checkOut) dateStr = `${formatDateSync(checkIn)} - ${formatDateSync(checkOut)}`;
                 else if (checkIn) dateStr = formatDateSync(checkIn);
             }
+
+            let description = res.Description || res.description || '';
 
             arr.push({
                 id: `extracted-${index}`,
@@ -242,15 +359,15 @@ const ReviewExpenses = () => {
                 file,
                 dateStr,
                 dateSort: res.Date || res.date || '1970-01-01',
-                description: res.Description || res.description || '—',
+                description: description || '—',
                 category: cat,
                 type: type,
                 amount: parseFloat(res['Total Amount'] || res.totalAmount || res.Total || res.total || res['Total Fare'] || 0),
                 from: res.From || res.from || '',
                 to: res.To || res.to || '',
                 location,
-                checkIn: res['Check In'] || res['Check-in'] || res.checkIn || '',
-                checkOut: res['Check Out'] || res['Check-out'] || res.checkOut || '',
+                checkIn: getCheckInValue(res),
+                checkOut: getCheckOutValue(res),
                 hasBill: true,
                 isLodging
             });
@@ -270,18 +387,18 @@ const ReviewExpenses = () => {
             }
 
             // Deduplicate: skip if exact same description+amount+date already added
-            const dedupeKey = `${data.Description || ''}|${data['Total Amount'] || ''}|${data.Date || data['Check In'] || ''}`;
+            const dedupeKey = `${data.Description || ''}|${data['Total Amount'] || ''}|${data.Date || getCheckInValue(data) || ''}`;
             if (data._isImported && seenDescriptions.has(dedupeKey)) return;
             if (data._isImported) seenDescriptions.add(dedupeKey);
 
-            const isLodging = cat.toLowerCase() === 'lodging' || cat.toLowerCase() === 'lodge' || rawCat === 'hotelRoomRent';
+            const isLodging = isLodgingCategory(cat, rawCat);
 
             let dateStr = 'N/A';
 
             // For lodging: show Check-in → Check-out
             if (isLodging) {
-                const checkIn = data['Check In'] || data['Check-in'] || data.checkIn || '';
-                const checkOut = data['Check Out'] || data['Check-out'] || data.checkOut || '';
+                const checkIn = getCheckInValue(data);
+                const checkOut = getCheckOutValue(data);
                 if (checkIn && checkOut) {
                     dateStr = `${formatDateSync(checkIn)} → ${formatDateSync(checkOut)}`;
                 } else if (checkIn) {
@@ -298,30 +415,157 @@ const ReviewExpenses = () => {
                 } catch { dateStr = dVal; }
             }
 
+            let description = data.Description || data.description || '';
+
             arr.push({
                 id: `manual-${index}`,
                 isExtracted: false,
                 index,
                 file: entry.image || null,
                 dateStr,
-                dateSort: data.Date || data.date || data['Check In'] || '1970-01-01',
-                description: data.Description || data.description || '—',
+                dateSort: data.Date || data.date || data['Check In'] || data['Check In Date'] || '1970-01-01',
+                description: description || '—',
                 category: cat,
                 type: type,
                 amount: parseFloat(data['Total Amount'] || data.totalAmount || data.Total || data['Total Fare'] || 0),
                 from: data.From || data.from || '',
                 to: data.To || data.to || '',
                 location: data.Location || data.location || '',
-                checkIn: data['Check In'] || data['Check-in'] || data.checkIn || '',
-                checkOut: data['Check Out'] || data['Check-out'] || data.checkOut || '',
+                checkIn: getCheckInValue(data),
+                checkOut: getCheckOutValue(data),
                 hasBill: !!entry.image,
                 isLodging
             });
         });
 
-        arr.sort((a, b) => new Date(a.dateSort) - new Date(b.dateSort));
-        return arr;
+        // ── General duplicate removal across ALL expenses (extracted + manual) ──
+        // Two entries are considered duplicates if they share the same category/type,
+        // the same date (or check-in/check-out for lodging), the same amount, and the
+        // same place (location for lodging, from/to for travel).
+        const buildDedupeKey = (item) => {
+            const datePart = item.isLodging
+                ? `${item.checkIn || ''}|${item.checkOut || ''}`
+                : (item.dateSort || '');
+            const placePart = item.isLodging
+                ? (item.location || '')
+                : `${item.from || ''}|${item.to || ''}`;
+            const amountPart = isNaN(item.amount) ? '' : item.amount.toFixed(2);
+
+            return [
+                (item.category || '').toLowerCase().trim(),
+                (item.type || '').toLowerCase().trim(),
+                datePart.toLowerCase().trim(),
+                amountPart,
+                placePart.toLowerCase().trim()
+            ].join('|');
+        };
+
+        const dedupedArr = [];
+        const seenKeys = new Set();
+        arr.forEach((item) => {
+            const key = buildDedupeKey(item);
+            if (seenKeys.has(key)) return; // skip duplicate, keeps the first occurrence
+            seenKeys.add(key);
+            dedupedArr.push(item);
+        });
+
+        dedupedArr.sort((a, b) => new Date(a.dateSort) - new Date(b.dateSort));
+        return dedupedArr;
     }, [currentImageQueue, currentResultsQueue, currentManualEntries, categoryMap]);
+
+    const fieldDuplicatesAgainstDraft = useMemo(() => {
+        if (!draftExpensesList.length) return {};
+
+        const draftKeys = new Set(draftExpensesList.map(buildDraftDedupeKey));
+        const flagged = {};
+
+        allExpenses.forEach((exp) => {
+            const datePart = exp.isLodging ? `${exp.checkIn || ''}|${exp.checkOut || ''}` : (exp.dateSort || '');
+            const placePart = exp.isLodging ? (exp.location || '') : `${exp.from || ''}|${exp.to || ''}`;
+            const amountPart = isNaN(exp.amount) ? '' : exp.amount.toFixed(2);
+            const key = [
+                (exp.category || '').toLowerCase().trim(),
+                (exp.type || '').toLowerCase().trim(),
+                String(datePart).toLowerCase().trim(),
+                amountPart,
+                String(placePart).toLowerCase().trim()
+            ].join('|');
+
+            if (draftKeys.has(key)) {
+                flagged[exp.id] = true;
+            }
+        });
+
+        return flagged;
+    }, [allExpenses, draftExpensesList]);
+
+    const effectiveDuplicateFlags = useMemo(() => ({
+        ...duplicateFlags,
+        ...fieldDuplicatesAgainstDraft
+    }), [duplicateFlags, fieldDuplicatesAgainstDraft]);
+
+    const effectiveDuplicateAgainstDraft = useMemo(() => ({
+        ...duplicateAgainstDraft,
+        ...fieldDuplicatesAgainstDraft
+    }), [duplicateAgainstDraft, fieldDuplicatesAgainstDraft]);
+
+    // Hash every bill's actual file bytes and flag any that match another
+    // entry in this batch — catches re-uploaded bills with edited form fields.
+    useEffect(() => {
+        let cancelled = false;
+
+        const hashAll = async () => {
+            setHashingInProgress(true);
+            const hashMap = {};
+            const seenHashes = new Map(); // hash -> first expenseId that had it
+            const dupes = {};
+            const dupesAgainstDraft = {};
+
+            // Seed with hashes already stored on this draft batch, so re-uploading /
+            // re-extracting the same bill into an existing draft gets caught too.
+            if (draftBatchData) {
+                const existingItems = draftBatchData.items || draftBatchData.expenses || draftBatchData.batchData || [];
+                existingItems.forEach((item, i) => {
+                    const existingHash = item.fileHash || item.FileHash || item.hash;
+                    if (existingHash) {
+                        seenHashes.set(existingHash, `draft-${i}`);
+                    }
+                });
+            }
+
+            for (const exp of allExpenses) {
+                if (!exp.file) continue;
+                const hash = await computeFileHash(exp.file);
+                if (cancelled) return;
+                hashMap[exp.id] = hash;
+
+                if (hash) {
+                    if (seenHashes.has(hash)) {
+                        const existingOwner = seenHashes.get(hash);
+                        dupes[exp.id] = true;
+                        if (String(existingOwner).startsWith('draft-')) {
+                            dupesAgainstDraft[exp.id] = true;
+                        } else {
+                            dupes[existingOwner] = true; // flag the other live row too
+                        }
+                    } else {
+                        seenHashes.set(hash, exp.id);
+                    }
+                }
+
+            }
+
+            if (!cancelled) {
+                setFileHashes(hashMap);
+                setDuplicateFlags(prevDupes => ({ ...dupes, ...fieldDuplicatesAgainstDraft }));
+                setDuplicateAgainstDraft(prevDraftDupes => ({ ...dupesAgainstDraft, ...fieldDuplicatesAgainstDraft }));
+                setHashingInProgress(false);
+            }
+        };
+
+        hashAll();
+        return () => { cancelled = true; };
+    }, [allExpenses, draftBatchData]);
 
     const allBills = useMemo(() => {
         const seen = new Set(); // Track file fingerprints to deduplicate
@@ -354,6 +598,11 @@ const ReviewExpenses = () => {
     }, [currentImageQueue, currentResultsQueue, currentManualEntries]);
 
 
+    useEffect(() => {
+        setImportedSettlement(calculateImportedBillsTotal());
+    }, [allExpenses]);
+
+
     // Use deduplicated allExpenses for totals — avoids counting multiple imports of same request
     const calculateTotalClaim = () => {
         return allExpenses.reduce((sum, exp) => sum + (isNaN(exp.amount) ? 0 : exp.amount), 0);
@@ -365,16 +614,54 @@ const ReviewExpenses = () => {
 
     const calculateNetPayable = () => {
         const appendBatchId = location.state?.appendBatchId;
-        const totalDeductions = (parseFloat(advancePaid) || 0) + (parseFloat(importedSettlement) || 0);
-        if (appendBatchId && draftBatchData) {
-            return calculateTotalClaim() + calculateDraftAmount() - totalDeductions;
-        } else {
-            return calculateTotalClaim() - totalDeductions;
-        }
+        const totalDeductions =
+            (parseFloat(advancePaid) || 0)
+            + (parseFloat(previousBalanceDue) || 0);
+
+        const base = (appendBatchId && draftBatchData)
+            ? calculateOtherBillsTotal() + calculateDraftAmount()
+            : calculateOtherBillsTotal();
+
+        return base - totalDeductions;
     };
 
+    const calculateImportedBillsTotal = () => {
+        return allExpenses.reduce((sum, exp) => {
+            if (!exp.isExtracted) {
+                const raw = currentManualEntries[exp.index]?.data;
+                if (raw?._isImported) {
+                    return sum + (isNaN(exp.amount) ? 0 : exp.amount);
+                }
+            }
+            return sum;
+        }, 0);
+    };
+
+    const calculateOtherBillsTotal = () => calculateTotalClaim() - calculateImportedBillsTotal();
+
     const handleFinalBatchSave = async (status = 'pending') => {
+        // Synchronous guard: prevents rapid multi-click duplicate submissions
+        if (submitLockRef.current || saving || submitCompleted) {
+            return;
+        }
+        // Don't let a submit race ahead of the hash check finishing
+        if (hashingInProgress) {
+            setSnackbar({ open: true, message: 'Still verifying bills, please wait a moment...', severity: 'info' });
+            return;
+        }
+
+        // Block BOTH Save as Draft and Submit Report if any duplicate bill is detected
+        if (Object.keys(effectiveDuplicateFlags).length > 0) {
+            setSnackbar({
+                open: true,
+                message: `${Object.keys(effectiveDuplicateFlags).length} entr${Object.keys(effectiveDuplicateFlags).length > 1 ? 'ies match' : 'y matches'} an expense already in this draft, or share a duplicate bill image. Please remove or fix the highlighted rows before saving.`,
+                severity: 'error'
+            });
+            return;
+        }
+        submitLockRef.current = true;
         setSaving(true);
+        let submitSucceeded = false;
         try {
             const formData = new FormData();
             const batchData = [];
@@ -397,22 +684,28 @@ const ReviewExpenses = () => {
 
                 if (exp.isExtracted) {
                     const rawAIData = currentResultsQueue[exp.index] || {};
-                    batchData.push({ 
+                    batchData.push({
                         ...rawAIData, // Include all original AI extracted fields
                         ...rowData,    // Overwrite with user-edited/formatted fields
-                        _queueIndex: exp.index 
+                        _queueIndex: exp.index
                     });
                 } else {
                     const manualData = currentManualEntries[exp.index]?.data || {};
-                    batchData.push({ 
-                        ...manualData, 
-                        ...rowData, 
-                        _manualIndex: exp.index 
+                    batchData.push({
+                        ...manualData,
+                        ...rowData,
+                        _manualIndex: exp.index
                     });
                 }
 
                 if (exp.file) {
                     formData.append(`file_${batchData.length - 1}`, exp.file);
+                    // Send the bill's content hash so the backend can check for
+                    // this exact image being reused across other submissions,
+                    // not just within this current batch.
+                    if (fileHashes[exp.id]) {
+                        formData.append(`fileHash_${batchData.length - 1}`, fileHashes[exp.id]);
+                    }
                 }
             });
 
@@ -422,11 +715,18 @@ const ReviewExpenses = () => {
             formData.append('advancePaid', advancePaid);
             formData.append('importedSettlement', importedSettlement);
             formData.append('tripPurpose', tripPurpose);
-            formData.append('cityLocation', cityLocation);
+            formData.append('from', from);
+            formData.append('to', to);
             formData.append('startDate', startDate);
             formData.append('endDate', endDate);
+            formData.append('originalStartDate', location.state?.originalStartDate || startDate || "");
+            formData.append('originalEndDate', location.state?.originalEndDate || endDate || "");
+            formData.append('originalTripPurpose', location.state?.originalTripPurpose || tripPurpose || "");
+            formData.append('isExtended', location.state?.isExtended || false);
+            formData.append('extensionReason', location.state?.extensionReason || "");
             formData.append('totalClaim', calculateTotalClaim());
             formData.append('netAmount', calculateNetPayable());
+            formData.append('previousBalanceDue', previousBalanceDue);
 
             const appendBatchId = location.state?.appendBatchId;
             if (appendBatchId) {
@@ -438,11 +738,15 @@ const ReviewExpenses = () => {
             });
 
             if (response.data.success) {
+                submitSucceeded = true;
                 setSnackbar({
                     open: true,
                     message: status === 'draft' ? "Batch saved as draft successfully!" : "Batch synced to database successfully!",
                     severity: 'success'
                 });
+                if (resolvedStatus !== 'draft') {
+                    setSubmitCompleted(true);
+                }
                 setTimeout(() => {
                     // Navigate to ViewExpenses for submitted expenses, DraftExpenses for draft only
                     const redirectPath = resolvedStatus === 'draft' ? '/draft_expenses' : '/view_expenses';
@@ -454,6 +758,10 @@ const ReviewExpenses = () => {
             setError(err.response?.data?.message || "Failed to finalize batch save.");
             setSnackbar({ open: true, message: "Save failed. Please try again.", severity: 'error' });
         } finally {
+            // Keep lock only for successful final submit to prevent duplicate entries
+            if (!submitSucceeded || status === 'draft') {
+                submitLockRef.current = false;
+            }
             setSaving(false);
         }
     };
@@ -524,7 +832,8 @@ const ReviewExpenses = () => {
                                     restoredQueue: imageQueue,
                                     restoredAdvance: advancePaid,
                                     restoredTripPurpose: tripPurpose,
-                                    restoredCityLocation: cityLocation,
+                                    restoredFrom: from,
+                                    restoredTo: to,
                                     restoredStartDate: startDate,
                                     restoredEndDate: endDate,
                                     restoredMatrix: matrixDailyExpenses,
@@ -547,11 +856,11 @@ const ReviewExpenses = () => {
                         <p className="text-slate-500 font-medium mt-2 text-lg">Verify your edits and dynamic fields before database commit.</p>
                     </div>
 
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-col min-[350px]:flex-row items-stretch min-[350px]:items-center min-[350px]:justify-center gap-4">
                         <button
                             onClick={() => handleFinalBatchSave('draft')}
                             disabled={saving}
-                            className="flex items-center gap-3 px-8 py-5 bg-white border-2 border-slate-200 text-slate-700 rounded-3xl font-black uppercase tracking-widest text-[13px] hover:bg-slate-50 transition-all hover:shadow-lg disabled:opacity-50"
+                            className="flex items-center justify-center gap-3 px-8 py-5 bg-white border-2 border-slate-200 text-slate-700 rounded-3xl font-black uppercase tracking-widest text-[13px] hover:bg-slate-50 transition-all hover:shadow-lg disabled:opacity-50 w-full min-[350px]:w-auto"
                         >
                             <FiSave size={18} />
                             Save as Draft
@@ -559,11 +868,13 @@ const ReviewExpenses = () => {
 
                         <button
                             onClick={() => handleFinalBatchSave('pending_manager')}
-                            disabled={saving}
-                            className="flex items-center gap-3 px-10 py-5 bg-[#0085db] text-white rounded-3xl font-black uppercase tracking-[0.15em] text-[14px] hover:bg-[#FF9F80] transition-all hover:shadow-2xl hover:shadow-orange-100 disabled:opacity-50"
+                            disabled={saving || submitCompleted}
+                            className="flex items-center justify-center gap-3 px-10 py-5 bg-[#0085db] text-white rounded-3xl font-black uppercase tracking-[0.15em] text-[14px] hover:bg-[#FF9F80] transition-all hover:shadow-2xl hover:shadow-orange-100 disabled:opacity-50 w-full min-[350px]:w-auto"
                         >
                             {saving ? (
                                 <><FiLoader className="animate-spin" size={18} /> SYNCING...</>
+                            ) : submitCompleted ? (
+                                <><FiCheckCircle size={18} /> SUBMITTED</>
                             ) : (
                                 <><FiCheckCircle size={18} /> Submit Report</>
                             )}
@@ -573,6 +884,26 @@ const ReviewExpenses = () => {
 
                 {/* Main Content Grid */}
                 <div className="grid grid-cols-1 gap-10">
+                    {/* Fraud Warning Banner */}
+                    {Object.keys(effectiveDuplicateFlags).length > 0 && (
+                        <div className="bg-red-50 border-2 border-red-200 rounded-[32px] p-6 flex items-start gap-4">
+                            <FiX className="text-red-500 mt-1 shrink-0" size={22} />
+                            <div>
+                                <p className="font-black text-red-700 uppercase tracking-wide text-sm">
+                                    Possible duplicate bill detected
+                                </p>
+                                <p className="text-red-600 text-sm mt-1 font-medium">
+                                    {Object.keys(effectiveDuplicateAgainstDraft).length > 0 && (
+                                        <>Some rows match an expense (same category, date, amount and place, or the same bill image) already saved in this draft batch. </>
+                                    )}
+                                    {Object.keys(effectiveDuplicateFlags).length > Object.keys(effectiveDuplicateAgainstDraft).length && (
+                                        <>Other rows share the exact same uploaded image with another entry below, even though the date or amount differs. </>
+                                    )}
+                                    Rows are highlighted in red — please remove or fix them before saving.
+                                </p>
+                            </div>
+                        </div>
+                    )}
                     {/* Daily Breakdown Section */}
                     <div className="lg:col-span-12">
                         <div className="bg-white rounded-[48px] border border-slate-100 shadow-xl overflow-hidden flex flex-col mb-10">
@@ -597,10 +928,10 @@ const ReviewExpenses = () => {
                                 {/* City */}
                                 <div className="flex flex-col">
                                     <span className="text-xs text-slate-500 uppercase tracking-wider">
-                                        City / Location
+                                        City/Location
                                     </span>
                                     <span className="text-base font-bold text-slate-800 mt-1">
-                                        {cityLocation || "Extracted Batch Data"}
+                                        {from || to ? `${from || "-"} -> ${to || "-"}` : "Extracted Batch Data"}
                                     </span>
                                 </div>
 
@@ -610,7 +941,7 @@ const ReviewExpenses = () => {
                                         Start Date
                                     </span>
                                     <span className="text-base font-bold text-slate-800 mt-1">
-                                        {startDate || "Extracted Batch Data"}
+                                        {formatDate(startDate) || "Extracted Batch Data"}
                                     </span>
                                 </div>
 
@@ -620,7 +951,7 @@ const ReviewExpenses = () => {
                                         End Date
                                     </span>
                                     <span className="text-base font-bold text-slate-800 mt-1">
-                                        {endDate || "Extracted Batch Data"}
+                                        {formatDate(endDate) || "Extracted Batch Data"}
                                     </span>
                                 </div>
 
@@ -630,21 +961,28 @@ const ReviewExpenses = () => {
                                 <table className="w-full border-separate border-spacing-0">
                                     <thead>
                                         <tr className="bg-slate-50">
-                                            <th className="px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">S.No</th>
-                                            <th className="px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Date</th>
-                                            <th className="px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Description</th>
-                                            <th className="px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Category/Type</th>
-                                            <th className="px-8 py-5 text-right font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Amount</th>
-                                            <th className="px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">From / To</th>
-                                            <th className="px-8 py-5 text-center font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Bill</th>
-                                            <th className="px-8 py-5 text-center font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Action</th>
+                                            <th className="px-4 xl:px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">S.No</th>
+                                            <th className="px-4 xl:px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Date</th>
+                                            <th className="hidden xl:table-cell px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Description</th>
+                                            <th className="px-4 xl:px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Category/Type</th>
+                                            <th
+                                                style={{ display: isTableCompact ? 'none' : '' }}
+                                                className="px-4 xl:px-8 py-5 text-right font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100"
+                                            >
+                                                Amount
+                                            </th>
+                                            <th className="hidden xl:table-cell px-8 py-5 text-left font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">From / To</th>
+                                            <th className="hidden xl:table-cell px-8 py-5 text-center font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Bill</th>
+                                            <th className="hidden xl:table-cell px-8 py-5 text-center font-black text-[#64748B] uppercase text-[11px] tracking-widest border-b border-slate-100">Action</th>
+                                            {/* Chevron column header: visible md–xl only */}
+                                            <th className="hidden md:table-cell xl:hidden px-4 py-5 w-12 border-b border-slate-100" />
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-50">
                                         {allExpenses.map((exp, idx) => {
                                             const isRowExpanded = expandedRows[exp.id];
                                             const resultData = exp.isExtracted ? (currentResultsQueue[exp.index] || {}) : (currentManualEntries[exp.index]?.data || {});
-                                            
+
                                             // Identify "Balance" fields (not in main columns)
                                             const mainFields = ['date', 'description', 'category', 'type', 'amount', 'total amount', 'from', 'to'];
                                             const balanceFields = Object.entries(resultData).filter(([k, v]) => {
@@ -652,22 +990,27 @@ const ReviewExpenses = () => {
                                                 return !mainFields.includes(keyLower) && !k.startsWith('_') && v !== '' && v !== null;
                                             });
 
+                                            const isMidExpanded = expandedMidRow === exp.id;
                                             return (
                                                 <React.Fragment key={exp.id}>
-                                                    <tr className={`hover:bg-slate-50/50 transition-colors ${isRowExpanded ? 'bg-orange-50/30' : ''}`}>
-                                                        <td className="px-8 py-5 text-[13px] font-bold text-slate-300">{idx + 1}</td>
-                                                        <td className="px-8 py-5 text-[14px] font-black text-slate-700 whitespace-nowrap">
-                                                            <div className="flex items-center gap-2">
-                                                                <FiCalendar className="text-[#0085db]/40" size={14} />
+                                                    <tr
+                                                        className={`hover:bg-slate-50/50 transition-colors cursor-pointer xl:cursor-default ${duplicateFlags[exp.id] ? 'bg-red-50/60' : isRowExpanded ? 'bg-orange-50/30' : isMidExpanded ? 'bg-blue-50/30' : ''
+                                                            }`}
+                                                        onClick={() => { if (window.innerWidth < 1280) setExpandedMidRow(prev => prev === exp.id ? null : exp.id); }}
+                                                    >
+                                                        <td className="px-4 xl:px-8 py-5 text-[13px] font-bold text-slate-300">{idx + 1}</td>
+                                                        <td className="px-4 xl:px-8 py-5 text-[13px] xl:text-[14px] font-black text-slate-700 whitespace-nowrap">
+                                                            <div className="flex items-center gap-1 xl:gap-2">
+                                                                <FiCalendar className="text-[#0085db]/40 shrink-0" size={13} />
                                                                 {exp.dateStr}
                                                             </div>
                                                         </td>
-                                                        <td className="px-8 py-5 text-[14px] font-medium text-slate-500 max-w-[250px] truncate" title={exp.description}>
+                                                        <td className="hidden xl:table-cell px-8 py-5 text-[14px] font-medium text-slate-500 max-w-[250px] truncate" title={exp.description}>
                                                             {exp.description}
                                                         </td>
-                                                        <td className="px-8 py-5">
+                                                        <td className="px-4 xl:px-8 py-5">
                                                             <div className="flex flex-col">
-                                                                <span className="text-[15px] font-black text-slate-800 uppercase tracking-tight leading-tight">
+                                                                <span className="text-[13px] xl:text-[15px] font-black text-slate-800 uppercase tracking-tight leading-tight">
                                                                     {exp.category}
                                                                 </span>
                                                                 {exp.type && (
@@ -677,19 +1020,23 @@ const ReviewExpenses = () => {
                                                                 )}
                                                             </div>
                                                         </td>
-                                                        <td className="px-8 py-5 text-right font-black text-[#0085db] text-[16px]">
+                                                        <td
+                                                            style={{ display: isTableCompact ? 'none' : '' }}
+                                                            className="px-4 xl:px-8 py-5 text-right font-black text-[#0085db] text-[14px] xl:text-[16px] whitespace-nowrap"
+                                                        >
                                                             ₹{exp.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                                         </td>
-                                                        <td className="px-8 py-5 text-[13px] font-bold text-slate-400">
+                                                        {/* Desktop-only columns (hidden below xl) */}
+                                                        <td className="hidden xl:table-cell px-8 py-5 text-[13px] font-bold text-slate-400">
                                                             {exp.isLodging ? (exp.location || '—') : (exp.from && exp.to ? `${exp.from} → ${exp.to}` : (exp.from || exp.to || '—'))}
                                                         </td>
-                                                        <td className="px-8 py-5 text-center">
+                                                        <td className="hidden xl:table-cell px-8 py-5 text-center">
                                                             <div className="flex items-center justify-center gap-2">
                                                                 <div className="relative inline-flex items-center justify-center">
                                                                     <input
                                                                         type="checkbox"
                                                                         checked={billSourceMap[exp.id] || false}
-                                                                        onChange={() => handleBillToggle(exp.id)}
+                                                                        onChange={(e) => { e.stopPropagation(); handleBillToggle(exp.id); }}
                                                                         className="w-5 h-5 rounded cursor-pointer accent-[#10b981]"
                                                                     />
                                                                     {!exp.hasBill && !billSourceMap[exp.id] && (
@@ -699,7 +1046,7 @@ const ReviewExpenses = () => {
                                                                     )}
                                                                 </div>
                                                                 <button
-                                                                    onClick={() => setExpandedRows(prev => ({ ...prev, [exp.id]: !prev[exp.id] }))}
+                                                                    onClick={(e) => { e.stopPropagation(); setExpandedRows(prev => ({ ...prev, [exp.id]: !prev[exp.id] })); }}
                                                                     className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${isRowExpanded ? 'bg-[#0085db] text-white rotate-180' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
                                                                     title="View balance extracted data"
                                                                 >
@@ -707,21 +1054,94 @@ const ReviewExpenses = () => {
                                                                 </button>
                                                             </div>
                                                         </td>
-                                                        <td className="px-8 py-5 text-center">
+                                                        <td className="hidden xl:table-cell px-8 py-5 text-center">
                                                             <button
-                                                                onClick={() => handleRemoveExpense(exp.isExtracted ? 'ext' : 'man', exp.index)}
+                                                                onClick={(e) => { e.stopPropagation(); handleRemoveExpense(exp.isExtracted ? 'ext' : 'man', exp.index); }}
                                                                 className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-red-50 text-red-600 hover:bg-red-100 transition-all"
                                                                 title="Remove expense"
                                                             >
                                                                 <FiX size={18} />
                                                             </button>
                                                         </td>
+                                                        {/* Chevron column: visible md–xl only */}
+                                                        <td className="hidden md:table-cell xl:hidden px-4 py-5 text-center w-12" onClick={(e) => e.stopPropagation()}>
+                                                            <div
+                                                                className={`w-8 h-8 rounded-full flex items-center justify-center transition-all mx-auto ${isMidExpanded ? 'bg-[#0085db] text-white' : 'bg-slate-100 text-slate-500'
+                                                                    }`}
+                                                                onClick={() => setExpandedMidRow(prev => prev === exp.id ? null : exp.id)}
+                                                            >
+                                                                {isMidExpanded ? <FiChevronUp size={16} /> : <FiChevronDown size={16} />}
+                                                            </div>
+                                                        </td>
                                                     </tr>
 
-                                                    {/* Expanded Row for Balance Data */}
+                                                    {/* Mid-range expand panel (768px–1279px): shows Amount, Description, From/To, Bill, Actions */}
+                                                    {isMidExpanded && (
+                                                        <tr className="xl:hidden bg-slate-50/60">
+                                                            <td colSpan={isTableCompact ? 4 : 5} className="px-4 py-3">
+                                                                <div className="rounded-2xl bg-white border border-slate-100 shadow-sm p-4 space-y-3">
+                                                                    {/* Amount always shown in mid-expand panel — at md–xl range the main td shows it only when !isTableCompact */}
+                                                                    <div className="flex justify-between items-center gap-4">
+                                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Amount</span>
+                                                                        <span className="text-[14px] font-black text-[#0085db]">
+                                                                            ₹{exp.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                        </span>
+                                                                    </div>
+
+                                                                    {/* Description */}
+                                                                    <div className="flex justify-between items-start gap-4">
+                                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Description</span>
+                                                                        <span className="text-[12px] font-medium text-slate-700 text-right">{exp.description || '—'}</span>
+                                                                    </div>
+                                                                    {/* From / To */}
+                                                                    <div className="flex justify-between items-center gap-4">
+                                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">From / To</span>
+                                                                        <span className="text-[12px] font-bold text-slate-600 text-right">
+                                                                            {exp.isLodging ? (exp.location || '—') : (exp.from && exp.to ? `${exp.from} → ${exp.to}` : (exp.from || exp.to || '—'))}
+                                                                        </span>
+                                                                    </div>
+                                                                    {/* Bill */}
+                                                                    <div className="flex justify-between items-center gap-4">
+                                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest shrink-0">Bill</span>
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className={`text-[11px] font-bold ${billSourceMap[exp.id] || exp.hasBill ? 'text-emerald-600' : 'text-red-500'}`}>
+                                                                                {billSourceMap[exp.id] || exp.hasBill ? 'Available' : 'Missing'}
+                                                                            </span>
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={billSourceMap[exp.id] || false}
+                                                                                onChange={() => handleBillToggle(exp.id)}
+                                                                                className="w-4 h-4 rounded cursor-pointer accent-[#10b981]"
+                                                                            />
+                                                                        </div>
+                                                                    </div>
+                                                                    {/* Actions row */}
+                                                                    <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
+                                                                        <button
+                                                                            onClick={() => setExpandedRows(prev => ({ ...prev, [exp.id]: !prev[exp.id] }))}
+                                                                            className={`flex-1 h-8 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border ${isRowExpanded
+                                                                                ? 'bg-[#0085db] text-white border-[#0085db]'
+                                                                                : 'bg-white text-[#0085db] border-[#D0E3F8]'
+                                                                                }`}
+                                                                        >
+                                                                            {isRowExpanded ? 'Hide Details' : 'View Details'}
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => handleRemoveExpense(exp.isExtracted ? 'ext' : 'man', exp.index)}
+                                                                            className="h-8 px-4 rounded-xl bg-red-50 text-red-600 text-[10px] font-black uppercase tracking-wider hover:bg-red-100 transition-all"
+                                                                        >
+                                                                            Remove
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    )}
+
+                                                    {/* Expanded Row for Balance Data (desktop xl+) */}
                                                     {isRowExpanded && (
                                                         <tr>
-                                                            <td colSpan={8} className="px-8 py-0">
+                                                            <td colSpan={9} className="px-8 py-0">
                                                                 <div className="bg-slate-50/80 rounded-3xl p-6 mb-4 border border-slate-100/50 shadow-inner">
                                                                     <div className="flex items-center gap-2 mb-4">
                                                                         <div className="w-1.5 h-1.5 bg-[#0085db] rounded-full"></div>
@@ -732,7 +1152,18 @@ const ReviewExpenses = () => {
                                                                             balanceFields.map(([k, v]) => (
                                                                                 <div key={k} className="flex flex-col">
                                                                                     <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">{k.replace(/_/g, ' ')}</span>
-                                                                                    <span className="text-[13px] font-black text-slate-700">{typeof v === 'string' ? v : JSON.stringify(v)}</span>
+                                                                                    <span className="text-[13px] font-black text-slate-700">{
+                                                                                        (() => {
+                                                                                            if (typeof v !== 'string') return JSON.stringify(v);
+                                                                                            const normalizedKey = String(k)
+                                                                                                .replace(/([a-z])([A-Z])/g, '$1 $2')
+                                                                                                .replace(/_/g, ' ')
+                                                                                                .toLowerCase()
+                                                                                                .trim();
+                                                                                            const isDateLikeKey = ['date', 'check in', 'check out'].some((token) => normalizedKey.includes(token));
+                                                                                            return isDateLikeKey ? formatExpandedDateValue(v) : v;
+                                                                                        })()
+                                                                                    }</span>
                                                                                 </div>
                                                                             ))
                                                                         ) : (
@@ -751,11 +1182,11 @@ const ReviewExpenses = () => {
                             </div>
 
                             <div className="md:hidden px-3 py-3 space-y-2">
-                                <div className="grid grid-cols-[42px_88px_1fr_92px_34px] items-center px-2 py-2 bg-slate-50 rounded-lg border border-slate-100">
+                                <div className={`grid items-center px-2 py-2 bg-slate-50 rounded-lg border border-slate-100 ${isTableCompact ? 'grid-cols-[42px_88px_1fr_34px]' : 'grid-cols-[42px_88px_1fr_92px_34px]'}`}>
                                     <span className="text-[10px] font-black text-[#64748B] uppercase tracking-wide">S.No</span>
                                     <span className="text-[10px] font-black text-[#64748B] uppercase tracking-wide">Date</span>
                                     <span className="text-[10px] font-black text-[#64748B] uppercase tracking-wide">Category</span>
-                                    <span className="text-[10px] font-black text-[#64748B] uppercase tracking-wide text-right">Amount</span>
+                                    {!isTableCompact && <span className="text-[10px] font-black text-[#64748B] uppercase tracking-wide text-right">Amount</span>}
                                     <span />
                                 </div>
 
@@ -763,11 +1194,11 @@ const ReviewExpenses = () => {
                                     const isExpanded = expandedMobileExpenseRow === exp.id;
                                     return (
                                         <div key={exp.id} className="border border-slate-100 rounded-xl bg-white overflow-hidden">
-                                            <div className="grid grid-cols-[42px_88px_1fr_92px_34px] items-center px-2 py-2">
+                                            <div className={`grid items-center px-2 py-2 ${isTableCompact ? 'grid-cols-[42px_88px_1fr_34px]' : 'grid-cols-[42px_88px_1fr_92px_34px]'}`}>
                                                 <span className="text-[11px] font-bold text-slate-400">{idx + 1}</span>
                                                 <span className="text-[11px] font-bold text-slate-700 truncate">{exp.dateStr}</span>
                                                 <span className="text-[11px] font-black text-slate-800 truncate">{exp.category}</span>
-                                                <span className="text-[11px] font-black text-[#0085db] text-right truncate">₹{exp.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                                {!isTableCompact && <span className="text-[11px] font-black text-[#0085db] text-right truncate">₹{exp.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>}
                                                 <button
                                                     type="button"
                                                     onClick={() => setExpandedMobileExpenseRow(isExpanded ? null : exp.id)}
@@ -779,6 +1210,12 @@ const ReviewExpenses = () => {
 
                                             {isExpanded && (
                                                 <div className="px-3 pb-3 pt-1 border-t border-slate-100 bg-slate-50/50 space-y-1.5">
+                                                    {isTableCompact && (
+                                                        <div className="flex justify-between gap-3 text-[11px]">
+                                                            <span className="font-bold text-slate-500">Amount</span>
+                                                            <span className="font-black text-[#0085db] text-right">₹{exp.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                                        </div>
+                                                    )}
                                                     <div className="flex justify-between gap-3 text-[11px]">
                                                         <span className="font-bold text-slate-500">Type</span>
                                                         <span className="font-bold text-slate-700 text-right">{exp.type || '-'}</span>
@@ -829,7 +1266,7 @@ const ReviewExpenses = () => {
                                 <div className="mb-8">
                                     <span className="text-xs font-black text-[#0085db] uppercase tracking-[0.3em]">Uploaded Receipts</span>
                                     <h3 className="text-2xl font-black text-slate-800 mt-1 tracking-tighter">Review Your Bills</h3>
-                                    <p className="text-slate-500 font-medium mt-2">Click the X to remove any incorrect or duplicate receipts.</p>
+                                    {/* <p className="text-slate-500 font-medium mt-2">Click the X to remove any incorrect or duplicate receipts.</p> */}
                                 </div>
 
                                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
@@ -890,20 +1327,18 @@ const ReviewExpenses = () => {
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                            {/* Total Claim */}
+                            {/* Extracted Total (this session only) */}
                             <div className="bg-slate-50 rounded-[32px] p-6 border border-slate-100 relative overflow-hidden group">
                                 <div className="absolute top-0 right-0 p-4 text-slate-200 group-hover:text-orange-100 transition-colors">
                                     <FiDollarSign size={40} />
                                 </div>
                                 <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">
-                                    Total Claim {location.state?.appendBatchId ? '(+ Advance)' : ''}
+                                    Extracted Total
                                 </p>
                                 <p className="text-3xl font-black text-slate-800 tracking-tighter">
-                                    ₹{(location.state?.appendBatchId ?
-                                        (calculateTotalClaim() + (parseFloat(advancePaid) || 0)) :
-                                        calculateTotalClaim()
-                                    ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    ₹{calculateTotalClaim().toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </p>
+                                <p className="text-[10px] text-slate-400 font-semibold mt-1">Expenses in this batch entry</p>
                             </div>
 
                             {/* Draft Amount - Only show when appending to draft */}
@@ -915,6 +1350,38 @@ const ReviewExpenses = () => {
                                     <p className="text-[11px] font-black text-amber-600 uppercase tracking-widest mb-1">Draft Amount</p>
                                     <p className="text-3xl font-black text-amber-800 tracking-tighter">
                                         ₹{calculateDraftAmount().toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-amber-500 font-semibold mt-1">Already saved on this batch</p>
+                                </div>
+                            )}
+
+                            {/* Combined Total - Extracted + Draft, only when appending to draft */}
+                            {location.state?.appendBatchId && (
+                                <div className="bg-blue-50 rounded-[32px] p-6 border border-blue-100 relative overflow-hidden group">
+                                    <div className="absolute top-0 right-0 p-4 text-blue-200 group-hover:text-blue-100 transition-colors">
+                                        <FiLayers size={40} />
+                                    </div>
+                                    <p className="text-[11px] font-black text-[#0085db] uppercase tracking-widest mb-1">Combined Total</p>
+                                    <p className="text-3xl font-black text-[#0056a3] tracking-tighter">
+                                        ₹{(calculateTotalClaim() + calculateDraftAmount()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-[#0085db] font-semibold mt-1">Extracted + Draft</p>
+                                </div>
+                            )}
+
+                            {previousBalanceDue > 0 && (
+                                <div className="bg-red-50 rounded-[32px] p-6 border-2 border-red-100 relative overflow-hidden group">
+                                    <div className="absolute top-0 right-0 p-4 text-red-100 group-hover:text-red-200 transition-colors">
+                                        <FiAlertCircle size={40} />
+                                    </div>
+                                    <p className="text-[11px] font-black text-red-500 uppercase tracking-widest mb-1">
+                                        Previous Balance Due
+                                    </p>
+                                    <p className="text-3xl font-black text-red-700 tracking-tighter">
+                                        ₹{previousBalanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                    </p>
+                                    <p className="text-[10px] text-red-400 font-semibold mt-1">
+                                        Carried forward from your last settlement
                                     </p>
                                 </div>
                             )}
@@ -938,21 +1405,20 @@ const ReviewExpenses = () => {
                             </div>
 
                             {/* Imported Requests Deduction */}
+                            {/* Imported Requests (informational only) */}
                             <div className="bg-white rounded-[32px] p-6 border-2 border-slate-100 relative overflow-hidden group hover:border-[#0085db]/20 transition-all">
                                 <div className="absolute top-0 right-0 p-4 text-slate-100 group-hover:text-red-50 transition-colors">
                                     <FiDownload size={40} />
                                 </div>
-                                <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">Pre-paid Requests</p>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-2xl font-black text-slate-300">₹</span>
-                                    <input
-                                        type="number"
-                                        value={importedSettlement || ''}
-                                        onChange={(e) => setImportedSettlement(e.target.value)}
-                                        placeholder="0.00"
-                                        className="w-full bg-transparent border-none text-3xl font-black text-slate-800 tracking-tighter focus:ring-0 p-0 outline-none"
-                                    />
-                                </div>
+                                <p className="text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">
+                                    Pre-paid Requests
+                                </p>
+                                <p className="text-3xl font-black text-slate-800 tracking-tighter">
+                                    ₹{(parseFloat(importedSettlement) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </p>
+                                <p className="text-[10px] text-slate-400 font-semibold mt-1">
+                                    Already included in Extracted Total, excluded from Net Payable
+                                </p>
                             </div>
 
                             {/* Net Payable */}
@@ -963,6 +1429,24 @@ const ReviewExpenses = () => {
                                 <p className={`text-4xl font-black tracking-tighter ${calculateNetPayable() < 0 ? 'text-red-700' : 'text-[#065F46]'}`}>
                                     ₹{Math.abs(calculateNetPayable()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </p>
+
+                                {/* Calculation breakdown */}
+                                <p className={`text-[10px] font-bold mt-2 ${calculateNetPayable() < 0 ? 'text-red-400' : 'text-[#10B981]'}`}>
+                                    {location.state?.appendBatchId ? (
+                                        <>
+                                            ₹{calculateOtherBillsTotal().toLocaleString('en-IN')} (Other Bills)
+                                            {' '}− ₹{(parseFloat(advancePaid) || 0).toLocaleString('en-IN')} (Advance)
+                                            {previousBalanceDue > 0 && <> − ₹{previousBalanceDue.toLocaleString('en-IN')} (Prior Balance)</>}
+                                        </>
+                                    ) : (
+                                        <>
+                                            ₹{calculateOtherBillsTotal().toLocaleString('en-IN')} (Other Bills)
+                                            {' '}− ₹{(parseFloat(advancePaid) || 0).toLocaleString('en-IN')} (Advance)
+                                            {previousBalanceDue > 0 && <> − ₹{previousBalanceDue.toLocaleString('en-IN')} (Prior Balance)</>}
+                                        </>
+                                    )}
+                                </p>
+
                                 <div className="mt-4 flex items-center gap-2">
                                     <div className={`w-2 h-2 rounded-full animate-pulse ${calculateNetPayable() < 0 ? 'bg-red-400' : 'bg-[#10B981]'}`}></div>
                                     <span className={`text-[11px] font-bold uppercase ${calculateNetPayable() < 0 ? 'text-red-400' : 'text-[#10B981]'}`}>
